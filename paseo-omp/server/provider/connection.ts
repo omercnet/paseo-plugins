@@ -57,6 +57,7 @@ const SUPPORTED_CAPABILITIES: Readonly<Record<string, true>> = {
   "session.subsession": true,
   "session.revert.conversation": true,
   permission: true,
+  "request.cancel": true,
   "timeline.plugin": true,
 };
 const SUPPORTED_INPUTS: Readonly<Record<string, true>> = {
@@ -70,6 +71,7 @@ const SUPPORTED_INPUTS: Readonly<Record<string, true>> = {
   "session.interrupt": true,
   "session.can_stop_runtime": true,
   "session.close": true,
+  "request.cancel": true,
 };
 const MAX_ACTIVE_OPERATIONS = 128;
 const MAX_PROVIDER_INPUT_BYTES = 2 * 1024 * 1024;
@@ -217,7 +219,7 @@ function validateInputEnvelope(input: unknown): asserts input is ProviderInput {
   if (typeof record.type !== "string" || !SUPPORTED_INPUTS[record.type]) {
     throw new OmpPublicError("Unsupported provider request");
   }
-  if (record.type === "catalog") {
+  if (record.type === "catalog" || record.type === "request.cancel") {
     if (!isBoundedIdentifier(record.requestId))
       throw new OmpPublicError("Invalid provider request");
     if (
@@ -803,6 +805,8 @@ export function createOmpConnection(
   });
   const shutdown = new AbortController();
   const catalogCleanups = new OmpCatalogCleanupRegistry();
+  // Paseo 0.18+ sends `request.cancel` once it stops waiting for a catalog; aborting stops its OMP.
+  const catalogRequests = new Map<string, AbortController>();
   const activeOperations = new Set<Promise<void>>();
   let closing = false;
   let closed = false;
@@ -852,11 +856,13 @@ export function createOmpConnection(
 
   const dispatch = async (input: ProviderInput): Promise<void> => {
     switch (input.type) {
-      case "catalog":
+      case "catalog": {
         if (catalogCleanups.size > 0) {
           requestFailure(input.requestId, new OmpPublicError("OMP catalog cleanup is incomplete"));
           return;
         }
+        const request = new AbortController();
+        catalogRequests.set(input.requestId, request);
         try {
           const configuredInput = input as typeof input & ProviderConfigurationCompat;
           const catalogOptions = normalizeOmpCatalogOptions(
@@ -872,7 +878,7 @@ export function createOmpConnection(
           const catalog = await discoverOmpCatalog(
             runtime,
             catalogOptions,
-            shutdown.signal,
+            AbortSignal.any([shutdown.signal, request.signal]),
             environment,
           );
           emit({
@@ -887,7 +893,8 @@ export function createOmpConnection(
                 },
           });
         } catch (error) {
-          if (!closing) {
+          const canceled = request.signal.aborted;
+          if (!closing && !canceled) {
             recordOperationalFailure({ category: "session-open", stage: "catalog" });
           }
           if (isOmpCleanupFailure(error)) {
@@ -899,8 +906,18 @@ export function createOmpConnection(
               }
             });
           }
-          if (!closing) requestFailure(input.requestId, error, "OMP catalog discovery failed");
+          if (!closing && !canceled) {
+            requestFailure(input.requestId, error, "OMP catalog discovery failed");
+          }
+        } finally {
+          if (catalogRequests.get(input.requestId) === request) {
+            catalogRequests.delete(input.requestId);
+          }
         }
+        return;
+      }
+      case "request.cancel":
+        catalogRequests.get(input.requestId)?.abort(new Error("OMP catalog request canceled"));
         return;
       case "sessions":
         try {
