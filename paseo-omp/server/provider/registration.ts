@@ -106,6 +106,7 @@ const CAPABILITIES = [
   "session.subsession",
   "session.revert.conversation",
   "permission",
+  "request.cancel",
   "timeline.plugin",
 ] as const;
 const ConnectRequestSchema = z.object({
