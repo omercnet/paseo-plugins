@@ -17,6 +17,7 @@ import {
   FakeOmpRuntime,
   type HostAgentManagerConstructor,
   type HostRegistryConstructor,
+  hostPluginSessions,
   ManualScheduler,
   MODEL,
   MODEL_PUBLIC_ID,
@@ -757,22 +758,17 @@ describe("OMP history through the Paseo host", () => {
     const registry = new adapter.PluginAgentClientRegistry(pino({ enabled: false }));
     registry.replace([registration]);
     const hookRequests: Array<{ purpose?: string; reason?: string }> = [];
-    const lifecycle = {
-      // The exact env transform the plugin registers for agent.session_open. Paseo 0.15 dispatches
-      // that legacy registration under its new daemon hook name, agent.open.before.
-      async before(name: string, hookRequest: unknown) {
-        if (name !== "agent.session_open" && name !== "agent.open.before") return hookRequest;
-        const typed = hookRequest as Parameters<typeof withOmpSessionOpenEnv>[0];
-        hookRequests.push({ purpose: typed.purpose, reason: typed.reason });
-        return withOmpSessionOpenEnv(typed);
-      },
-      emit() {},
-    };
+    const pluginSessions = hostPluginSessions((hookRequest) => {
+      // The exact env transform the plugin registers for agent.open.before.
+      const typed = hookRequest as Parameters<typeof withOmpSessionOpenEnv>[0];
+      hookRequests.push({ purpose: typed.purpose, reason: typed.reason });
+      return withOmpSessionOpenEnv(typed);
+    });
     const manager = new agentManagerModule.AgentManager({
       logger: pino({ enabled: false }),
       clients: registry.clients(),
       providerDefinitions: registry.definitions(),
-      pluginLifecycle: lifecycle,
+      pluginSessions,
       paseoToolsEnabled: false,
       idFactory: () => AGENT_ID,
     }) as unknown as HistoryHostManager;
