@@ -95,6 +95,22 @@ export type HostAgentManagerConstructor = new (
   options: Record<string, unknown>,
 ) => HostAgentManager;
 
+/**
+ * The seam Paseo 0.18 opens a session through: it hands the request to `openSession` and launches
+ * with what comes back, where 0.17 called the lifecycle's `agent.open.before` hook.
+ */
+export function hostPluginSessions(open: (request: unknown) => unknown | Promise<unknown>) {
+  return {
+    async openSession(request: unknown) {
+      return open(request);
+    },
+    sessionTools: () => [],
+    sessionLaunched() {},
+    sessionLaunchFailed() {},
+    closeSession() {},
+  };
+}
+
 export const pluginProviderModulePath: string =
   "../../node_modules/@getpaseo/server/dist/server/server/agent/plugin-provider.js";
 export const timelineContentModulePath: string =

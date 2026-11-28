@@ -13,6 +13,7 @@ import {
   type HostRegistryConstructor,
   type HostSession,
   type HostTimelineItem,
+  hostPluginSessions,
   ManualScheduler,
   MODEL_PUBLIC_ID,
   openHostToolSession,
@@ -103,25 +104,20 @@ describe("OMP direct provider", () => {
     )) as unknown as { AgentManager: HostAgentManagerConstructor };
     const registry = new adapter.PluginAgentClientRegistry(pino({ enabled: false }));
     registry.replace([registration]);
-    const lifecycle = {
-      // Paseo 0.15 dispatches the plugin's agent.session_open registration as agent.open.before.
-      async before(name: string, request: unknown) {
-        if (name !== "agent.session_open" && name !== "agent.open.before") return request;
-        return withOmpWorkspaceIdentity(
-          request as {
-            agentId: string;
-            workspaceId: string | null;
-            env: Record<string, string>;
-          },
-        );
-      },
-      emit() {},
-    };
+    const pluginSessions = hostPluginSessions((request) =>
+      withOmpWorkspaceIdentity(
+        request as {
+          agentId: string;
+          workspaceId: string | null;
+          env: Record<string, string>;
+        },
+      ),
+    );
     const manager = new agentManagerModule.AgentManager({
       logger: pino({ enabled: false }),
       clients: registry.clients(),
       providerDefinitions: registry.definitions(),
-      pluginLifecycle: lifecycle,
+      pluginSessions,
       mcpBaseUrl: `http://127.0.0.1:${mcpServer.port}/mcp/agents`,
       mcpAuthToken: "host-capability-token",
       paseoToolsEnabled: true,
