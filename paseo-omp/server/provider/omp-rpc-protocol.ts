@@ -175,6 +175,8 @@ export const OMP_RPC_COMMAND_POLICIES = {
   abort_and_deliver_queue: "unsupported",
   resume: "unsupported",
   get_model_picker: "unsupported",
+  // Added in OMP 19.3.0.
+  clear_context: "unsupported",
 } as const;
 export const OMP_RPC_RESPONSE_POLICIES = OMP_RPC_COMMAND_POLICIES;
 export const OMP_PROTOCOL_VIOLATION_CATEGORIES = [
