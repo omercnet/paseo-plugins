@@ -63,7 +63,7 @@ host.
 paseo plugin install npm:@omercnet/paseo-fresh-worktrees
 ```
 
-The plugin requires Paseo `>=0.13.0`.
+The plugin requires Paseo `>=0.13.0 <0.19.0`.
 
 ## Develop
 

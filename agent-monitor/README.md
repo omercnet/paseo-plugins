@@ -133,7 +133,7 @@ screen; on hosts without navigation the same tap selects the agent's card in the
 
 ## Install
 
-Requires Paseo `>=0.13.0`, whose background workspaces the monitor lists. Development uses the 0.18 SDK line from the workspace catalog.
+Requires Paseo `>=0.13.0 <0.19.0`, whose background workspaces the monitor lists. Development uses the 0.18 SDK line from the workspace catalog.
 
 Install the published package on the daemon host:
 
@@ -173,7 +173,7 @@ bun run typecheck
 Release Please maintains the version, changelog, component tag, and GitHub release from
 Conventional Commits in the monorepo.
 
-The project supports Paseo `>=0.13.0` and pins `@getpaseo/plugin`, `@getpaseo/client`,
+The project supports Paseo `>=0.13.0 <0.19.0` and pins `@getpaseo/plugin`, `@getpaseo/client`,
 `@getpaseo/protocol`, and `@getpaseo/cli` to the 0.18 SDK line through the workspace catalog. Renovate groups `@getpaseo/*`
 updates so the SDKs move together.
 

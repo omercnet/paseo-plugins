@@ -26,7 +26,7 @@ It prints the SDK pin and every manifest range, npm `latest` and `beta`, the com
 
 If `gh` times out against the GraphQL API, `git ls-remote`/`git fetch` over HTTPS and `npm view` still work. Do not block on it.
 
-Then read the actual API diff yourself: `git -C /tmp/paseo-src diff <from> <to> -- packages/plugin/src packages/protocol/src ':!*.test.ts'`. Note removals, new required props, deprecations (with removal dates), and behaviour changes in the daemon that plugins observe (lifecycle events, agent labels, workspace and worktree flow, notifications, CLI output). Check how `requirements.paseo` is evaluated (`packages/protocol/src/plugin-requirements.ts`): a prerelease passes when its stable core satisfies the range, so `>=0.13.0` accepts `0.13.0-beta.N`.
+Then read the actual API diff yourself: `git -C /tmp/paseo-src diff <from> <to> -- packages/plugin/src packages/protocol/src ':!*.test.ts'`. Note removals, new required props, deprecations (with removal dates), and behaviour changes in the daemon that plugins observe (lifecycle events, agent labels, workspace and worktree flow, notifications, CLI output). Check how `requirements.paseo` is evaluated (`packages/protocol/src/plugin-requirements.ts`) before relying on a prerelease's range match.
 
 ### 2. Per-plugin impact review (parallel, read-only)
 
@@ -46,7 +46,7 @@ Branch `chore/paseo-<ver>` from `origin/main`. One commit and PR title `fix(deps
 
 1. Root `package.json` catalog: pin `@getpaseo/{cli,client,plugin,protocol,server}` to the target together.
 2. `bun install`, then `node ../scripts/shrinkwrap.mjs .` in every plugin that ships `npm-shrinkwrap.json` (`context-mode`, `paseo-omp`, `paseo-shared-browser`).
-3. `requirements.paseo` declares a minimum only (`>=0.13.0`), never a maximum, so a new Paseo line needs no manifest change. Raise the floor only when the plugin starts using an API the old line lacks, and update every doc and test that quotes it (README, OVERVIEW, SUPPORT, docs). Find them with `grep -rnE '>=0\.13\.0'`.
+3. `requirements.paseo` has a minimum and a next-unreleased-minimum cap (`>=0.13.0 <0.19.0`). Each new Paseo minor needs the cap bumped once the nightly Paseo SDK lane passes. Raise the floor only when the plugin starts using an API the old line lacks, and update every doc and test that quotes it (README, OVERVIEW, SUPPORT, docs). Find them with `grep -rnE '>=0\.13\.0 <0\.19\.0'`.
 4. Fix only what the bump breaks. Run `npm run typecheck` in every plugin first; in 0.13 the only break was panel props gaining required fields, which narrowed to `Pick<...>` in `paseo-gas-city`.
 5. Update prose that says "pinned to the <old> SDK line". Leave the `paseo-omp` Docker canary alone; its PR decides (the image digest must be resolved, never invented).
 6. Verify: `npm run check`, `npm run typecheck`, unit tests in all plugins (`npm run check:write` fixes formatting; never hand-format). Then on an isolated daemon: `dev-daemon.sh up <plugin>`, install the other plugins with `$S cli <plugin> plugin install "$PWD/<other>"`, and confirm `$S cli <plugin> plugin ls` shows every one `running` with no error. `paseo-omp` is excluded (its own workflow). `dev-daemon.sh down` afterwards and check `ps`.
@@ -88,7 +88,7 @@ For the user: target and supported versions; the commit-impact summary by plugin
 
 - `npm view @getpaseo/plugin dist-tags`: `latest` can trail a beta by days. A beta pin is acceptable here; the floor-raising PRs should not merge before the line is stable unless the user decides otherwise.
 - `/tmp/paseo-src` `HEAD` is not the tag. Use `git show <tag>:<path>` and `git diff <from> <to>`. Tag objects (`git rev-parse <tag>`) differ from commits (`<tag>^{commit}`); `npm view ... gitHead` matches the commit.
-- A range with a maximum (`^0.12.0`) does not accept `0.13.x`; keep manifests on `>=` so a new minor never breaks installs.
+- A capped range excludes later minors until the nightly Paseo SDK lane passes and the cap is intentionally bumped.
 - A dual-range plugin cannot import from `client/ui` what only the new line exports (`Icon`, `Modal`, `useToast`, `ScrollView`, `TextInput`, `FlatList`, `copyText`, `StreamedText`, `Markdown`).
 - Scouts running concurrently with your edits will cite your uncommitted changes as if they were `HEAD`. Commit early or say so in the brief.
 - A line-anchored edit with stale tags can silently mangle a file. Re-read after every edit, or script multi-site changes and review `git diff`.
