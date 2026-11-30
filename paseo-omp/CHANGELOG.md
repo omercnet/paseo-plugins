@@ -1,5 +1,15 @@
 # Changelog
 
+## [5.8.3](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v5.8.2...paseo-omp-v5.8.3) (2026-11-30)
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.18.1 ([#709](https://github.com/omercnet/paseo-plugins/issues/709)) ([6365fba](https://github.com/omercnet/paseo-plugins/commit/6365fba8dcc7a16ffaa74ec3fa2f042a5d8b02e1))
+* **paseo-omp:** classify the clear context RPC command ([#713](https://github.com/omercnet/paseo-plugins/issues/713)) ([9270e5b](https://github.com/omercnet/paseo-plugins/commit/9270e5b17599474037167d573ffc9ed55d294ae8))
+* **paseo-omp:** start slash-command helpers without a configured model ([#701](https://github.com/omercnet/paseo-plugins/issues/701)) ([fdb5cde](https://github.com/omercnet/paseo-plugins/commit/fdb5cdeba81bdac58277c9925ea394b8fa1a087f))
+* **paseo-omp:** stop catalog discovery when Paseo cancels the request ([#710](https://github.com/omercnet/paseo-plugins/issues/710)) ([e45c618](https://github.com/omercnet/paseo-plugins/commit/e45c61842112f546dfa736c5d20223c129d026cf))
+
 ## [5.8.2](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v5.8.1...paseo-omp-v5.8.2) (2026-11-23)
 
 
