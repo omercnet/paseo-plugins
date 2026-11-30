@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.4](https://github.com/omercnet/paseo-plugins/compare/sandbox-v0.3.3...sandbox-v0.3.4) (2026-11-30)
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.18.1 ([#709](https://github.com/omercnet/paseo-plugins/issues/709)) ([6365fba](https://github.com/omercnet/paseo-plugins/commit/6365fba8dcc7a16ffaa74ec3fa2f042a5d8b02e1))
+
 ## [0.3.3](https://github.com/omercnet/paseo-plugins/compare/sandbox-v0.3.2...sandbox-v0.3.3) (2026-11-20)
 
 

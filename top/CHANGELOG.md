@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1](https://github.com/omercnet/paseo-plugins/compare/top-v2.0.0...top-v2.0.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.18.1 ([#709](https://github.com/omercnet/paseo-plugins/issues/709)) ([6365fba](https://github.com/omercnet/paseo-plugins/commit/6365fba8dcc7a16ffaa74ec3fa2f042a5d8b02e1))
+
 ## [2.0.0](https://github.com/omercnet/paseo-plugins/compare/top-v1.1.3...top-v2.0.0) (2026-11-22)
 
 
