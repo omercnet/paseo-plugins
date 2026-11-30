@@ -34,6 +34,8 @@ export interface OmpSessionDescriptor {
   title?: string;
   updatedAt?: string;
   transcriptFile?: string;
+  /** Last model recorded in the transcript, used for explicit resume. */
+  model?: string;
   firstPromptPreview?: string;
   lastPromptPreview?: string;
 }
@@ -346,6 +348,7 @@ async function parseDescriptor(
     let title: string | undefined;
     let id: string | undefined;
     let cwd: string | undefined;
+    let model: string | undefined;
     let firstPromptPreview: string | undefined;
     let lastPromptPreview: string | undefined;
     const lines = [
@@ -377,6 +380,10 @@ async function parseDescriptor(
         title ??= safeText(record.title, 512);
         continue;
       }
+      if (record.type === "model_change") {
+        model = safeText(record.model, MAX_MODEL_SELECTOR_BYTES) ?? model;
+        continue;
+      }
       if (record.type !== "message") continue;
       const message = record.message;
       if (!message || typeof message !== "object" || Array.isArray(message)) continue;
@@ -394,6 +401,7 @@ async function parseDescriptor(
       transcriptFile: file,
       ...(title ? { title } : {}),
       updatedAt: stat.mtime.toISOString(),
+      ...(model ? { model } : {}),
       ...(firstPromptPreview ? { firstPromptPreview } : {}),
       ...(lastPromptPreview ? { lastPromptPreview } : {}),
     };
