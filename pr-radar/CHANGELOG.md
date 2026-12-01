@@ -6,6 +6,15 @@
 
 * Migrate PR Radar to Paseo 0.8 runtime entries.
 
+## [3.5.2](https://github.com/omercnet/paseo-plugins/compare/pr-radar-v3.5.1...pr-radar-v3.5.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** drop the upper bound from requirements.paseo ([#722](https://github.com/omercnet/paseo-plugins/issues/722)) ([cceaf7f](https://github.com/omercnet/paseo-plugins/commit/cceaf7f5e9ea6d5b43df2282d5371c227ca3e324))
+* **deps:** raise pr-radar and context-mode to Paseo 0.13 ([#718](https://github.com/omercnet/paseo-plugins/issues/718)) ([990b783](https://github.com/omercnet/paseo-plugins/commit/990b783afa414ae3d11afcf90b5870f0471cfa8d)), refs [#716](https://github.com/omercnet/paseo-plugins/issues/716)
+* **deps:** require a minimum Paseo version capped below the next minor ([#715](https://github.com/omercnet/paseo-plugins/issues/715)) ([0e31015](https://github.com/omercnet/paseo-plugins/commit/0e310153025bfc6e7d616fe9a5c64d8845daf4e6))
+
 ## [3.5.1](https://github.com/omercnet/paseo-plugins/compare/pr-radar-v3.5.0...pr-radar-v3.5.1) (2026-11-30)
 
 
