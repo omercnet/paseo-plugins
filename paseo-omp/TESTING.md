@@ -112,6 +112,8 @@ The Linux real-OMP CI matrix downloads checksummed `omp-linux-x64` assets for OM
 
 The controlled canary passed end to end on official Paseo 0.15.0-beta.1 with OMP 18.1.15, 18.8.4, and 18.10.1 on 2026-11-02. In addition to runtime health, catalog, prompts, tools, MCP, permissions, steering, interruption, persistence, Hub, usage, rewind, and plugin RPC coverage, it verified that a direct child has `parentSubagentId: null` and the root task's `toolCallId`, a nested child has its direct parent's public subagent ID and the nested task's `toolCallId`, both children finish as `completed`, and both timelines remain independently fetchable without cross-contamination.
 
+The fixture sets `task.maxRecursionDepth: 2` so this nested scenario stays executable when OMP reduces its default recursion limit.
+
 A separate isolated Paseo 0.11.1 daemon smoke used the deterministic OMP fixture to import and archive a native journal, cold-restart the daemon, remove the working directory, and fetch the archived timeline. The original history and cwd were preserved without unarchiving. Interactive resume still rejected the missing cwd; after restoring it, a send unarchived the agent and resumed interactively with the same opaque persistence handle.
 
 ## OMP RPC compatibility intake

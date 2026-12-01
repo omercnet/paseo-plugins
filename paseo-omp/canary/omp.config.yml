@@ -19,6 +19,9 @@ enabledModels:
 modelProviderOrder:
   - canary-mock
   - canary-ollama
+task:
+  # Keep the nested ancestry scenario runnable when OMP reduces its recursion default.
+  maxRecursionDepth: 2
 retry:
   enabled: false
   modelFallback: false
