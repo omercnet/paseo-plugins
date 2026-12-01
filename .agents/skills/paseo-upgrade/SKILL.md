@@ -46,7 +46,7 @@ Branch `chore/paseo-<ver>` from `origin/main`. One commit and PR title `fix(deps
 
 1. Root `package.json` catalog: pin `@getpaseo/{cli,client,plugin,protocol,server}` to the target together.
 2. `bun install`, then `node ../scripts/shrinkwrap.mjs .` in every plugin that ships `npm-shrinkwrap.json` (`context-mode`, `paseo-omp`, `paseo-shared-browser`).
-3. `requirements.paseo` has a minimum and a next-unreleased-minimum cap (`>=0.13.0 <0.19.0`). Each new Paseo minor needs the cap bumped once the nightly Paseo SDK lane passes. Raise the floor only when the plugin starts using an API the old line lacks, and update every doc and test that quotes it (README, OVERVIEW, SUPPORT, docs). Find them with `grep -rnE '>=0\.13\.0 <0\.19\.0'`.
+3. `requirements.paseo` is a minimum only (`>=0.13.0`), never a maximum: users must not be forced to update plugins as Paseo releases. A new Paseo minor needs no manifest change. Raise a plugin's floor only when it starts using an API the old line lacks, and update every doc and test that quotes it (README, OVERVIEW, SUPPORT, docs). Find them with `grep -rnE '>=0\.13\.0'`.
 4. Fix only what the bump breaks. Run `npm run typecheck` in every plugin first; in 0.13 the only break was panel props gaining required fields, which narrowed to `Pick<...>` in `paseo-gas-city`.
 5. Update prose that says "pinned to the <old> SDK line". Leave the `paseo-omp` Docker canary alone; its PR decides (the image digest must be resolved, never invented).
 6. Verify: `npm run check`, `npm run typecheck`, unit tests in all plugins (`npm run check:write` fixes formatting; never hand-format). Then on an isolated daemon: `dev-daemon.sh up <plugin>`, install the other plugins with `$S cli <plugin> plugin install "$PWD/<other>"`, and confirm `$S cli <plugin> plugin ls` shows every one `running` with no error. `paseo-omp` is excluded (its own workflow). `dev-daemon.sh down` afterwards and check `ps`.
@@ -88,7 +88,7 @@ For the user: target and supported versions; the commit-impact summary by plugin
 
 - `npm view @getpaseo/plugin dist-tags`: `latest` can trail a beta by days. A beta pin is acceptable here; the floor-raising PRs should not merge before the line is stable unless the user decides otherwise.
 - `/tmp/paseo-src` `HEAD` is not the tag. Use `git show <tag>:<path>` and `git diff <from> <to>`. Tag objects (`git rev-parse <tag>`) differ from commits (`<tag>^{commit}`); `npm view ... gitHead` matches the commit.
-- A capped range excludes later minors until the nightly Paseo SDK lane passes and the cap is intentionally bumped.
+- Never add an upper bound to `requirements.paseo`; a capped range excludes later minors and forces a plugin release for every Paseo release.
 - A dual-range plugin cannot import from `client/ui` what only the new line exports (`Icon`, `Modal`, `useToast`, `ScrollView`, `TextInput`, `FlatList`, `copyText`, `StreamedText`, `Markdown`).
 - Scouts running concurrently with your edits will cite your uncommitted changes as if they were `HEAD`. Commit early or say so in the brief.
 - A line-anchored edit with stale tags can silently mangle a file. Re-read after every edit, or script multi-site changes and review `git diff`.
