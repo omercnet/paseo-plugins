@@ -3,6 +3,6 @@
   "description": "Fast-forwards clean local base branches before Paseo creates branch-off worktrees.",
   "icon": "icon.png",
   "requirements": {
-    "paseo": ">=0.13.0 <0.19.0"
+    "paseo": ">=0.13.0"
   }
 }
