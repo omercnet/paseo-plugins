@@ -686,7 +686,7 @@ async function assertNoIgnoredFileOverwrite(
 
 const NUL_BYTE = 0x00;
 const TAB_BYTE = 0x09;
-const SPACE_BYTE = 0x20;
+const SLASH_BYTE = 0x2f;
 const GITLINK_ENTRY_PREFIX = Buffer.from("160000 ");
 
 /** Runs git and returns its stdout undecoded, so a caller can inspect names that are not UTF-8. */
@@ -748,56 +748,163 @@ function submodulePaths(dir: string, lsFilesOutput: Buffer): string[] {
 }
 
 /**
+ * The name a case-insensitive, Unicode-normalizing filesystem (the macOS default) gives a path
+ * component: `SUB` and `sub`, `ſub`, `ß`, `ẞ` and `ss`, or an NFC and an NFD spelling of one name are
+ * the same directory entry there. Lower, upper, lower again approximates full Unicode case folding.
+ */
+function foldedName(name: string): string {
+  return name.normalize("NFD").toLowerCase().toUpperCase().toLowerCase().normalize("NFD");
+}
+
+/** More spellings of one directory than this are refused: no honest tree has them. */
+const MAX_PATH_SPELLINGS = 8;
+
+const MAX_SHOWN_NAME_LENGTH = 80;
+
+/**
+ * A tree-entry name from a pull request, made safe to show: quoted, with control, format (bidi),
+ * private-use, unassigned and line/paragraph-separator characters, quotes and backslashes written
+ * as `\u{hex}` escapes, and cut at 80 characters.
+ */
+function shownName(name: string): string {
+  const characters = [...name];
+  const escaped = characters
+    .slice(0, MAX_SHOWN_NAME_LENGTH)
+    .map((character) =>
+      /[\p{C}\p{Zl}\p{Zp}"\\]/u.test(character)
+        ? `\\u{${(character.codePointAt(0) ?? 0).toString(16)}}`
+        : character,
+    )
+    .join("");
+  return `"${escaped}${characters.length > MAX_SHOWN_NAME_LENGTH ? "…" : ""}"`;
+}
+
+/**
  * `checkout -B` also silently discards a submodule's uncommitted edits and untracked files when the
  * incoming tree replaces the gitlink (or an ancestor directory holding it) with a file, symlink or
  * directory. The dirty check passes because submodules are ignored, so refuse before the switch.
+ * Names are also compared case-folded and normalized: on a case-insensitive filesystem a
+ * different-looking name (`SUB` beside gitlink `sub`) lands on the same directory entry. The fold is
+ * an approximation; `--no-overwrite-ignore` and git's own untracked-directory abort are the backstop
+ * for spellings it misses. The target tree is walked one directory level at a time by tree id (a
+ * pathspec would be Unicode-precomposed by git on macOS), never listed in full, so a huge tree
+ * cannot exhaust the output buffer and a crafted one cannot multiply the work.
  */
 async function assertNoGitlinkToFileOverwrite(
   dir: string,
   target: string,
   prNumber: number,
 ): Promise<void> {
-  const gitlinkPaths = submodulePaths(dir, await runGitBytes(dir, ["ls-files", "-s", "-z"]));
-  if (gitlinkPaths.length === 0) return;
-
-  // Returns the mode of the exact entry at `path` in the target tree (or null when absent). A leaf
-  // produces exactly the entry at `path`; a directory produces only its children (`path/…`).
-  // Compared as bytes, so a sibling with a non-UTF-8 name can neither match nor break it.
-  const targetEntryMode = async (path: string): Promise<string | null> => {
-    const wanted = Buffer.from(path, "utf8");
-    const childPrefix = Buffer.from(`${path}/`, "utf8");
-    const entries = nulSeparatedEntries(
-      await runGitBytes(dir, ["ls-tree", "-z", target, "--", `:(literal)${path}`]),
-    );
-    let hasChildren = false;
-    for (const entry of entries) {
-      const entryPath = entryPathBytes(entry);
-      if (entryPath.equals(wanted)) return entry.subarray(0, entry.indexOf(SPACE_BYTE)).toString();
-      if (hasPrefix(entryPath, childPrefix)) hasChildren = true;
-    }
-    return hasChildren ? "040000" : null;
-  };
-
-  // A gitlink that becomes anything but another gitlink (file, symlink, directory, or removed)
-  // discards the submodule's working tree.
-  for (const path of gitlinkPaths) {
-    if ((await targetEntryMode(path)) !== "160000") {
+  // Any git failure here (a missing object, a bad ref) fails closed with one fixed message;
+  // the git detail stays out of the text shown to the user.
+  const readGitBytes = async (args: string[]): Promise<Buffer> => {
+    try {
+      return await runGitBytes(dir, args);
+    } catch {
       throw new Error(
-        `PR #${prNumber} replaces the submodule under ${path} with a regular file, symlink or directory, which would discard uncommitted changes inside it; move those changes aside, or use CWD-WORKTREE.`,
+        `Could not read the repository to check PR #${prNumber} against its submodules; use CWD-WORKTREE.`,
       );
     }
-  }
-  // An ancestor directory that becomes a leaf (file or symlink) also discards the subtree.
-  for (const path of gitlinkPaths) {
-    let parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-    while (parent) {
-      const mode = await targetEntryMode(parent);
-      if (mode !== null && mode !== "040000") {
+  };
+  const gitlinkPaths = submodulePaths(dir, await readGitBytes(["ls-files", "-s", "-z"]));
+  if (gitlinkPaths.length === 0) return;
+
+  type TreeChild = { name: string; folded: string; mode: string; oid: string };
+  // The direct children of a tree object, listed once per tree. A name git would never write (it
+  // holds a slash, or is empty, `.` or `..`) is no single path component, so no comparison by
+  // component would see it land on the gitlink: refuse the tree. A non-UTF-8 sibling name without
+  // a slash cannot fold onto a strictly UTF-8 submodule path and is skipped without breaking the
+  // check.
+  const listings = new Map<string, TreeChild[]>();
+  const children = async (treeOid: string): Promise<TreeChild[]> => {
+    const cached = listings.get(treeOid);
+    if (cached) return cached;
+    const listed: TreeChild[] = [];
+    for (const entry of nulSeparatedEntries(await readGitBytes(["ls-tree", "-z", treeOid]))) {
+      const tab = entry.indexOf(TAB_BYTE);
+      if (tab === -1) {
         throw new Error(
-          `PR #${prNumber} replaces the submodule under ${parent} with a regular file or symlink, which would discard uncommitted changes inside it; move those changes aside, or use CWD-WORKTREE.`,
+          `Could not read the repository to check PR #${prNumber} against its submodules; use CWD-WORKTREE.`,
         );
       }
-      parent = parent.includes("/") ? parent.slice(0, parent.lastIndexOf("/")) : "";
+      const [mode = "", , oid = ""] = entry.subarray(0, tab).toString("utf8").split(" ");
+      const nameBytes = entryPathBytes(entry);
+      const name = nameBytes.toString("utf8");
+      if (!Buffer.from(name, "utf8").equals(nameBytes)) {
+        if (nameBytes.includes(SLASH_BYTE)) {
+          throw new Error(
+            `PR #${prNumber} has a tree entry named ${shownName(name)}, which git would never write and which could hide a collision with a submodule; use CWD-WORKTREE.`,
+          );
+        }
+        continue;
+      }
+      if (name === "" || name === "." || name === ".." || name.includes("/")) {
+        throw new Error(
+          `PR #${prNumber} has a tree entry named ${shownName(name)}, which git would never write and which could hide a collision with a submodule; use CWD-WORKTREE.`,
+        );
+      }
+      listed.push({ name, folded: foldedName(name), mode, oid });
+    }
+    listings.set(treeOid, listed);
+    return listed;
+  };
+  const joinPath = (directory: string, name: string): string =>
+    directory === "" ? name : `${directory}/${name}`;
+  const rootOid = (await readGitBytes(["rev-parse", "--verify", `${target}^{tree}`]))
+    .toString("utf8")
+    .trim();
+
+  for (const path of gitlinkPaths) {
+    const parts = path.split("/");
+    // The directories of the target tree that carry the path so far under some spelling.
+    let frontier = [{ path: "", oid: rootOid }];
+    for (const [index, part] of parts.entries()) {
+      const folded = foldedName(part);
+      const isLeaf = index === parts.length - 1;
+      const upToHere = parts.slice(0, index + 1).join("/");
+      const matches: { path: string; mode: string; oid: string }[] = [];
+      for (const directory of frontier) {
+        for (const child of await children(directory.oid)) {
+          if (child.folded === folded) {
+            matches.push({ ...child, path: joinPath(directory.path, child.name) });
+          }
+        }
+      }
+      if (matches.length > MAX_PATH_SPELLINGS) {
+        throw new Error(
+          `PR #${prNumber} spells ${upToHere} in too many case or Unicode variants to verify that the submodule under ${path} survives; use CWD-WORKTREE.`,
+        );
+      }
+      const exact = matches.find((match) => match.path === upToHere);
+      if (isLeaf) {
+        // A gitlink that becomes anything but another gitlink (file, symlink, directory, or
+        // removed) discards the submodule's working tree.
+        if (exact?.mode !== "160000") {
+          throw new Error(
+            `PR #${prNumber} replaces the submodule under ${path} with a regular file, symlink or directory, which would discard uncommitted changes inside it; move those changes aside, or use CWD-WORKTREE.`,
+          );
+        }
+        // The gitlink itself must be the only entry that folds to its name.
+        if (matches.length > 1) {
+          throw new Error(
+            `PR #${prNumber} adds an entry that collides with the submodule under ${path} on a case-insensitive or Unicode-normalizing filesystem, which would discard uncommitted changes inside it; move those changes aside, or use CWD-WORKTREE.`,
+          );
+        }
+        continue;
+      }
+      // An ancestor directory that becomes a leaf (file or symlink) also discards the subtree.
+      if (exact && exact.mode !== "040000") {
+        throw new Error(
+          `PR #${prNumber} replaces the submodule under ${upToHere} with a regular file or symlink, which would discard uncommitted changes inside it; move those changes aside, or use CWD-WORKTREE.`,
+        );
+      }
+      // Another spelling may only be a directory, which merges into the same one.
+      if (matches.some((match) => match.mode !== "040000")) {
+        throw new Error(
+          `PR #${prNumber} adds a file that collides with the directory holding the submodule under ${upToHere} on a case-insensitive or Unicode-normalizing filesystem, which would discard uncommitted changes inside it; move those changes aside, or use CWD-WORKTREE.`,
+        );
+      }
+      frontier = matches;
     }
   }
 }
@@ -1099,8 +1206,10 @@ async function prepareLockedWorkspaceCwd(
         throw new Error(`Checkout verification failed for PR #${input.prNumber}.`);
       }
     } else if (await branchExists(baseRoot, localBranchName)) {
-      await assertNoIgnoredFileOverwrite(baseRoot, localBranchName, input.prNumber);
-      await assertNoGitlinkToFileOverwrite(baseRoot, localBranchName, input.prNumber);
+      // A tag of the same name would win a bare name lookup; the checkout takes the branch.
+      const branchRef = `refs/heads/${localBranchName}`;
+      await assertNoIgnoredFileOverwrite(baseRoot, branchRef, input.prNumber);
+      await assertNoGitlinkToFileOverwrite(baseRoot, branchRef, input.prNumber);
       await runGit(baseRoot, ["checkout", "--no-overwrite-ignore", localBranchName]);
     } else {
       const startPoint = await resolveIssueStartPoint(baseRoot, matchingRemote);

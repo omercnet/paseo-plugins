@@ -916,6 +916,302 @@ describe("git hardening", () => {
     expect(gitIn(repoDir, ["branch", "--show-current"])).toBe("main");
   });
 
+  // Publishes a PR head whose root tree is HEAD's root tree plus `extra` top-level entries, built
+  // with `mktree` so names that collide on a case-insensitive filesystem can sit side by side.
+  function pushPrWithRootEntries(
+    repoDir: string,
+    bareDir: string,
+    extra: { mode: string; type: string; sha: string; name: string }[],
+  ): void {
+    const lines = [
+      ...gitIn(repoDir, ["ls-tree", "HEAD"]).split("\n"),
+      ...extra.map((e) => `${e.mode} ${e.type} ${e.sha}\t${e.name}`),
+    ];
+    const tree = execFileSync("git", ["-C", repoDir, "mktree"], {
+      input: `${lines.join("\n")}\n`,
+      encoding: "utf8",
+    }).trim();
+    const commit = gitIn(repoDir, ["commit-tree", tree, "-p", "HEAD", "-m", "collision"]);
+    gitIn(repoDir, ["push", bareDir, `+${commit}:refs/pull/7/head`]);
+  }
+
+  function addGitlinkAndWork(repoDir: string, path: string): string {
+    const sha = gitIn(repoDir, ["rev-parse", "HEAD"]);
+    gitIn(repoDir, ["update-index", "--add", "--cacheinfo", `160000,${sha},${path}`]);
+    gitIn(repoDir, ["commit", "-m", "add gitlink"]);
+    // The submodule's uncommitted work: a file `checkout -B` must never delete.
+    const work = join(repoDir, path, "work.txt");
+    mkdirSync(dirname(work), { recursive: true });
+    writeFileSync(work, "uncommitted\n");
+    return work;
+  }
+
+  function blobSha(repoDir: string, root: string, content: string): string {
+    const file = join(root, "blob-src");
+    writeFileSync(file, content);
+    return gitIn(repoDir, ["hash-object", "-w", file]);
+  }
+
+  test("refuses a PR that keeps a gitlink and adds a file whose name differs only in case", async () => {
+    const root = makeRoot();
+    const { repoDir, bareDir } = makePullableRepo(root);
+    const work = addGitlinkAndWork(repoDir, "sub");
+    const blob = blobSha(repoDir, root, "file\n");
+    // Keeps `sub` (the gitlink) unchanged and adds `SUB`.
+    pushPrWithRootEntries(repoDir, bareDir, [
+      { mode: "100644", type: "blob", sha: blob, name: "SUB" },
+    ]);
+    await expect(prepare(request({ targetDir: repoDir, cwdMode: "CWD-BASE" }))).rejects.toThrow(
+      /collides with the submodule under sub/,
+    );
+    expect(gitIn(repoDir, ["branch", "--show-current"])).toBe("main");
+    expect(existsSync(work)).toBe(true);
+  });
+
+  test("refuses a PR whose tree lists the gitlink path twice differing only in case", async () => {
+    const root = makeRoot();
+    const { repoDir, bareDir } = makePullableRepo(root);
+    const work = addGitlinkAndWork(repoDir, "sub");
+    const sha = gitIn(repoDir, ["rev-parse", "HEAD"]);
+    pushPrWithRootEntries(repoDir, bareDir, [{ mode: "160000", type: "commit", sha, name: "Sub" }]);
+    await expect(prepare(request({ targetDir: repoDir, cwdMode: "CWD-BASE" }))).rejects.toThrow(
+      /collides with the submodule under sub/,
+    );
+    expect(existsSync(work)).toBe(true);
+  });
+
+  test("refuses a PR that keeps a nested gitlink and adds a file named like its ancestor in another case", async () => {
+    const root = makeRoot();
+    const { repoDir, bareDir } = makePullableRepo(root);
+    const work = addGitlinkAndWork(repoDir, "nested/sub");
+    const blob = blobSha(repoDir, root, "file\n");
+    pushPrWithRootEntries(repoDir, bareDir, [
+      { mode: "100644", type: "blob", sha: blob, name: "NESTED" },
+    ]);
+    await expect(prepare(request({ targetDir: repoDir, cwdMode: "CWD-BASE" }))).rejects.toThrow(
+      /collides with the directory holding the submodule under nested/,
+    );
+    expect(gitIn(repoDir, ["branch", "--show-current"])).toBe("main");
+    expect(existsSync(work)).toBe(true);
+  });
+
+  test("refuses a PR that adds a file whose name differs from a gitlink only in Unicode normalization", async () => {
+    const root = makeRoot();
+    const { repoDir, bareDir } = makePullableRepo(root);
+    const nfc = "cafe\u0301".normalize("NFC");
+    const nfd = nfc.normalize("NFD");
+    expect(nfd).not.toBe(nfc);
+    const work = addGitlinkAndWork(repoDir, nfc);
+    const blob = blobSha(repoDir, root, "file\n");
+    pushPrWithRootEntries(repoDir, bareDir, [
+      { mode: "100644", type: "blob", sha: blob, name: nfd },
+    ]);
+    await expect(prepare(request({ targetDir: repoDir, cwdMode: "CWD-BASE" }))).rejects.toThrow(
+      /collides with the submodule under/,
+    );
+    expect(gitIn(repoDir, ["branch", "--show-current"])).toBe("main");
+    expect(existsSync(work)).toBe(true);
+  });
+
+  // U+017F (long s) upper-cases to S, and U+00DF (sharp s) to SS: APFS treats them as `s` and `ss`.
+  test.each([
+    ["sub", "\u017fub"],
+    ["assets", "a\u00dfets"],
+    ["boringssl", "boring\u1e9el"],
+  ])(
+    "refuses %s when a name that full Unicode case folding equates with it is added",
+    async (gitlink, variant) => {
+      const root = makeRoot();
+      const { repoDir, bareDir } = makePullableRepo(root);
+      const blob = blobSha(repoDir, root, "file\n");
+      const work = addGitlinkAndWork(repoDir, gitlink);
+      pushPrWithRootEntries(repoDir, bareDir, [
+        { mode: "100644", type: "blob", sha: blob, name: variant },
+      ]);
+      await expect(prepare(request({ targetDir: repoDir, cwdMode: "CWD-BASE" }))).rejects.toThrow(
+        new RegExp(`collides with the submodule under ${gitlink}`),
+      );
+      expect(existsSync(work)).toBe(true);
+    },
+  );
+
+  function treeWithFile(repoDir: string, name: string, blob: string): string {
+    return execFileSync("git", ["-C", repoDir, "mktree"], {
+      input: `100644 blob ${blob}\t${name}\n`,
+      encoding: "utf8",
+    }).trim();
+  }
+
+  test("refuses a case-variant directory that holds an entry colliding with the gitlink", async () => {
+    const root = makeRoot();
+    const { repoDir, bareDir } = makePullableRepo(root);
+    const work = addGitlinkAndWork(repoDir, "nested/sub");
+    const blob = blobSha(repoDir, root, "file\n");
+    // `NESTED/sub` is a file inside a case-variant of the directory holding the gitlink.
+    pushPrWithRootEntries(repoDir, bareDir, [
+      { mode: "040000", type: "tree", sha: treeWithFile(repoDir, "sub", blob), name: "NESTED" },
+    ]);
+    await expect(prepare(request({ targetDir: repoDir, cwdMode: "CWD-BASE" }))).rejects.toThrow(
+      /collides with the submodule under nested\/sub/,
+    );
+    expect(existsSync(work)).toBe(true);
+  });
+
+  test("refuses a colliding entry inside a Unicode-normalized spelling of the gitlink's directory", async () => {
+    const root = makeRoot();
+    const { repoDir, bareDir } = makePullableRepo(root);
+    const nfcDir = "\u00fc";
+    const nfdDir = "U\u0308";
+    const work = addGitlinkAndWork(repoDir, `${nfcDir}/sub`);
+    const blob = blobSha(repoDir, root, "file\n");
+    // `U` + combining diaeresis is the same directory as `ü` on APFS; git would precompose a
+    // pathspec spelled that way, so the guard must list the directory by tree id.
+    pushPrWithRootEntries(repoDir, bareDir, [
+      { mode: "040000", type: "tree", sha: treeWithFile(repoDir, "sub", blob), name: nfdDir },
+    ]);
+    await expect(prepare(request({ targetDir: repoDir, cwdMode: "CWD-BASE" }))).rejects.toThrow(
+      /collides with the submodule under/,
+    );
+    expect(existsSync(work)).toBe(true);
+  });
+
+  // A PR whose root tree is HEAD's plus one entry whose NAME holds a slash. `mktree` refuses that,
+  // and `git fsck` only warns about it, so the raw tree object is written by hand.
+  function pushPrWithSlashNamedEntry(
+    repoDir: string,
+    bareDir: string,
+    slashName: string,
+    blob: string,
+  ): void {
+    const raw = gitIn(repoDir, ["ls-tree", "HEAD"])
+      .split("\n")
+      .map((line) => {
+        const [mode = "", , oid = ""] = line.slice(0, line.indexOf("\t")).split(" ");
+        return { mode: mode.replace(/^0+/, ""), name: line.slice(line.indexOf("\t") + 1), oid };
+      });
+    raw.push({ mode: "100644", name: slashName, oid: blob });
+    const sortKey = (e: { mode: string; name: string }) =>
+      Buffer.from(e.mode === "40000" ? `${e.name}/` : e.name);
+    raw.sort((a, b) => Buffer.compare(sortKey(a), sortKey(b)));
+    const body = Buffer.concat(
+      raw.map((e) =>
+        Buffer.concat([Buffer.from(`${e.mode} ${e.name}\0`), Buffer.from(e.oid, "hex")]),
+      ),
+    );
+    const tree = execFileSync(
+      "git",
+      ["-C", repoDir, "hash-object", "-t", "tree", "-w", "--literally", "--stdin"],
+      { input: body, encoding: "utf8" },
+    ).trim();
+    const commit = gitIn(repoDir, ["commit-tree", tree, "-p", "HEAD", "-m", "slash"]);
+    gitIn(repoDir, ["push", bareDir, `+${commit}:refs/pull/7/head`]);
+  }
+
+  test("refuses a PR tree holding an entry whose name contains a slash", async () => {
+    const root = makeRoot();
+    const { repoDir, bareDir } = makePullableRepo(root);
+    const work = addGitlinkAndWork(repoDir, "d/sub");
+    const blob = blobSha(repoDir, root, "file\n");
+    // `D/sub` as ONE entry name lands on `d/sub` on a case-insensitive filesystem, over the gitlink.
+    pushPrWithSlashNamedEntry(repoDir, bareDir, "D/sub", blob);
+    await expect(prepare(request({ targetDir: repoDir, cwdMode: "CWD-BASE" }))).rejects.toThrow(
+      /tree entry named "D\/sub"/,
+    );
+    expect(gitIn(repoDir, ["branch", "--show-current"])).toBe("main");
+    expect(existsSync(work)).toBe(true);
+  });
+
+  test("shows an escaped, capped tree-entry name when it refuses a slash-named entry", async () => {
+    const root = makeRoot();
+    const { repoDir, bareDir } = makePullableRepo(root);
+    addGitlinkAndWork(repoDir, "d/sub");
+    const blob = blobSha(repoDir, root, "file\n");
+    // A right-to-left override, a newline and a quote, then 200 more characters and a slash.
+    pushPrWithSlashNamedEntry(repoDir, bareDir, `\u202e\n"${"x".repeat(200)}/sub`, blob);
+    const error = await prepare(request({ targetDir: repoDir, cwdMode: "CWD-BASE" })).then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(Error);
+    const message = error instanceof Error ? error.message : "";
+    expect(message).toContain('named "\\u{202e}\\u{a}\\u{22}');
+    expect(message).toContain("\u2026");
+    expect(message).not.toMatch(/[\u202e\n]/);
+    expect(message).not.toContain("x".repeat(81));
+  });
+
+  test("refuses with one fixed message, without git detail, when the tree cannot be read", async () => {
+    const root = makeRoot();
+    const repoDir = join(root, "repo");
+    initRepo(repoDir, "git@github.com:owner/repo.git");
+    addGitlinkAndWork(repoDir, "submod");
+    gitIn(repoDir, ["checkout", "-b", "pr-radar/issue-12"]);
+    commitFile(repoDir, "issue-work.txt");
+    gitIn(repoDir, ["checkout", "main"]);
+    // Lose the root tree object of the branch tip: the guard cannot read the tree it must check.
+    const tree = gitIn(repoDir, ["rev-parse", "pr-radar/issue-12^{tree}"]);
+    rmSync(join(repoDir, ".git", "objects", tree.slice(0, 2), tree.slice(2)), { force: true });
+    const error = await prepare(
+      request({ itemKind: "issue", prNumber: 12, targetDir: repoDir, cwdMode: "CWD-BASE" }),
+    ).then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(Error);
+    const message = error instanceof Error ? error.message : "";
+    expect(message).toBe(
+      "Could not read the repository to check PR #12 against its submodules; use CWD-WORKTREE.",
+    );
+  });
+
+  test("refuses a PR that spells the gitlink's directory in too many case variants", async () => {
+    const root = makeRoot();
+    const { repoDir, bareDir } = makePullableRepo(root);
+    const work = addGitlinkAndWork(repoDir, "nested/sub");
+    const blob = blobSha(repoDir, root, "file\n");
+    const shared = treeWithFile(repoDir, "other", blob);
+    const variants = Array.from({ length: 9 }, (_, i) =>
+      [..."nested"].map((c, j) => (((i + 1) >> j) & 1 ? c.toUpperCase() : c)).join(""),
+    );
+    pushPrWithRootEntries(
+      repoDir,
+      bareDir,
+      variants.map((name) => ({ mode: "040000", type: "tree", sha: shared, name })),
+    );
+    await expect(prepare(request({ targetDir: repoDir, cwdMode: "CWD-BASE" }))).rejects.toThrow(
+      /too many case or Unicode variants/,
+    );
+    expect(existsSync(work)).toBe(true);
+  });
+
+  test("does not refuse a case-variant directory that only merges beside the gitlink's directory", async () => {
+    const root = makeRoot();
+    const { repoDir, bareDir } = makePullableRepo(root);
+    addGitlinkAndWork(repoDir, "nested/sub");
+    const blob = blobSha(repoDir, root, "file\n");
+    pushPrWithRootEntries(repoDir, bareDir, [
+      { mode: "040000", type: "tree", sha: treeWithFile(repoDir, "other", blob), name: "NESTED" },
+    ]);
+    const result = await prepare(request({ targetDir: repoDir, cwdMode: "CWD-BASE" }));
+    expect(result.cwd).toBe(repoDir);
+    expect(gitIn(repoDir, ["branch", "--show-current"])).toBe("pr-radar/pr-7");
+  });
+
+  test("does not refuse a tree whose other names merely look like the gitlink path", async () => {
+    const root = makeRoot();
+    const { repoDir, bareDir } = makePullableRepo(root);
+    addGitlinkAndWork(repoDir, "nested/sub");
+    const blob = blobSha(repoDir, root, "file\n");
+    pushPrWithRootEntries(repoDir, bareDir, [
+      { mode: "100644", type: "blob", sha: blob, name: "sub" },
+      { mode: "100644", type: "blob", sha: blob, name: "subs" },
+      { mode: "100644", type: "blob", sha: blob, name: "nested2" },
+    ]);
+    const result = await prepare(request({ targetDir: repoDir, cwdMode: "CWD-BASE" }));
+    expect(result.cwd).toBe(repoDir);
+    expect(gitIn(repoDir, ["branch", "--show-current"])).toBe("pr-radar/pr-7");
+  });
+
   test("refuses an issue checkout that replaces a submodule with a file", async () => {
     const root = makeRoot();
     const repoDir = join(root, "repo");
@@ -929,6 +1225,29 @@ describe("git hardening", () => {
     gitIn(repoDir, ["add", "submod"]);
     gitIn(repoDir, ["commit", "-m", "issue replaces submod"]);
     gitIn(repoDir, ["checkout", "main"]);
+    await expect(
+      prepare(
+        request({ itemKind: "issue", prNumber: 12, targetDir: repoDir, cwdMode: "CWD-BASE" }),
+      ),
+    ).rejects.toThrow(/replaces the submodule under submod/);
+    expect(gitIn(repoDir, ["branch", "--show-current"])).toBe("main");
+  });
+
+  test("refuses an issue checkout whose branch name is shadowed by a harmless tag", async () => {
+    const root = makeRoot();
+    const repoDir = join(root, "repo");
+    initRepo(repoDir, "git@github.com:owner/repo.git");
+    const gitlinkSha = gitIn(repoDir, ["rev-parse", "HEAD"]);
+    gitIn(repoDir, ["update-index", "--add", "--cacheinfo", `160000,${gitlinkSha},submod`]);
+    gitIn(repoDir, ["commit", "-m", "add gitlink"]);
+    gitIn(repoDir, ["checkout", "-b", "pr-radar/issue-12"]);
+    gitIn(repoDir, ["rm", "--cached", "submod"]);
+    writeFileSync(join(repoDir, "submod"), "now a file\n");
+    gitIn(repoDir, ["add", "submod"]);
+    gitIn(repoDir, ["commit", "-m", "issue replaces submod"]);
+    gitIn(repoDir, ["checkout", "main"]);
+    // A bare `pr-radar/issue-12` resolves to this tag, not the branch the checkout switches to.
+    gitIn(repoDir, ["tag", "pr-radar/issue-12", "main"]);
     await expect(
       prepare(
         request({ itemKind: "issue", prNumber: 12, targetDir: repoDir, cwdMode: "CWD-BASE" }),
