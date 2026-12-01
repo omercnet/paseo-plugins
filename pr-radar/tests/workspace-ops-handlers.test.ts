@@ -371,6 +371,26 @@ describe("gh environment", () => {
     expect(env.GH_TOKEN).toBe("gh-token-value");
     expect(env.PR_RADAR_TEST_SECRET).toBeUndefined();
   });
+
+  test("hands gh its Windows config location", () => {
+    vi.stubEnv("APPDATA", "C:\\Users\\someone\\AppData\\Roaming");
+    vi.stubEnv("LOCALAPPDATA", "C:\\Users\\someone\\AppData\\Local");
+    const env = ghEnv();
+    expect(env.APPDATA).toBe("C:\\Users\\someone\\AppData\\Roaming");
+    expect(env.LOCALAPPDATA).toBe("C:\\Users\\someone\\AppData\\Local");
+  });
+
+  // Needs a signed-in gh; set PR_RADAR_GH_LIVE=1 to run it.
+  test.runIf(process.platform === "win32" && process.env.PR_RADAR_GH_LIVE === "1")(
+    "gh finds its Windows login with only the allow-listed environment",
+    () => {
+      vi.stubEnv("GH_CONFIG_DIR", undefined);
+      const login = execFileSync("gh", ["api", "user", "--jq", ".login"], { env: ghEnv() })
+        .toString()
+        .trim();
+      expect(login).not.toBe("");
+    },
+  );
 });
 
 describe("source directory confinement", () => {

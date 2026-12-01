@@ -194,6 +194,21 @@ describe("workspace ops helpers", () => {
     expect(isAbsoluteOrHomePath("/tmp/repo")).toBe(true);
     expect(isAbsoluteOrHomePath("pas")).toBe(false);
   });
+
+  test("accepts the host's own absolute paths", () => {
+    expect(isAbsoluteOrHomePath(process.cwd())).toBe(true);
+    expect(isAbsoluteOrHomePath("D:relative")).toBe(false);
+  });
+
+  test.runIf(process.platform === "win32")("accepts Windows drive and UNC paths", () => {
+    expect(isAbsoluteOrHomePath("D:\\src\\repo")).toBe(true);
+    expect(isAbsoluteOrHomePath("D:/src/repo")).toBe(true);
+    expect(isAbsoluteOrHomePath("\\\\server\\share\\repo")).toBe(true);
+  });
+
+  test.runIf(process.platform !== "win32")("keeps POSIX hosts on slash-rooted paths", () => {
+    expect(isAbsoluteOrHomePath("D:\\src\\repo")).toBe(false);
+  });
 });
 
 describe("agent config & draft splitting", () => {
