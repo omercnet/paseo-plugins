@@ -135,8 +135,9 @@ jumps to the chosen workspace's browser panel.
 
 The plugin automatically injects its stdio MCP adapter only when a new, non-internal agent is
 created with a provider that accepts external MCP servers. Agents that already exist, resumed
-sessions, imported sessions, and Paseo's internal agents are not modified (the one exception is the labels list under
-"listed" mode, which is applied at every interactive session open, resumed sessions included). Paseo's built-in OMP
+sessions, imported sessions, and Paseo's internal agents are not modified (the one exception is "listed" mode, which is
+applied at every interactive session open, resumed sessions included, to an agent that matches the provider, workspace,
+project or labels list). Paseo's built-in OMP
 provider accepts session MCP servers, so new OMP agents receive the adapter.
 Pi agents also receive the adapter, but require Pi's optional MCP support to
 launch it.
@@ -163,17 +164,25 @@ disconnect does not close or reset either process.
 By default every new agent gets the adapter. Settings, under Shared Browser, can restrict that:
 
 - **Every new agent** (the default) injects the adapter into every new agent, as above.
-- **Only the agents listed** injects it only into a new agent whose provider id is listed, or whose
-  workspace id or project id is listed, and into any agent that carries a listed label (below).
-  Separate entries with commas or new lines. An empty configuration means no agent.
+- **Only the agents listed** injects it only into an agent whose provider id is listed, or whose
+  workspace id or project id is listed, or that carries a listed label (below). A new agent that matches gets it
+  when it is created; an agent that matches also gets it in every interactive session it opens later, so an agent
+  that existed before it was listed is covered too (below). Separate entries with commas or new lines. An empty
+  configuration means no agent.
+
+**Every session.** In "listed" mode the session-open hook checks all four lists, not only labels. A server returned
+from that hook lasts for that session only, while one added in `agent.create` is stored on the agent. So an agent that
+matches gets the adapter in every interactive session it opens (a new agent, a resume, a refresh, an import), each time
+with a fresh ticket bound to that agent and its workspace. Taking a provider, workspace, project or label off the list
+stops the tool at that agent's next session; an agent that was given the tool in `agent.create` keeps it. The open
+request carries the provider, the workspace id and the labels; only the project needs a lookup of the daemon's
+workspaces, made when a project is listed and nothing else matched. A request that lacks one of these fields (older
+Paseo releases send fewer) does not match on it. The setting is read at every interactive session open of an agent that
+has a workspace; in "Every new agent" mode this does nothing more.
 
 **Labels.** An entry is a label key (`team`: any agent with that label) or `key=value` (`team=blue`:
 that label with exactly that value). Matching is exact and case-sensitive. Labels are not on the
-`agent.create` request, only on the session-open request, so this is decided there, and it works
-differently from the other lists: a server returned from that hook lasts for that session only, while one
-added in `agent.create` is stored on the agent. So an agent with a matching label gets the adapter in
-every interactive session it opens (a new agent, a resume, a refresh, an import), each time with a fresh
-ticket bound to that agent and its workspace; the tickets are revoked together when the agent is
+`agent.create` request, only on the session-open request, so a label is decided only there. The tickets are revoked together when the agent is
 archived, and an agent keeps at most eight bound tickets (the oldest is dropped first, its viewer is detached, and the log gets one line). A bind for a ticket that was issued before the agent was revoked is refused, however late it arrives; a ticket issued after the revocation, for example by a restored agent, binds normally. Helper (background) agents, history sessions and sessions without a workspace are skipped. If
 the ticket cannot be issued or bound the session opens without the tool and the log gets one line. In
 "Every new agent" mode this does nothing, because every new agent already has the tool; an agent that
@@ -189,7 +198,8 @@ the deepest one containing it. Both directories are normalized first (separators
 so a path that climbs out of a workspace does not match it. The lookup includes background workspaces. If
 the list is longer than 20 pages of 200, or the lookup fails, those lists match nothing. Workspaces that
 share a directory cannot be told apart, so listing any of them matches them all. Matching is lexical: nothing on disk is consulted, so symlinks are not resolved and letter case is not folded. A path is only compared when it starts at a root (`/` or a drive such as `C:`); a relative workspace or agent directory never matches. Backslashes are read as separators and only drive paths are modelled, so a UNC path is not recognized (`\\server\share` reads as `/server/share`, and a bare `C:` reads as `C:/`) and a literal backslash in a POSIX file name counts as a separator. The settings read has a 2 second deadline, and a read that is too slow is treated like an unreadable setting, so every new agent gets the tool. The workspace lookup has its own 2 second deadline, and a timeout there counts as no match. Either timeout logs one line, and a slow lookup never holds up agent creation. The check runs before the adapter, its credential or the supervisor are set up, so
-an agent that is not allowed costs nothing. It applies to agents created after the setting is saved. A
+an agent that is not allowed costs nothing. The check at creation applies to agents created after the setting is saved; the check at session open applies from an
+agent's next session. A
 setting that cannot be read or is invalid falls back to every new agent, and the plugin log gets one line
 saying so. The settings screen reports an entry over 256 characters or a list over 200 entries instead of
 cutting it off. Changing the mode in the settings screen also saves the list text as typed, and shows
