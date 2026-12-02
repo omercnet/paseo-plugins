@@ -627,6 +627,21 @@ describe("agent access by label", () => {
     expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
   });
 
+  it("leaves a labelled agent alone when the host omits the background flag, as it does for the other lists", async () => {
+    const { open: hook } = captureHooks(ready({ labels: ["team=blue"] }));
+    const { background: _background, ...rest } = open();
+    const input = rest as unknown as SessionOpenRequest;
+    await expect(hook({ request: input })).resolves.toBe(input);
+    expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
+    expect(browserMocks.bindAgentTicket).not.toHaveBeenCalled();
+  });
+
+  it("still injects for a labelled agent whose background flag is false", async () => {
+    const { open: hook } = captureHooks(ready({ labels: ["team=blue"] }));
+    const result = await hook({ request: open({ background: false }) });
+    expect(result.mcpServers).toHaveProperty("shared-browser");
+  });
+
   it.each([
     [
       "all mode",
