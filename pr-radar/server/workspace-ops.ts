@@ -475,14 +475,22 @@ async function listWorktrees(
   }
 }
 
-async function resolveSuggestedClonePath(sourceDir: string, repository: string): Promise<string> {
-  const { owner, name } = repoParts(repository);
-  if (!name) return join(sourceDir, "repo");
-  const flatPath = join(sourceDir, name);
+async function resolveSuggestedClonePath(
+  sourceDir: SourceDir,
+  repository: string,
+): Promise<string> {
+  // The slug becomes a path, so it is validated before anything is derived from it: `owner/..`
+  // or `owner/..\..\outside` would otherwise probe outside the source directory.
+  if (!isValidRepositorySlug(repository)) return join(sourceDir.expanded, "repo");
+  const { owner, name } = repoParts(repository.trim());
+  const flatPath = join(sourceDir.expanded, name);
+  // Containment before `exists` or any git call: a symlink at the flat path may point elsewhere.
+  // It is returned unprobed, so the launch's own boundary check refuses it by name.
+  if (!(await isInsideSourceDir(sourceDir, flatPath))) return flatPath;
   if (!(await exists(flatPath)) || (await gitRemoteMatches(flatPath, repository))) {
     return flatPath;
   }
-  return owner ? join(sourceDir, owner, name) : flatPath;
+  return join(sourceDir.expanded, owner, name);
 }
 
 export async function listLocalDirsHandler(
@@ -576,7 +584,7 @@ export async function listLocalDirsHandler(
     })
     .slice(0, 40);
 
-  const suggestedClonePath = await resolveSuggestedClonePath(expandedSourceDir, input.repository);
+  const suggestedClonePath = await resolveSuggestedClonePath(sourceDir, input.repository);
   return { expandedSourceDir, entries: filtered, suggestedClonePath };
 }
 
@@ -1032,7 +1040,6 @@ async function prepareLockedWorkspaceCwd(
 
   const settings = await readSettings();
   const sourceDir = await resolveSourceDir(settings.sourceCodeDir);
-  const expandedSourceDir = sourceDir.expanded;
   let baseRoot = input.targetDir ? expandUserPath(input.targetDir) : "";
   if (input.targetDir) {
     await assertInsideSourceDir(sourceDir, baseRoot, "Target directory");
@@ -1040,7 +1047,7 @@ async function prepareLockedWorkspaceCwd(
   let cloned = false;
 
   if (!baseRoot) {
-    baseRoot = await resolveSuggestedClonePath(expandedSourceDir, input.repository);
+    baseRoot = await resolveSuggestedClonePath(sourceDir, input.repository);
     // A symlink in the source directory can point at a checkout elsewhere.
     await assertInsideSourceDir(sourceDir, baseRoot, "Base checkout");
   }
