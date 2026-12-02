@@ -705,6 +705,7 @@ describe("agent access by provider, workspace and project at session open", () =
     browserMocks.bindAgentTicket.mockReset();
   });
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
@@ -731,16 +732,19 @@ describe("agent access by provider, workspace and project at session open", () =
   const context = (list = workspaceList([{ id: "ws_a", projectId: "proj_1" }])) => ({
     paseo: { workspaces: { list } },
   });
+  type Hook = (input: unknown, ctx?: unknown) => Promise<OpenRequest>;
+  // With no third argument the hook gets a default context; pass `undefined` to call it with none.
   const run = (
     values: Record<string, unknown>,
     request: OpenRequest,
-    ctx: unknown = context(),
+    ...ctx: [unknown?]
   ): Promise<OpenRequest> => {
     const { open: hook } = captureHooks(ready(values));
-    return (hook as unknown as (input: unknown, ctx: unknown) => Promise<OpenRequest>)(
-      { request },
-      ctx,
-    );
+    return (hook as unknown as Hook)({ request }, ctx.length > 0 ? ctx[0] : context());
+  };
+  const runWithoutContext = (values: Record<string, unknown>, request: OpenRequest) => {
+    const { open: hook } = captureHooks(ready(values));
+    return (hook as unknown as Hook)({ request });
   };
   const gotTool = (result: OpenRequest) => "shared-browser" in result.mcpServers;
 
@@ -811,9 +815,86 @@ describe("agent access by provider, workspace and project at session open", () =
     expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
   });
 
-  it("still matches a listed provider or workspace when no context is given", async () => {
-    expect(gotTool(await run({ providers: ["codex"] }, open(), undefined))).toBe(true);
-    expect(gotTool(await run({ workspaces: ["ws_a"] }, open(), undefined))).toBe(true);
+  it("still matches a listed provider or workspace when the hook is called with no context", async () => {
+    expect(gotTool(await runWithoutContext({ providers: ["codex"] }, open()))).toBe(true);
+    expect(gotTool(await runWithoutContext({ workspaces: ["ws_a"] }, open()))).toBe(true);
+  });
+
+  it("does not match a project, and does not throw, when the hook is called with no context", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const request = open();
+    await expect(runWithoutContext({ projects: ["proj_1"] }, request)).resolves.toBe(request);
+    expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("a stalled workspace lookup counts as no match, with a log line", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const request = open();
+    const stalled = context(vi.fn(() => new Promise<never>(() => {})));
+    const pending = run({ projects: ["proj_1"] }, request, stalled);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(pending).resolves.toBe(request);
+    expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toMatch(/lookup failed.*timed out/);
+  });
+
+  it("applies a setting change at the next open: a listing removed or added takes effect", async () => {
+    let values: Record<string, unknown> = {
+      mode: "listed",
+      providers: ["codex"],
+      workspaces: [],
+      projects: [],
+      labels: [],
+    };
+    const { open: hook } = captureHooks(async () => ({ status: "ready", values }));
+    const call = (request: OpenRequest) =>
+      (hook as unknown as Hook)({ request }, context()) as Promise<OpenRequest>;
+    expect(gotTool(await call(open()))).toBe(true);
+    values = { ...values, providers: [] };
+    const second = open();
+    await expect(call(second)).resolves.toBe(second);
+    values = { ...values, workspaces: ["ws_a"] };
+    expect(gotTool(await call(open()))).toBe(true);
+    expect(browserMocks.issueAgentTicket).toHaveBeenCalledTimes(2);
+  });
+
+  describe("when the host does not say whether the agent is a background helper", () => {
+    const withoutBackground = (over: Partial<OpenRequest> = {}): OpenRequest => {
+      const { background: _background, ...rest } = open(over);
+      return rest as unknown as OpenRequest;
+    };
+
+    it.each([
+      ["provider", { providers: ["codex"] }],
+      ["workspace", { workspaces: ["ws_a"] }],
+      ["project", { projects: ["proj_1"] }],
+    ])("does not give the tool for a matching %s", async (_name, values) => {
+      const request = withoutBackground();
+      await expect(run(values, request)).resolves.toBe(request);
+      expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
+      expect(browserMocks.bindAgentTicket).not.toHaveBeenCalled();
+    });
+
+    it("does not look the project up either", async () => {
+      const list = workspaceList([{ id: "ws_a", projectId: "proj_1" }]);
+      await run({ projects: ["proj_1"] }, withoutBackground(), context(list));
+      expect(list).not.toHaveBeenCalled();
+    });
+
+    it("gives the tool once the flag is present and false", async () => {
+      expect(gotTool(await run({ workspaces: ["ws_a"] }, open({ background: false })))).toBe(true);
+    });
+
+    it("never gives it to a helper whose flag is true", async () => {
+      const request = open({ background: true });
+      await expect(run({ workspaces: ["ws_a"], providers: ["codex"] }, request)).resolves.toBe(
+        request,
+      );
+      expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
+    });
   });
 
   it.each([

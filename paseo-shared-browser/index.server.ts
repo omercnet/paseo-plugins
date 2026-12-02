@@ -243,7 +243,8 @@ export default function contribute(server: PluginServerContext) {
     context: PluginHookContext | undefined,
   ) => {
     // Older Paseo releases (0.13) do not send labels, a background flag or MCP servers on this request, so a missing field
-    // never matches. The open request carries the provider, the workspace id and the labels; only the project is looked up.
+    // never matches, and an omitted background flag keeps a provider, workspace or project match from applying (it cannot
+    // be told from a helper). The open request carries the provider, the workspace id and the labels; only the project is looked up.
     const { labels, background, mcpServers, provider } = request as PluginSessionOpenRequest &
       OptionalOpenFields;
     if (request.purpose !== "interactive" || background === true || !request.workspaceId)
@@ -254,7 +255,7 @@ export default function contribute(server: PluginServerContext) {
       )?.projectId;
     const allowed = await agentGetsBrowserAtOpen(
       await readAccess(true),
-      { provider, workspaceId: request.workspaceId, labels },
+      { provider, workspaceId: request.workspaceId, labels, background },
       projectOf,
     );
     if (!allowed) return request;

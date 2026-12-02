@@ -357,7 +357,7 @@ describe("only absolute directories match a workspace", () => {
 });
 
 describe("who gets the browser tool at session open", () => {
-  const agent = { provider: "p", workspaceId: "ws_a", labels: { team: "blue" } };
+  const agent = { provider: "p", workspaceId: "ws_a", labels: { team: "blue" }, background: false };
   const projectOf = async (id: string) => (id === "ws_a" ? "proj_1" : undefined);
   const cases: [string, AgentAccess, boolean][] = [
     ["all mode adds nothing at open", { ...DEFAULT_AGENT_ACCESS, providers: ["p"] }, false],
@@ -390,6 +390,32 @@ describe("who gets the browser tool at session open", () => {
     expect(await agentGetsBrowserAtOpen(access, { workspaceId: "ws_x" }, projectOf)).toBe(false);
     const failing = async () => Promise.reject(new Error("down"));
     expect(await agentGetsBrowserAtOpen(access, agent, failing)).toBe(false);
+  });
+
+  it("matches the provider, workspace and project lists only when background is present and false", async () => {
+    const lists = [
+      listed({ providers: ["p"] }),
+      listed({ workspaces: ["ws_a"] }),
+      listed({ projects: ["proj_1"] }),
+    ];
+    for (const access of lists) {
+      expect(await agentGetsBrowserAtOpen(access, { ...agent, background: false }, projectOf)).toBe(
+        true,
+      );
+      expect(
+        await agentGetsBrowserAtOpen(access, { ...agent, background: undefined }, projectOf),
+      ).toBe(false);
+      expect(await agentGetsBrowserAtOpen(access, { ...agent, background: true }, projectOf)).toBe(
+        false,
+      );
+    }
+  });
+
+  it("keeps the label rule as it was: a label matches whether or not the flag is present", async () => {
+    const access = listed({ labels: ["team"] });
+    expect(
+      await agentGetsBrowserAtOpen(access, { ...agent, background: undefined }, projectOf),
+    ).toBe(true);
   });
 
   it("does not match on a provider or labels the request did not send", async () => {

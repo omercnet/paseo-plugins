@@ -177,7 +177,9 @@ with a fresh ticket bound to that agent and its workspace. Taking a provider, wo
 stops the tool at that agent's next session; an agent that was given the tool in `agent.create` keeps it. The open
 request carries the provider, the workspace id and the labels; only the project needs a lookup of the daemon's
 workspaces, made when a project is listed and nothing else matched. A request that lacks one of these fields (older
-Paseo releases send fewer) does not match on it. The setting is read at every interactive session open of an agent that
+Paseo releases send fewer) does not match on it. The provider, workspace and project lists apply only when the request says
+`background` is present and `false`; a host that omits the flag cannot say whether the agent is a background helper, so
+those lists fail closed there. (The labels list keeps the rule it had: it skips only a flag that is `true`.) The setting is read at every interactive session open of an agent that
 has a workspace; in "Every new agent" mode this does nothing more.
 
 **Labels.** An entry is a label key (`team`: any agent with that label) or `key=value` (`team=blue`:
