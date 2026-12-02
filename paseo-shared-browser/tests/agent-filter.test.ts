@@ -411,11 +411,17 @@ describe("who gets the browser tool at session open", () => {
     }
   });
 
-  it("keeps the label rule as it was: a label matches whether or not the flag is present", async () => {
+  it("matches a label only when background is present and false", async () => {
     const access = listed({ labels: ["team"] });
+    expect(await agentGetsBrowserAtOpen(access, { ...agent, background: false }, projectOf)).toBe(
+      true,
+    );
     expect(
       await agentGetsBrowserAtOpen(access, { ...agent, background: undefined }, projectOf),
-    ).toBe(true);
+    ).toBe(false);
+    expect(await agentGetsBrowserAtOpen(access, { ...agent, background: true }, projectOf)).toBe(
+      false,
+    );
   });
 
   it("does not match on a provider or labels the request did not send", async () => {

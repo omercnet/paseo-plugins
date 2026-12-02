@@ -188,10 +188,9 @@ export interface OpenedAgent {
  * It applies to the "listed" mode only; in "all" every new agent already has the tool. The session-open request carries the
  * provider, the workspace id and the labels, so only the project needs a lookup: `projectOf` is called last, only when a
  * project is listed and nothing else matched, and if it throws the project list does not match. A request that lacks a
- * field (older Paseo releases send fewer) simply does not match on that field. The provider, workspace and project lists
- * match only when `background` is present and `false`: a host that omits the flag cannot say whether the agent is a
- * background helper, so those lists fail closed. The labels list keeps the rule it had before (the caller already skips a
- * flag that is `true`).
+ * field (older Paseo releases send fewer) simply does not match on that field. All four lists match only when `background`
+ * is present and `false`: a host that omits the flag cannot say whether the agent is a background helper, so they fail
+ * closed.
  */
 export async function agentGetsBrowserAtOpen(
   access: AgentAccess,
@@ -199,8 +198,8 @@ export async function agentGetsBrowserAtOpen(
   projectOf: (workspaceId: string) => Promise<string | undefined>,
 ): Promise<boolean> {
   if (access.mode !== "listed") return false;
-  if (agent.labels !== undefined && labelMatches(access.labels, agent.labels)) return true;
   if (agent.background !== false) return false;
+  if (agent.labels !== undefined && labelMatches(access.labels, agent.labels)) return true;
   if (agent.provider !== undefined && access.providers.includes(agent.provider)) return true;
   if (access.workspaces.includes(agent.workspaceId)) return true;
   if (access.projects.length === 0) return false;
