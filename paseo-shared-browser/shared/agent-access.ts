@@ -4,8 +4,9 @@
  * "all" injects the adapter into every new agent (the behaviour before this setting existed, and the
  * default). "listed" injects it only when the new agent matches an entry of one of four lists: its
  * provider id, the id of its workspace, the id of its workspace's project, or one of its labels. An empty configuration
- * means no agent. Agents that already exist are never changed, except that an agent chosen by label gets the tool in
- * every interactive session it opens, resumed ones included.
+ * means no agent. A new agent that matches is given the tool when it is created. An agent that matches any of the four
+ * lists also gets the tool in every interactive session it opens, resumed ones included, so an agent that existed before
+ * it was listed is covered too.
  *
  * `agent.create` carries the provider and the working directory but no labels and no workspace id, so
  * the workspace is found by matching the directory against the daemon's workspaces.
@@ -172,6 +173,43 @@ export function agentGetsBrowserByLabel(
   labels: Readonly<Record<string, string>>,
 ): boolean {
   return access.mode === "listed" && labelMatches(access.labels, labels);
+}
+
+export interface OpenedAgent {
+  provider?: string | undefined;
+  workspaceId: string;
+  labels?: Readonly<Record<string, string>> | undefined;
+  /** The open request's background flag. Older Paseo releases omit it, which is not the same as `false`. */
+  background?: boolean | undefined;
+}
+
+/**
+ * True when an agent gets the browser tool in a session it opens (a resume, a refresh, an import, or its first session).
+ * It applies to the "listed" mode only; in "all" every new agent already has the tool. The session-open request carries the
+ * provider, the workspace id and the labels, so only the project needs a lookup: `projectOf` is called last, only when a
+ * project is listed and nothing else matched, and if it throws the project list does not match. A request that lacks a
+ * field (older Paseo releases send fewer) simply does not match on that field. The provider, workspace and project lists
+ * match only when `background` is present and `false`: a host that omits the flag cannot say whether the agent is a
+ * background helper, so those lists fail closed. The labels list keeps the rule it had before (the caller already skips a
+ * flag that is `true`).
+ */
+export async function agentGetsBrowserAtOpen(
+  access: AgentAccess,
+  agent: OpenedAgent,
+  projectOf: (workspaceId: string) => Promise<string | undefined>,
+): Promise<boolean> {
+  if (access.mode !== "listed") return false;
+  if (agent.labels !== undefined && labelMatches(access.labels, agent.labels)) return true;
+  if (agent.background !== false) return false;
+  if (agent.provider !== undefined && access.providers.includes(agent.provider)) return true;
+  if (access.workspaces.includes(agent.workspaceId)) return true;
+  if (access.projects.length === 0) return false;
+  try {
+    const projectId = await projectOf(agent.workspaceId);
+    return projectId !== undefined && access.projects.includes(projectId);
+  } catch {
+    return false;
+  }
 }
 
 export const MAX_LIST_ENTRIES = MAX_ENTRIES;

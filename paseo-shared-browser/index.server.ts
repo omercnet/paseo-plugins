@@ -42,7 +42,7 @@ import {
   accessFromState,
   agentAccessSettings,
   agentGetsBrowser,
-  agentGetsBrowserByLabel,
+  agentGetsBrowserAtOpen,
   DEFAULT_AGENT_ACCESS,
 } from "./shared/agent-access";
 import {
@@ -116,6 +116,7 @@ function mcpBundlePath(): string {
 
 /** Fields of the session-open request that only newer Paseo releases send. */
 interface OptionalOpenFields {
+  provider?: string;
   labels?: Readonly<Record<string, string>>;
   background?: boolean;
   mcpServers?: Record<string, unknown>;
@@ -217,7 +218,7 @@ export default function contribute(server: PluginServerContext) {
     };
   });
 
-  server.before("agent.session_open", async ({ request }) => {
+  server.before("agent.session_open", async ({ request }, context) => {
     const ticket = request.env[TICKET_ENV];
     if (request.reason === "create" && ticket) {
       if (request.purpose !== "interactive" || !request.workspaceId) return request;
@@ -228,26 +229,40 @@ export default function contribute(server: PluginServerContext) {
     // The env ticket is the only signal that the create hook already stored the server on this agent: the host sends
     // mcpServers as {} to out-of-process plugins, so that field says nothing about what is stored.
     if (ticket) return request;
-    return injectByLabel(request);
+    return injectListed(request, context);
   });
 
-  // Labels are on the session-open request but not on agent.create, so an agent chosen by label is handled here, in every
-  // interactive session of an agent that carries a matching label: a server returned from this hook lasts for that session
-  // only (unlike one added in agent.create, which is stored on the agent), so each open issues and binds a fresh ticket.
-  // Agents that gave no label, helpers, and sessions without a workspace are returned at once. Nothing here throws: a
+  // An agent that matches any of the four lists (provider, workspace, project or label) gets the tool here, in every
+  // interactive session it opens: a new agent, a resume, a refresh or an import. A server returned from this hook lasts for
+  // that session only (unlike one added in agent.create, which is stored on the agent), so each open issues and binds a
+  // fresh ticket, and taking a list entry away stops the tool at the agent's next session. Helpers, history reads, sessions
+  // without a workspace, and agents that already hold a create-time ticket are returned at once. Nothing here throws: a
   // failure leaves the session without the tool instead of failing it.
-  const injectByLabel = async (request: PluginSessionOpenRequest) => {
-    // Older Paseo releases (0.13) do not send labels, a background flag or MCP servers on this request, so this does nothing there.
-    const { labels, background, mcpServers } = request as PluginSessionOpenRequest &
+  const injectListed = async (
+    request: PluginSessionOpenRequest,
+    context: PluginHookContext | undefined,
+  ) => {
+    // Older Paseo releases (0.13) do not send labels, a background flag or MCP servers on this request, so a missing field
+    // never matches, and an omitted background flag keeps a provider, workspace or project match from applying (it cannot
+    // be told from a helper). The open request carries the provider, the workspace id and the labels; only the project is looked up.
+    const { labels, background, mcpServers, provider } = request as PluginSessionOpenRequest &
       OptionalOpenFields;
     if (request.purpose !== "interactive" || background === true || !request.workspaceId)
       return request;
-    if (!labels || Object.keys(labels).length === 0) return request;
-    if (!agentGetsBrowserByLabel(await readAccess(true), labels)) return request;
+    const projectOf = async (workspaceId: string) =>
+      (await lookupWorkspaces(context?.paseo as PluginHookContext["paseo"])).find(
+        (workspace) => workspace.id === workspaceId,
+      )?.projectId;
+    const allowed = await agentGetsBrowserAtOpen(
+      await readAccess(true),
+      { provider, workspaceId: request.workspaceId, labels, background },
+      projectOf,
+    );
+    if (!allowed) return request;
     const ticket = randomBytes(32).toString("base64url");
     if (!(await issueTicketWithinDeadline(ticket))) {
       console.warn(
-        "shared-browser: could not issue a browser ticket for a labelled agent; the session opens without it",
+        "shared-browser: could not issue a browser ticket for a listed agent; the session opens without it",
       );
       return request;
     }
@@ -259,7 +274,7 @@ export default function contribute(server: PluginServerContext) {
       );
     } catch (error) {
       console.warn(
-        `shared-browser: could not bind the browser ticket for a labelled agent (${error instanceof Error ? error.message : "error"}); the session opens without it`,
+        `shared-browser: could not bind the browser ticket for a listed agent (${error instanceof Error ? error.message : "error"}); the session opens without it`,
       );
       return request;
     }
