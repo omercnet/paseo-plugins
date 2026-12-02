@@ -4,6 +4,7 @@ import {
   accessFromState,
   agentAccessSchema,
   agentGetsBrowser,
+  agentGetsBrowserAtOpen,
   agentGetsBrowserByLabel,
   DEFAULT_AGENT_ACCESS,
   isAbsoluteDirectory,
@@ -352,5 +353,47 @@ describe("only absolute directories match a workspace", () => {
     for (const cwd of ["", ".", "etc", "../etc"])
       expect(workspacesForDirectory(cwd, root)).toEqual([]);
     expect(workspacesForDirectory("/etc", root).map((w) => w.id)).toEqual(["root"]);
+  });
+});
+
+describe("who gets the browser tool at session open", () => {
+  const agent = { provider: "p", workspaceId: "ws_a", labels: { team: "blue" } };
+  const projectOf = async (id: string) => (id === "ws_a" ? "proj_1" : undefined);
+  const cases: [string, AgentAccess, boolean][] = [
+    ["all mode adds nothing at open", { ...DEFAULT_AGENT_ACCESS, providers: ["p"] }, false],
+    ["listed and empty: no agent", listed({}), false],
+    ["provider listed", listed({ providers: ["p"] }), true],
+    ["provider not listed", listed({ providers: ["q"] }), false],
+    ["workspace listed", listed({ workspaces: ["ws_a"] }), true],
+    ["another workspace listed", listed({ workspaces: ["ws_b"] }), false],
+    ["project of the workspace listed", listed({ projects: ["proj_1"] }), true],
+    ["another project listed", listed({ projects: ["proj_2"] }), false],
+    ["label key listed", listed({ labels: ["team"] }), true],
+    ["label value listed", listed({ labels: ["team=blue"] }), true],
+    ["label with another value", listed({ labels: ["team=red"] }), false],
+  ];
+  it.each(cases)("%s", async (_name, access, expected) => {
+    expect(await agentGetsBrowserAtOpen(access, agent, projectOf)).toBe(expected);
+  });
+
+  it("looks the project up last, and only when a project is listed", async () => {
+    const lookup = vi.fn(projectOf);
+    await agentGetsBrowserAtOpen(listed({ providers: ["p"], projects: ["proj_1"] }), agent, lookup);
+    await agentGetsBrowserAtOpen(listed({ providers: ["q"] }), agent, lookup);
+    expect(lookup).not.toHaveBeenCalled();
+    await agentGetsBrowserAtOpen(listed({ providers: ["q"], projects: ["proj_1"] }), agent, lookup);
+    expect(lookup).toHaveBeenCalledWith("ws_a");
+  });
+
+  it("does not match a project when the lookup finds nothing or throws", async () => {
+    const access = listed({ projects: ["proj_1"] });
+    expect(await agentGetsBrowserAtOpen(access, { workspaceId: "ws_x" }, projectOf)).toBe(false);
+    const failing = async () => Promise.reject(new Error("down"));
+    expect(await agentGetsBrowserAtOpen(access, agent, failing)).toBe(false);
+  });
+
+  it("does not match on a provider or labels the request did not send", async () => {
+    const access = listed({ providers: ["p"], labels: ["team"] });
+    expect(await agentGetsBrowserAtOpen(access, { workspaceId: "ws_a" }, projectOf)).toBe(false);
   });
 });

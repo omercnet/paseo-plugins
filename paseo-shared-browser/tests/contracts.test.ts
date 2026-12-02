@@ -609,12 +609,11 @@ describe("agent access by label", () => {
     expect(browserMocks.bindAgentTicket).not.toHaveBeenCalled();
   });
 
-  it("does not read the setting for an agent with no labels", async () => {
-    const read = vi.fn(ready({ labels: ["team"] }));
-    const { open: hook } = captureHooks(read);
+  it("leaves an agent with no labels alone when only a label is listed", async () => {
+    const { open: hook } = captureHooks(ready({ labels: ["team"] }));
     const input = open({ labels: {} });
     await expect(hook({ request: input })).resolves.toBe(input);
-    expect(read).not.toHaveBeenCalled();
+    expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -696,6 +695,185 @@ describe("agent access by label", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe("agent access by provider, workspace and project at session open", () => {
+  beforeEach(() => {
+    vi.stubEnv("PASEO_HOME", join(tmpdir(), "shared-browser-open-tests-no-home"));
+    browserMocks.issueAgentTicket.mockReset();
+    browserMocks.bindAgentTicket.mockReset();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  type OpenRequest = SessionOpenRequest & { provider?: string };
+  const ready = (values: Record<string, unknown>) => async () => ({
+    status: "ready",
+    values: { mode: "listed", providers: [], workspaces: [], projects: [], labels: [], ...values },
+  });
+  const open = (over: Partial<OpenRequest> = {}): OpenRequest => ({
+    agentId: "agent-1",
+    workspaceId: "ws_a",
+    provider: "codex",
+    reason: "resume",
+    purpose: "interactive",
+    background: false,
+    labels: {},
+    env: { EXISTING: "value" },
+    mcpServers: { other: { type: "stdio" } },
+    ...over,
+  });
+  const workspaceList = (entries: unknown[]) =>
+    vi.fn().mockResolvedValue({ entries, pageInfo: { nextCursor: null, hasMore: false } });
+  const context = (list = workspaceList([{ id: "ws_a", projectId: "proj_1" }])) => ({
+    paseo: { workspaces: { list } },
+  });
+  const run = (
+    values: Record<string, unknown>,
+    request: OpenRequest,
+    ctx: unknown = context(),
+  ): Promise<OpenRequest> => {
+    const { open: hook } = captureHooks(ready(values));
+    return (hook as unknown as (input: unknown, ctx: unknown) => Promise<OpenRequest>)(
+      { request },
+      ctx,
+    );
+  };
+  const gotTool = (result: OpenRequest) => "shared-browser" in result.mcpServers;
+
+  it.each([
+    ["provider", { providers: ["codex"] }],
+    ["workspace", { workspaces: ["ws_a"] }],
+    ["project", { projects: ["proj_1"] }],
+    ["label", { labels: ["team"] }],
+  ])("gives a resumed agent the tool when its %s is listed", async (_name, values) => {
+    const result = await run(values, open({ labels: { team: "blue" } }));
+    expect(gotTool(result)).toBe(true);
+    expect(result.mcpServers).toHaveProperty("other");
+    const ticket = (result.mcpServers["shared-browser"] as { env: Record<string, string> }).env
+      .PASEO_SHARED_BROWSER_TICKET;
+    expect(browserMocks.issueAgentTicket).toHaveBeenCalledWith(ticket);
+    expect(browserMocks.bindAgentTicket).toHaveBeenCalledWith(ticket, "agent-1", "ws_a");
+    expect(result.env).toEqual({ EXISTING: "value" });
+  });
+
+  it.each([
+    ["a provider that is not listed", { providers: ["claude"] }],
+    ["a workspace that is not listed", { workspaces: ["ws_z"] }],
+    ["a project that is not listed", { projects: ["proj_9"] }],
+    ["no entries at all", {}],
+    ["a provider id that only prefixes a listed one", { providers: ["codex-extra"] }],
+  ])("leaves an agent alone with %s", async (_name, values) => {
+    const request = open();
+    await expect(run(values, request)).resolves.toBe(request);
+    expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
+    expect(browserMocks.bindAgentTicket).not.toHaveBeenCalled();
+  });
+
+  it.each(["create", "resume", "refresh", "import"] as const)(
+    "binds a new ticket at every open (%s)",
+    async (reason) => {
+      const first = await run({ providers: ["codex"] }, open({ reason: "create" }));
+      const second = await run({ providers: ["codex"] }, open({ reason }));
+      const ticketOf = (r: OpenRequest) =>
+        (r.mcpServers["shared-browser"] as { env: Record<string, string> }).env
+          .PASEO_SHARED_BROWSER_TICKET;
+      expect(ticketOf(second)).not.toBe(ticketOf(first));
+      expect(browserMocks.bindAgentTicket).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("looks the project up only when a project is listed and nothing else matched", async () => {
+    const list = workspaceList([{ id: "ws_a", projectId: "proj_1" }]);
+    await run({ providers: ["codex"], projects: ["proj_1"] }, open(), context(list));
+    await run({ workspaces: ["ws_a"], projects: ["proj_1"] }, open(), context(list));
+    await run({ providers: ["codex"] }, open(), context(list));
+    expect(list).not.toHaveBeenCalled();
+    await run({ projects: ["proj_1"] }, open(), context(list));
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not match a project when the workspace list has no entry for the agent's workspace", async () => {
+    const list = workspaceList([{ id: "ws_other", projectId: "proj_1" }]);
+    const request = open();
+    await expect(run({ projects: ["proj_1"] }, request, context(list))).resolves.toBe(request);
+  });
+
+  it("does not match a project, and does not throw, when the workspace lookup fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const request = open();
+    const failing = context(vi.fn().mockRejectedValue(new Error("daemon busy")));
+    await expect(run({ projects: ["proj_1"] }, request, failing)).resolves.toBe(request);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
+  });
+
+  it("still matches a listed provider or workspace when no context is given", async () => {
+    expect(gotTool(await run({ providers: ["codex"] }, open(), undefined))).toBe(true);
+    expect(gotTool(await run({ workspaces: ["ws_a"] }, open(), undefined))).toBe(true);
+  });
+
+  it.each([
+    ["a helper agent", { background: true }],
+    ["a history session", { purpose: "history" as const }],
+    ["a session without a workspace", { workspaceId: null }],
+  ])("leaves %s alone even when its provider is listed", async (_name, over) => {
+    const request = open(over);
+    await expect(run({ providers: ["codex"] }, request)).resolves.toBe(request);
+    expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
+  });
+
+  it("does nothing in all mode, and does not read a stale entry as a match", async () => {
+    const { open: hook } = captureHooks(async () => ({
+      status: "ready",
+      values: { mode: "all", providers: ["codex"], workspaces: ["ws_a"], projects: [], labels: [] },
+    }));
+    const request = open();
+    await expect(hook({ request })).resolves.toBe(request);
+    expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the default and does nothing when the setting cannot be read", async () => {
+    const { open: hook } = captureHooks(async () => Promise.reject(new Error("down")));
+    const request = open();
+    await expect(hook({ request })).resolves.toBe(request);
+    expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
+  });
+
+  it("does not match on a field an older Paseo release does not send", async () => {
+    const {
+      provider: _provider,
+      labels: _labels,
+      background: _b,
+      mcpServers: _m,
+      ...older
+    } = open();
+    const request = older as unknown as OpenRequest;
+    await expect(run({ providers: ["codex"], labels: ["team"] }, request)).resolves.toBe(request);
+    expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
+  });
+
+  it("leaves an agent that holds a create-time ticket alone, so the tool is not added twice", async () => {
+    const request = open({ env: { PASEO_SHARED_BROWSER_TICKET: "t".repeat(32) } });
+    await expect(run({ providers: ["codex"] }, request)).resolves.toBe(request);
+    expect(browserMocks.issueAgentTicket).not.toHaveBeenCalled();
+    expect(browserMocks.bindAgentTicket).not.toHaveBeenCalled();
+  });
+
+  it("opens the session without the tool, and logs one line, when the ticket cannot be issued or bound", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    browserMocks.issueAgentTicket.mockRejectedValueOnce(new Error("supervisor down"));
+    const first = open();
+    await expect(run({ providers: ["codex"] }, first)).resolves.toBe(first);
+    browserMocks.bindAgentTicket.mockRejectedValueOnce(new Error("Unknown agent ticket"));
+    const second = open();
+    await expect(run({ providers: ["codex"] }, second)).resolves.toBe(second);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(String(warn.mock.calls[0]?.[0])).toMatch(/could not issue/);
+    expect(String(warn.mock.calls[1]?.[0])).toMatch(/could not bind/);
   });
 });
 
