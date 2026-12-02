@@ -469,7 +469,9 @@ export function StartAgentModal({
               onChangeText={(next) => {
                 setDirFilter(next);
                 const trimmed = next.trim();
-                if (trimmed.startsWith("/") || trimmed.startsWith("~/")) {
+                // The client may run on another device than the host, so accept POSIX, home,
+                // Windows drive and UNC forms; the host validates the path against its own OS.
+                if (/^(?:\/|~\/|[A-Za-z]:[\\/]|\\\\)/.test(trimmed)) {
                   setSelectedDir(trimmed);
                   setAllowClone(false);
                 }

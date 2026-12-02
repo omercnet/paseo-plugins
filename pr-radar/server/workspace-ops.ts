@@ -32,6 +32,9 @@ const BASE_ENV_KEYS: ReadonlySet<string> = new Set([
   "LANGUAGE",
 ]);
 const GH_ENV_KEYS: ReadonlySet<string> = new Set([
+  // Windows: gh keeps its config and login in %APPDATA%\GitHub CLI when GH_CONFIG_DIR is unset.
+  "APPDATA",
+  "LOCALAPPDATA",
   "GH_TOKEN",
   "GITHUB_TOKEN",
   "GH_ENTERPRISE_TOKEN",
@@ -304,12 +307,34 @@ async function realpathLoose(target: string): Promise<string> {
   }
 }
 
+/** The configured source directory as written (expanded) and with symlinks resolved. */
+interface SourceDir {
+  expanded: string;
+  real: string;
+}
+
+async function resolveSourceDir(sourceCodeDir: string): Promise<SourceDir> {
+  const expanded = expandUserPath(sourceCodeDir);
+  return { expanded, real: await realpathLoose(expanded) };
+}
+
+async function isInsideSourceDir(sourceDir: SourceDir, target: string): Promise<boolean> {
+  // Lexical check first, with no filesystem call: realpath on a path outside the source directory
+  // can have side effects (on Windows, a UNC path such as \\host\share opens an SMB connection
+  // and offers the user's credentials). The source directory is compared both as written and
+  // resolved, so a symlinked source directory (macOS /tmp -> /private/tmp) still matches.
+  const lexical = resolve(target);
+  if (!isInside(sourceDir.expanded, lexical) && !isInside(sourceDir.real, lexical)) return false;
+  // Then resolve symlinks, so a link inside the source directory cannot point outside it.
+  return isInside(sourceDir.real, await realpathLoose(target));
+}
+
 async function assertInsideSourceDir(
-  realSourceDir: string,
+  sourceDir: SourceDir,
   target: string,
   label: string,
 ): Promise<void> {
-  if (!isInside(realSourceDir, await realpathLoose(target))) {
+  if (!(await isInsideSourceDir(sourceDir, target))) {
     throw new Error(`${label} ${target} is outside the configured source directory.`);
   }
 }
@@ -342,7 +367,9 @@ export function defaultWorktreeName(
 
 export function isAbsoluteOrHomePath(rawPath: string): boolean {
   const trimmed = rawPath.trim();
-  return trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("/");
+  // `isAbsolute` follows the host: on macOS and Linux it is `startsWith("/")`, on Windows it also
+  // accepts drive (`D:\src`, `D:/src`) and UNC (`\\server\share`) paths.
+  return trimmed === "~" || trimmed.startsWith("~/") || isAbsolute(trimmed);
 }
 
 export function isValidRepositorySlug(repository: string): boolean {
@@ -448,14 +475,22 @@ async function listWorktrees(
   }
 }
 
-async function resolveSuggestedClonePath(sourceDir: string, repository: string): Promise<string> {
-  const { owner, name } = repoParts(repository);
-  if (!name) return join(sourceDir, "repo");
-  const flatPath = join(sourceDir, name);
+async function resolveSuggestedClonePath(
+  sourceDir: SourceDir,
+  repository: string,
+): Promise<string> {
+  // The slug becomes a path, so it is validated before anything is derived from it: `owner/..`
+  // or `owner/..\..\outside` would otherwise probe outside the source directory.
+  if (!isValidRepositorySlug(repository)) return join(sourceDir.expanded, "repo");
+  const { owner, name } = repoParts(repository.trim());
+  const flatPath = join(sourceDir.expanded, name);
+  // Containment before `exists` or any git call: a symlink at the flat path may point elsewhere.
+  // It is returned unprobed, so the launch's own boundary check refuses it by name.
+  if (!(await isInsideSourceDir(sourceDir, flatPath))) return flatPath;
   if (!(await exists(flatPath)) || (await gitRemoteMatches(flatPath, repository))) {
     return flatPath;
   }
-  return owner ? join(sourceDir, owner, name) : flatPath;
+  return join(sourceDir.expanded, owner, name);
 }
 
 export async function listLocalDirsHandler(
@@ -463,8 +498,8 @@ export async function listLocalDirsHandler(
   readSettings: ReadWorkspaceSettings,
 ): Promise<z.output<typeof listLocalDirs.output>> {
   const settings = await readSettings();
-  const expandedSourceDir = expandUserPath(settings.sourceCodeDir);
-  const realSourceDir = await realpathLoose(expandedSourceDir);
+  const sourceDir = await resolveSourceDir(settings.sourceCodeDir);
+  const expandedSourceDir = sourceDir.expanded;
   const query = input.query.trim().toLowerCase();
   const { name: repoName } = repoParts(input.repository);
   const entries: LocalDirEntry[] = [];
@@ -496,7 +531,7 @@ export async function listLocalDirsHandler(
         const worktrees = await listWorktrees(fullPath);
         for (const wt of worktrees) {
           if (seen.has(wt.path)) continue;
-          if (!isInside(realSourceDir, await realpathLoose(wt.path))) continue;
+          if (!(await isInsideSourceDir(sourceDir, wt.path))) continue;
           seen.add(wt.path);
           entries.push({
             path: wt.path,
@@ -549,7 +584,7 @@ export async function listLocalDirsHandler(
     })
     .slice(0, 40);
 
-  const suggestedClonePath = await resolveSuggestedClonePath(expandedSourceDir, input.repository);
+  const suggestedClonePath = await resolveSuggestedClonePath(sourceDir, input.repository);
   return { expandedSourceDir, entries: filtered, suggestedClonePath };
 }
 
@@ -1004,18 +1039,17 @@ async function prepareLockedWorkspaceCwd(
   }
 
   const settings = await readSettings();
-  const expandedSourceDir = expandUserPath(settings.sourceCodeDir);
-  const realSourceDir = await realpathLoose(expandedSourceDir);
+  const sourceDir = await resolveSourceDir(settings.sourceCodeDir);
   let baseRoot = input.targetDir ? expandUserPath(input.targetDir) : "";
   if (input.targetDir) {
-    await assertInsideSourceDir(realSourceDir, baseRoot, "Target directory");
+    await assertInsideSourceDir(sourceDir, baseRoot, "Target directory");
   }
   let cloned = false;
 
   if (!baseRoot) {
-    baseRoot = await resolveSuggestedClonePath(expandedSourceDir, input.repository);
+    baseRoot = await resolveSuggestedClonePath(sourceDir, input.repository);
     // A symlink in the source directory can point at a checkout elsewhere.
-    await assertInsideSourceDir(realSourceDir, baseRoot, "Base checkout");
+    await assertInsideSourceDir(sourceDir, baseRoot, "Base checkout");
   }
 
   let matchingRemote = "origin";
@@ -1049,7 +1083,7 @@ async function prepareLockedWorkspaceCwd(
       throw new Error(`Target directory is not a git worktree: ${baseRoot}`);
     }
     baseRoot = worktreeRoot;
-    await assertInsideSourceDir(realSourceDir, baseRoot, "Git worktree root");
+    await assertInsideSourceDir(sourceDir, baseRoot, "Git worktree root");
     const matched = await findMatchingRemote(baseRoot, input.repository);
     if (!matched) {
       throw new Error(
@@ -1142,7 +1176,7 @@ async function prepareLockedWorkspaceCwd(
   );
   if (existing) {
     // `git worktree list` can name a worktree anywhere on disk.
-    await assertInsideSourceDir(realSourceDir, existing.path, "Existing worktree");
+    await assertInsideSourceDir(sourceDir, existing.path, "Existing worktree");
     if (input.itemKind === "pr") {
       await refreshPrWorktree(
         baseRoot,
@@ -1170,7 +1204,7 @@ async function prepareLockedWorkspaceCwd(
     throw new Error(`Invalid worktree folder name: ${worktreeFolder}`);
   }
   const worktreePath = join(dirname(baseRoot), worktreeFolder);
-  await assertInsideSourceDir(realSourceDir, worktreePath, "Worktree folder");
+  await assertInsideSourceDir(sourceDir, worktreePath, "Worktree folder");
 
   if (await exists(worktreePath)) {
     const [baseCommonDir, wtCommonDir, wtBranch] = await Promise.all([
