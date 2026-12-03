@@ -324,7 +324,8 @@ export function OmpMcpsSection({
   });
   const authorize = useMutation({
     mutationKey: [...MCPS_KEY, "authorize"],
-    mutationFn: (name: string) => start({ store, name }),
+    mutationFn: (input: { name: string; cwd?: string }) =>
+      start({ store, name: input.name, cwd: input.cwd }),
     onSuccess: async (started) => {
       setAuthId(started.id);
       await queryClient.invalidateQueries({ queryKey: MCPS_KEY });
@@ -394,12 +395,14 @@ export function OmpMcpsSection({
           testing={
             run.isPending && run.variables?.name === server.name && run.variables.action === "test"
           }
-          authorizing={authorize.isPending && authorize.variables === server.name}
+          authorizing={authorize.isPending && authorize.variables?.name === server.name}
           onToggle={(enabled) =>
             run.mutate({ name: server.name, action: enabled ? "enable" : "disable" })
           }
           onTest={() => run.mutate({ name: server.name, action: "test" })}
-          onAuthorize={() => authorize.mutate(server.name)}
+          onAuthorize={() =>
+            authorize.mutate({ name: server.name, cwd: server.source === "user" ? undefined : cwd })
+          }
           onRemove={() => setPendingRemove(server.name)}
         />
       ))}
@@ -440,7 +443,7 @@ export function OmpMcpsSection({
                 await submit({ store, authId: auth.id, code });
                 await queryClient.invalidateQueries({ queryKey: MCPS_KEY });
               }}
-              onRetry={() => authorize.mutate(auth.name)}
+              onRetry={() => authorize.mutate({ name: auth.name, cwd: auth.cwd })}
               onClose={closeAuth}
             />
           </Modal.Content>

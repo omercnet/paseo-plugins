@@ -29,6 +29,8 @@ export type OmpMcpServer = z.infer<typeof OmpMcpServerSchema>;
 /** An OAuth authorization in flight; the same steps as an account sign-in. */
 export const OmpMcpAuthSchema = OmpLoginSchema.omit({ provider: true }).extend({
   name: OmpMcpNameSchema,
+  /** The workspace root a project-scoped sign-in runs in, so a retry lands in the same scope. */
+  cwd: OmpWorkspaceCwdSchema.optional(),
 });
 export type OmpMcpAuth = z.infer<typeof OmpMcpAuthSchema>;
 
@@ -133,7 +135,12 @@ export const runOmpMcpAction = defineRpc({
 
 export const startOmpMcpAuth = defineRpc({
   name: "paseo-omp.start-mcp-auth",
-  input: z.object({ store: OmpStoreSchema.optional(), name: OmpMcpNameSchema }),
+  input: z.object({
+    store: OmpStoreSchema.optional(),
+    name: OmpMcpNameSchema,
+    /** Set for a server that lives in the project's `.omp/mcp.json`; omp runs in that root. */
+    cwd: OmpWorkspaceCwdSchema.optional(),
+  }),
   output: OmpMcpAuthSchema,
 });
 

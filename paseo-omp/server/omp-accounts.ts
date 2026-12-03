@@ -246,18 +246,19 @@ function readOutput<T>(schema: z.ZodType<T>, value: unknown, command: string): T
 async function requireExecutable(): Promise<string> {
   const executable = await resolveOmpExecutable();
   if (!executable) throw new OmpAccountsError("The omp command was not found on this host");
-  return executable;
-}
-
 export async function resolveCommand(cwd?: string): Promise<OmpCommand> {
+  // A workspace path that is not absolute would silently read the wrong project's config; say so
+  // instead of falling back to the user store.
+  if (cwd !== undefined && (!isAbsolute(cwd) || cwd.includes("\0"))) {
+    throw new OmpAccountsError("The workspace path must be an absolute directory");
+  }
   return {
     executable: await requireExecutable(),
     env: buildStatefulCommandEnv(currentOmpEnvironment()),
     redactionValues: [],
-    // Only a real absolute directory is honored: anything else would silently read the wrong
-    // project's config.
-    ...(cwd && isAbsolute(cwd) && !cwd.includes("\0") ? { cwd } : {}),
+    ...(cwd ? { cwd } : {}),
   };
+}
 }
 
 function inheritedEnvironment(hostInheritEnv: readonly string[]) {

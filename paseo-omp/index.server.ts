@@ -219,7 +219,7 @@ export default function contribute(server: PluginServerContext) {
   );
   server.handle(
     startOmpMcpAuth,
-    scoped(({ store, name }) => mcps.startAuth(store, name)),
+    scoped(({ store, name, cwd }) => mcps.startAuth(store, name, cwd)),
   );
   server.handle(
     submitOmpMcpAuthCode,
