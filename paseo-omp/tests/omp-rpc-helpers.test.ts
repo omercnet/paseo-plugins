@@ -97,6 +97,7 @@ createInterface({ input: process.stdin }).on("line", line => {
       PI_CODING_AGENT_DIR: join(directory, ".omp", "agent"),
       OPENAI_API_KEY: "must-not-reach-helper",
     }),
+    redactionValues: [],
   };
 }
 

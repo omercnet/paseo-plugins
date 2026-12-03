@@ -57,7 +57,7 @@ describe.skipIf(process.platform === "win32")("OmpRpcProcess lifecycle", () => {
     vi.useFakeTimers();
     const child = new FakeChild();
     spawning.mockReturnValue(child.asChildProcess());
-    const helper = new OmpRpcProcess({ executable: "unused", env: {} });
+    const helper = new OmpRpcProcess({ executable: "unused", env: {}, redactionValues: [] });
     const waiting = helper.request({ type: "login", providerId: "anthropic" }, 60_000);
     helper.close();
     await expect(waiting).rejects.toThrow("omp is closing");
@@ -72,7 +72,7 @@ describe.skipIf(process.platform === "win32")("OmpRpcProcess lifecycle", () => {
     spawning
       .mockReturnValueOnce(initial.asChildProcess())
       .mockReturnValueOnce(retry.asChildProcess());
-    const helper = new OmpRpcProcess({ executable: "unused", env: {} });
+    const helper = new OmpRpcProcess({ executable: "unused", env: {}, redactionValues: [] });
     const request = helper.request({ type: "logout" }, 10);
     const timedOut = expect(request).rejects.toThrow("did not answer logout in time");
     await vi.advanceTimersByTimeAsync(10);

@@ -24,7 +24,8 @@ import type { OmpStore } from "../shared/omp-store";
 import { SerialMutationQueue } from "./mutation-queue";
 import { resolveOmpExecutable } from "./omp-settings";
 import { currentOmpEnvironment, ompAgentDir } from "./paths";
-import { OmpPublicError } from "./provider/security";
+import { buildOmpEnvironment } from "./provider/omp-rpc-environment";
+import { configuredOutputRedactionValues, OmpPublicError } from "./provider/security";
 import { buildStatefulCommandEnv, defaultSpawn, runBounded } from "./provider-diagnostics";
 
 /** Polls read OMP again at most this often; an explicit refresh reads it now. */
@@ -76,6 +77,8 @@ export class OmpAccountsError extends OmpPublicError {}
 export interface OmpCommand {
   executable: string;
   env: NodeJS.ProcessEnv;
+  /** Inherited secrets to replace in any OMP text shown to the client. */
+  redactionValues: readonly string[];
 }
 
 // Everything `omp` prints is read through these schemas. An entry that does not fit is left out,
@@ -235,10 +238,55 @@ function readOutput<T>(schema: z.ZodType<T>, value: unknown, command: string): T
   return parsed.data;
 }
 
-export async function resolveCommand(): Promise<OmpCommand> {
+async function requireExecutable(): Promise<string> {
   const executable = await resolveOmpExecutable();
   if (!executable) throw new OmpAccountsError("The omp command was not found on this host");
-  return { executable, env: buildStatefulCommandEnv(currentOmpEnvironment()) };
+  return executable;
+}
+
+export async function resolveCommand(): Promise<OmpCommand> {
+  return {
+    executable: await requireExecutable(),
+    env: buildStatefulCommandEnv(currentOmpEnvironment()),
+    redactionValues: [],
+  };
+}
+
+function inheritedEnvironment(hostInheritEnv: readonly string[]) {
+  try {
+    return buildOmpEnvironment(undefined, hostInheritEnv, currentOmpEnvironment());
+  } catch (error) {
+    // Its own messages are fixed text naming the rule a host `inheritEnv` entry broke, never a value.
+    if (error instanceof OmpPublicError || !(error instanceof Error)) throw error;
+    throw new OmpAccountsError(error.message);
+  }
+}
+
+/**
+ * Accounts must see the store sessions use, so OMP gets the session inheritance policy: the
+ * built-in provider auth names (Auth Broker included) plus the host's `inheritEnv` names.
+ */
+export async function resolveAccountsCommand(
+  hostInheritEnv: readonly string[],
+): Promise<OmpCommand> {
+  const executable = await requireExecutable();
+  const { env, inheritedRedactionValues } = inheritedEnvironment(hostInheritEnv);
+  const defined: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (value !== undefined) defined[name] = value;
+  }
+  const credentials = configuredOutputRedactionValues("configured-values", defined);
+  // Longest first, so a value that contains another is replaced whole.
+  const redactionValues = [...new Set([...inheritedRedactionValues, ...credentials])].sort(
+    (a, b) => b.length - a.length,
+  );
+  return { executable, env, redactionValues };
+}
+
+function redact(text: string, values: readonly string[]): string {
+  let redacted = text;
+  for (const value of values) redacted = redacted.replaceAll(value, "<redacted>");
+  return redacted;
 }
 
 async function runOmp(
@@ -411,7 +459,10 @@ export class OmpRpcProcess {
       this.pending.delete(frame.id);
       clearTimeout(waiter.timer);
       if (frame.success) waiter.resolve(frame.data);
-      else waiter.reject(new OmpAccountsError(frame.error ?? "omp refused the request"));
+      else {
+        const message = frame.error ?? "omp refused the request";
+        waiter.reject(new OmpAccountsError(redact(message, this.command.redactionValues)));
+      }
     } else if (frame.type === "extension_ui_request") {
       this.handlers.onUiRequest?.(frame);
     } else if (frame.type === "command_output" && frame.text !== undefined) {
@@ -873,6 +924,10 @@ export class OmpAccounts {
   private readonly logins = new Map<string, LoginState>();
   /** One config write at a time, so each one edits the list the previous one wrote. */
   private readonly writes = new SerialMutationQueue();
+  /** Bumped when the host's inherited names change; a read started before that is not kept. */
+  private environmentGeneration = 0;
+
+  constructor(private readonly resolveHostInheritEnv: () => Promise<readonly string[]>) {}
 
   async list(store: OmpStore | undefined, refresh: boolean): Promise<OmpAccountsView> {
     const executable = await resolveOmpExecutable();
@@ -893,7 +948,7 @@ export class OmpAccounts {
   }
 
   async startLogin(store: OmpStore | undefined, provider: string): Promise<OmpLogin> {
-    const command = await resolveCommand();
+    const command = await this.accountsCommand();
     // OAuth callbacks listen on fixed local ports, so only one sign-in runs at a time.
     for (const other of this.logins.values()) {
       if (isOpen(other.step)) this.settle(other, "canceled", "A newer sign-in replaced this one");
@@ -943,7 +998,7 @@ export class OmpAccounts {
   }
 
   async remove(store: OmpStore | undefined, provider: string, credentialId: number): Promise<void> {
-    const command = await resolveCommand();
+    const command = await this.accountsCommand();
     const key = this.snapshots.get(storeKey(store))?.identities.get(`${provider}/${credentialId}`);
     const rpc = new OmpRpcProcess(command);
     try {
@@ -974,7 +1029,7 @@ export class OmpAccounts {
     provider: string,
     credentialId: number,
   ): Promise<{ ok: boolean; message: string }> {
-    const command = await resolveCommand();
+    const command = await this.accountsCommand();
     const account = this.snapshots
       .get(storeKey(store))
       ?.accounts.find(
@@ -997,7 +1052,8 @@ export class OmpAccounts {
       };
     }
     if (!used) return { ok: false, message: "OMP could not use the reset" };
-    return { ok: true, message: lastLine(run.stdout) ?? "Reset used" };
+    const message = lastLine(run.stdout) ?? "Reset used";
+    return { ok: true, message: redact(message, command.redactionValues) };
   }
 
   /** Edits the login's entry in OMP's own `auth.accountPolicies`, so terminal `omp` follows it too. */
@@ -1007,7 +1063,7 @@ export class OmpAccounts {
     credentialId: number,
     change: SteeringChange,
   ): Promise<void> {
-    const command = await resolveCommand();
+    const command = await this.accountsCommand();
     await this.writes.run(async () => {
       const snapshot = this.snapshots.get(storeKey(store)) ?? (await this.load(store, false));
       const key = snapshot.identities.get(`${provider}/${credentialId}`);
@@ -1046,7 +1102,7 @@ export class OmpAccounts {
     path: OmpAccountsSettingPath,
     value: string | number | boolean | null,
   ): Promise<void> {
-    const command = await resolveCommand();
+    const command = await this.accountsCommand();
     await this.writes.run(async () => {
       // A new default reserve can sit at or above a preferred login's reclaim threshold, which OMP
       // refuses to load, so the thresholds move with it in the same write.
@@ -1096,6 +1152,13 @@ export class OmpAccounts {
     }
   }
 
+  /** The host's `inheritEnv` names changed, so listings read under the old ones no longer apply. */
+  forgetSnapshots(): void {
+    this.environmentGeneration += 1;
+    this.snapshots.clear();
+    this.loading.clear();
+  }
+
   private view(
     store: OmpStore | undefined,
     snapshot: Snapshot | null,
@@ -1114,15 +1177,21 @@ export class OmpAccounts {
     };
   }
 
+  private async accountsCommand(): Promise<OmpCommand> {
+    return resolveAccountsCommand(await this.resolveHostInheritEnv());
+  }
+
   /** One read at a time per store; an explicit refresh starts a new one even while a poll runs. */
   private load(store: OmpStore | undefined, invalidate: boolean): Promise<Snapshot> {
     const key = storeKey(store);
     const running = this.loading.get(key);
     if (running && !invalidate) return running;
     const startedAt = Date.now();
-    const next = resolveCommand()
+    const generation = this.environmentGeneration;
+    const next = this.accountsCommand()
       .then((command) => readSnapshot(command, invalidate, startedAt))
       .then((snapshot) => {
+        if (generation !== this.environmentGeneration) return snapshot;
         // A read that began before a later write must not overwrite what that write produced.
         const current = this.snapshots.get(key);
         if (!current || current.startedAt <= startedAt) this.snapshots.set(key, snapshot);
@@ -1155,7 +1224,7 @@ export class OmpAccounts {
   ): Promise<void> {
     try {
       const rpc = new OmpRpcProcess(command, {
-        onUiRequest: (frame) => this.onLoginUiRequest(login, frame),
+        onUiRequest: (frame) => this.onLoginUiRequest(login, frame, command.redactionValues),
       });
       if (!isOpen(login.step)) {
         rpc.close();
@@ -1175,11 +1244,12 @@ export class OmpAccounts {
     }
   }
 
-  private onLoginUiRequest(login: LoginState, frame: Frame): void {
+  private onLoginUiRequest(login: LoginState, frame: Frame, secrets: readonly string[]): void {
     if (!isOpen(login.step)) return;
     if (frame.method === "open_url") {
+      // The link is what the user must open, so it stays whole.
       login.url = frame.url ?? null;
-      login.instructions = frame.instructions ?? null;
+      login.instructions = frame.instructions ? redact(frame.instructions, secrets) : null;
       login.step = "waiting";
     } else if (frame.method === "input" && frame.id) {
       // Asked again after a paste: OMP did not accept what was pasted.
@@ -1187,10 +1257,10 @@ export class OmpAccounts {
         login.message = "OMP didn't accept that. Paste the code or the full redirect URL again";
       }
       login.promptId = frame.id;
-      login.codePrompt = frame.title ?? "Paste the authorization code";
+      login.codePrompt = redact(frame.title ?? "Paste the authorization code", secrets);
       login.step = "waiting";
     } else if (frame.method === "notify" && frame.message) {
-      login.message = frame.message;
+      login.message = redact(frame.message, secrets);
     }
   }
 

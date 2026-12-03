@@ -1,5 +1,14 @@
-import { describe, expect, test } from "vitest";
-import { applySteering, withReclaimThresholds } from "../server/omp-accounts";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import {
+  applySteering,
+  publicMessage,
+  resolveAccountsCommand,
+  resolveCommand,
+  withReclaimThresholds,
+} from "../server/omp-accounts";
+import { withOmpStore } from "../server/paths";
 import {
   OmpAccountProviderIdSchema,
   OmpAccountsSettingPathSchema,
@@ -12,6 +21,55 @@ import {
 
 const KEY_A = { provider: "anthropic", accountId: "acc-a", orgId: null };
 const KEY_B = { provider: "anthropic", accountId: "acc-b", orgId: "org-b" };
+
+describe("Accounts command environment", () => {
+  const POOL_FILE = join(tmpdir(), "fixture-pool.json");
+
+  function stubDaemonEnvironment(): void {
+    vi.stubEnv("OMP_COMMAND", process.execPath);
+    vi.stubEnv("OMP_AUTH_BROKER_URL", "http://127.0.0.1:9");
+    vi.stubEnv("OMP_AUTH_BROKER_TOKEN", "fixture-broker-token");
+    vi.stubEnv("OMP_AUTH_BROKER_ACCOUNT_POOL_FILE", POOL_FILE);
+    vi.stubEnv("UNRELATED_SECRET", "fixture-unrelated-secret");
+  }
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  test("gives Accounts the broker variables sessions inherit, for the selected profile", async () => {
+    stubDaemonEnvironment();
+    await withOmpStore({ profile: "test" }, async () => {
+      const { env, redactionValues } = await resolveAccountsCommand([]);
+      expect(env).toMatchObject({
+        OMP_PROFILE: "test",
+        OMP_AUTH_BROKER_URL: "http://127.0.0.1:9",
+        OMP_AUTH_BROKER_TOKEN: "fixture-broker-token",
+      });
+      expect(env.OMP_AUTH_BROKER_ACCOUNT_POOL_FILE).toBeUndefined();
+      expect(env.UNRELATED_SECRET).toBeUndefined();
+      expect(redactionValues).toContain("fixture-broker-token");
+
+      const mcp = await resolveCommand();
+      expect(mcp.env.OMP_AUTH_BROKER_URL).toBeUndefined();
+      expect(mcp.env.OMP_AUTH_BROKER_TOKEN).toBeUndefined();
+    });
+  });
+
+  test("passes the broker account pool only when the host selects it", async () => {
+    stubDaemonEnvironment();
+    const { env, redactionValues } = await resolveAccountsCommand([
+      "OMP_AUTH_BROKER_ACCOUNT_POOL_FILE",
+    ]);
+    expect(env.OMP_AUTH_BROKER_ACCOUNT_POOL_FILE).toBe(POOL_FILE);
+    expect(env.UNRELATED_SECRET).toBeUndefined();
+    expect(redactionValues).toContain(POOL_FILE);
+  });
+
+  test("names the broken host rule instead of a generic failure", async () => {
+    stubDaemonEnvironment();
+    const error = await resolveAccountsCommand(["PATH"]).catch((caught: unknown) => caught);
+    expect(publicMessage(error)).toBe("OMP inherited environment contains a forbidden variable");
+  });
+});
 
 describe("RPC input validation", () => {
   test("provider ids never start with a dash, so they cannot become omp flags", () => {
