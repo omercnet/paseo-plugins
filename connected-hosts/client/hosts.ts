@@ -48,6 +48,16 @@ export function formatMetadata(metadata: Record<string, string>): string {
     .join("\n");
 }
 
+// COMPAT(connectedClients): Paseo 0.19+ daemons report these; older ones omit them.
+export function hostDetails(host: HostSummary): string[] {
+  const lines: string[] = [];
+  if (host.version) lines.push(`Paseo ${host.version}`);
+  if (host.connectedAt)
+    lines.push(`Connected since ${new Date(host.connectedAt).toLocaleString()}`);
+  if (host.permissions?.length) lines.push(`Scopes ${host.permissions.join(", ")}`);
+  return lines;
+}
+
 export interface AddForm {
   connection: string;
   label: string;

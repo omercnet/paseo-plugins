@@ -8,6 +8,7 @@ import {
   directoryFromMessage,
   errorMessage,
   formatMetadata,
+  hostDetails,
   observeDirectory,
   parseMetadata,
 } from "../client/hosts";
@@ -268,5 +269,31 @@ describe("observeDirectory", () => {
     stop();
     expect(unsubscribe).toHaveBeenCalledOnce();
     expect(release).toHaveBeenCalledOnce();
+  });
+});
+
+describe("hostDetails", () => {
+  it("is empty for daemons older than 0.19", () => {
+    expect(hostDetails(host)).toEqual([]);
+  });
+
+  it("lists version, connection time and scopes when reported", () => {
+    const connectedAt = "2026-01-02T03:04:05.000Z";
+    expect(
+      hostDetails({
+        ...host,
+        version: "0.19.0",
+        connectedAt,
+        permissions: ["daemon.read", "workspace.write"],
+      }),
+    ).toEqual([
+      "Paseo 0.19.0",
+      `Connected since ${new Date(connectedAt).toLocaleString()}`,
+      "Scopes daemon.read, workspace.write",
+    ]);
+  });
+
+  it("skips null and empty fields", () => {
+    expect(hostDetails({ ...host, version: null, connectedAt: null, permissions: [] })).toEqual([]);
   });
 });
