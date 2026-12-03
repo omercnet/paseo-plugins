@@ -713,11 +713,8 @@ type HistoryHostManager = {
     options: Record<string, unknown> | undefined,
     resumeOptions: { purpose: "history" | "interactive" } | undefined,
   ): Promise<{ id: string }>;
-  hydrateTimelineFromProvider(
-    agentId: string,
-    options: { broadcast: () => boolean },
-  ): Promise<void>;
-  getTimeline(agentId: string): unknown[];
+  reconcileProviderHistory(agentId: string): Promise<{ kind: string }>;
+  getTimeline(agentId: string): Promise<unknown[]>;
   closeAgent(agentId: string): Promise<void>;
 };
 
@@ -798,8 +795,8 @@ describe("OMP history through the Paseo host", () => {
       await manager.resumeAgentFromPersistence(handle, overrides, AGENT_ID, undefined, {
         purpose: "history",
       });
-      await manager.hydrateTimelineFromProvider(AGENT_ID, { broadcast: () => false });
-      const timeline = JSON.stringify(manager.getTimeline(AGENT_ID));
+      await manager.reconcileProviderHistory(AGENT_ID);
+      const timeline = JSON.stringify(await manager.getTimeline(AGENT_ID));
       expect(timeline).toContain("original question");
       expect(timeline).toContain("original answer");
       expect(hookRequests).toEqual([{ purpose: "history", reason: "resume" }]);

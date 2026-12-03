@@ -8,7 +8,7 @@
       "name": "@omercnet/paseo-shared-browser",
       "version": "4.3.1",
       "dependencies": {
-        "@getpaseo/plugin": "0.18.1",
+        "@getpaseo/plugin": "0.19.0-beta.1",
         "@modelcontextprotocol/sdk": "1.32.2",
         "agent-browser": "0.45.0",
         "esbuild": "0.28.2",
@@ -545,22 +545,22 @@
       }
     },
     "node_modules/@getpaseo/client": {
-      "version": "0.18.1",
-      "resolved": "https://registry.npmjs.org/@getpaseo/client/-/client-0.18.1.tgz",
-      "integrity": "sha512-MgXlghnD1tQMBaFcEcFOzjZkVSLrlM+ReJqy/lIbxFya68WCBBcsGLf1nRfhDetzXb7tyS1jablpRZgzlfgJ5w==",
+      "version": "0.19.0-beta.1",
+      "resolved": "https://registry.npmjs.org/@getpaseo/client/-/client-0.19.0-beta.1.tgz",
+      "integrity": "sha512-uVEa79D5b1lRE5lwrKXC2yKzmpu67HNzaUe70jL/j+pe+LOcrhAFWMR0n4kI7mKshL7xw5ZvVFnyTwifLKsD7g==",
       "license": "Apache-2.0",
       "peer": true,
       "dependencies": {
-        "@getpaseo/protocol": "0.18.1",
-        "@getpaseo/relay": "0.18.1",
+        "@getpaseo/protocol": "0.19.0-beta.1",
+        "@getpaseo/relay": "0.19.0-beta.1",
         "ws": "^8.20.0",
         "zod": "^4.4.3"
       }
     },
     "node_modules/@getpaseo/plugin": {
-      "version": "0.18.1",
-      "resolved": "https://registry.npmjs.org/@getpaseo/plugin/-/plugin-0.18.1.tgz",
-      "integrity": "sha512-jxYTd0YfWVhnHV0xD9/WJZDgtkXyH8gx16R7Sem7/Mv1K1ERk5Aip29phrPq3R14xmCxd6Dyw6c7oDsaJaeG2g==",
+      "version": "0.19.0-beta.1",
+      "resolved": "https://registry.npmjs.org/@getpaseo/plugin/-/plugin-0.19.0-beta.1.tgz",
+      "integrity": "sha512-gEl/5HJ9o5qRJXGcH4ajrZEnG7JWwuN8cVldBNI2V5COSz1URgBN4dCoTqHYASA8z26Mbcv6Ry/paFnvtxSQpQ==",
       "license": "Apache-2.0",
       "dependencies": {
         "@agentclientprotocol/sdk": "^1.4.0",
@@ -568,8 +568,8 @@
         "use-sync-external-store": "^1.6.0"
       },
       "peerDependencies": {
-        "@getpaseo/client": "0.18.1",
-        "@getpaseo/protocol": "0.18.1",
+        "@getpaseo/client": "0.19.0-beta.1",
+        "@getpaseo/protocol": "0.19.0-beta.1",
         "react": ">=19.1.0 <20",
         "react-native": ">=0.81.5",
         "zod": "^4.4.3"
@@ -581,9 +581,9 @@
       }
     },
     "node_modules/@getpaseo/protocol": {
-      "version": "0.18.1",
-      "resolved": "https://registry.npmjs.org/@getpaseo/protocol/-/protocol-0.18.1.tgz",
-      "integrity": "sha512-Zd88pwBOKMVOqXvU3r4NZfbT9+sgFdzEjilRN4YUoMxryqsOq6JH1NT077Cp0sVJisHEMGXcx20IuF2BAj5l4g==",
+      "version": "0.19.0-beta.1",
+      "resolved": "https://registry.npmjs.org/@getpaseo/protocol/-/protocol-0.19.0-beta.1.tgz",
+      "integrity": "sha512-hj2PjSWd3xhqn+DHF1oF4rXvVVNNVMebD4tapYeuHq0cIF/Y100avz6iJ00Wk0UeC6IIZLShy5hDj/0vtDPdkQ==",
       "license": "Apache-2.0",
       "peer": true,
       "dependencies": {
@@ -592,9 +592,9 @@
       }
     },
     "node_modules/@getpaseo/relay": {
-      "version": "0.18.1",
-      "resolved": "https://registry.npmjs.org/@getpaseo/relay/-/relay-0.18.1.tgz",
-      "integrity": "sha512-HBdreID1+e+UXfGH6QZR/RO4pZIbU38ssTTrxk9URYXR2db65ycI5w7qdVJnX3qRkhzFW/IpUKZ0N0cJZkmPdA==",
+      "version": "0.19.0-beta.1",
+      "resolved": "https://registry.npmjs.org/@getpaseo/relay/-/relay-0.19.0-beta.1.tgz",
+      "integrity": "sha512-Wnxatgp0MIA8hJ4RwO2K55MCPYeJ/kUImK+S7ZBUJGowe4ott1eDv6si1l8BGqqVAzyXZC4X4RDd1Ml7V6NWzQ==",
       "license": "Apache-2.0",
       "peer": true,
       "dependencies": {
@@ -1429,9 +1429,9 @@
       "license": "ISC"
     },
     "node_modules/jose": {
-      "version": "6.2.18",
-      "resolved": "https://registry.npmjs.org/jose/-/jose-6.2.18.tgz",
-      "integrity": "sha512-doV4thUwgkrycJH4yLeqwTGIIZphHl+pk7CPReuMIhYhncmgzdko85MaCG4YQFTxqMFr1/oEH32tZuKKovcDEg==",
+      "version": "6.2.19",
+      "resolved": "https://registry.npmjs.org/jose/-/jose-6.2.19.tgz",
+      "integrity": "sha512-NnThKzdK4dJTUQOBoMB0bF3Xmw4EtbFTo4xzeLaoBwcuOdBVDQcKB3/86DUTWjVMXkZOdaqZVo2OU6DllhS+9Q==",
       "license": "MIT",
       "funding": {
         "url": "https://github.com/sponsors/panva"
