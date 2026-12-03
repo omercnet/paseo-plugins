@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -243,14 +243,25 @@ function readOutput<T>(schema: z.ZodType<T>, value: unknown, command: string): T
   return parsed.data;
 }
 
-async function requireExecutable(): Promise<string> {
+export async function requireExecutable(): Promise<string> {
   const executable = await resolveOmpExecutable();
   if (!executable) throw new OmpAccountsError("The omp command was not found on this host");
+  return executable;
+}
+
 export async function resolveCommand(cwd?: string): Promise<OmpCommand> {
   // A workspace path that is not absolute would silently read the wrong project's config; say so
-  // instead of falling back to the user store.
+  // instead of falling back to the user store. It must also be an existing directory: a missing
+  // path or a file would have omp read nothing where the panel shows a workspace.
   if (cwd !== undefined && (!isAbsolute(cwd) || cwd.includes("\0"))) {
     throw new OmpAccountsError("The workspace path must be an absolute directory");
+  }
+  if (cwd !== undefined) {
+    try {
+      if (!statSync(realpathSync(cwd)).isDirectory()) throw new Error("not a directory");
+    } catch {
+      throw new OmpAccountsError("The workspace path must be an existing directory");
+    }
   }
   return {
     executable: await requireExecutable(),
@@ -258,7 +269,6 @@ export async function resolveCommand(cwd?: string): Promise<OmpCommand> {
     redactionValues: [],
     ...(cwd ? { cwd } : {}),
   };
-}
 }
 
 function inheritedEnvironment(hostInheritEnv: readonly string[]) {

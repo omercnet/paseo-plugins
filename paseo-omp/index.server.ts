@@ -211,7 +211,7 @@ export default function contribute(server: PluginServerContext) {
   );
   server.handle(
     addOmpMcp,
-    scoped(({ name, target, cwd, headers }) => mcps.add(name, target, cwd, headers)),
+    scoped(({ name, target, cwd, headers, store }) => mcps.add(name, target, cwd, headers, store)),
   );
   server.handle(
     runOmpMcpAction,

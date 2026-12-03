@@ -103,7 +103,7 @@ export const OmpMcpAddResultSchema = z.object({
 });
 export type OmpMcpAddResult = z.infer<typeof OmpMcpAddResultSchema>;
 
-/** Adds the server with `/mcp add` — to the project's `.omp/mcp.json` when `cwd` is set, else to the store's user file — then tests it. `headers` are written into the added entry. */
+/** Adds the server with `/mcp add` — to the project's `.omp/mcp.json` when `cwd` is set, else to the store's user file — then tests it. `headers` are written into the added entry; for a project file they must be `!command` values, so no secret sits in plain text in a file a repo may commit. */
 export const addOmpMcp = defineRpc({
   name: "paseo-omp.add-mcp",
   input: z
@@ -114,8 +114,27 @@ export const addOmpMcp = defineRpc({
       target: OmpMcpTargetSchema,
       headers: OmpMcpHeadersSchema.optional(),
     })
-    .refine((input) => input.headers === undefined || /^https?:\/\//iu.test(input.target), {
-      message: "Headers apply to a remote server's URL, not a local command",
+    .superRefine((input, ctx) => {
+      if (input.headers === undefined || /^https?:\/\//iu.test(input.target) === false) {
+        if (input.headers !== undefined) {
+          ctx.addIssue({
+            code: "custom",
+            message: "Headers apply to a remote server's URL, not a local command",
+          });
+        }
+        return;
+      }
+      if (input.cwd === undefined) return;
+      for (const [header, value] of Object.entries(input.headers)) {
+        if (!value.startsWith("!")) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["headers", header],
+            message:
+              "A literal key would be saved in plain text in the project's mcp.json. Use a !command value, like !cat $HOME/.omp/secrets/my-key",
+          });
+        }
+      }
     }),
   output: OmpMcpAddResultSchema,
 });
