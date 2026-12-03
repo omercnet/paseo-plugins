@@ -33,7 +33,6 @@ export function registerGasCityClient(client: PluginClientContext) {
       id: "gas-city-factory",
       title: "Factory",
       icon: "Factory",
-      context: "workspace",
       locations: ["workspace", "explorer"],
       Component: FactoryPanel,
     }),
