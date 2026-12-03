@@ -243,7 +243,10 @@ let logFile: string;
 let previousCommand: string | undefined;
 const created: OmpAccounts[] = [];
 
-async function install(overrides: Partial<Scenario> = {}): Promise<OmpAccounts> {
+async function install(
+  overrides: Partial<Scenario> = {},
+  resolveHostInheritEnv: () => Promise<readonly string[]> = async () => [],
+): Promise<OmpAccounts> {
   const script = join(directory, "omp");
   await writeFile(policyFile, JSON.stringify(overrides.policies ?? []));
   await writeFile(stateFile, JSON.stringify({ overrides: {} }));
@@ -261,7 +264,7 @@ async function install(overrides: Partial<Scenario> = {}): Promise<OmpAccounts> 
   );
   await chmod(script, 0o755);
   process.env.OMP_COMMAND = script;
-  const accounts = new OmpAccounts(async () => []);
+  const accounts = new OmpAccounts(resolveHostInheritEnv);
   created.push(accounts);
   return accounts;
 }
@@ -971,6 +974,19 @@ describe.skipIf(ON_WINDOWS)("auth broker", () => {
       url: "https://example.test/authorize",
       instructions: "Enter code ABCD via <redacted>",
     });
+  });
+
+  test("a host inheritEnv change applies on the next list instead of the cached one", async () => {
+    let hostInheritEnv: readonly string[] = [];
+    const accounts = await install({}, async () => hostInheritEnv);
+    expect((await accounts.list(undefined, false)).error).toBeNull();
+
+    hostInheritEnv = ["PATH"];
+    accounts.forgetSnapshots();
+
+    expect((await accounts.list(undefined, false)).error).toContain(
+      "OMP inherited environment contains a forbidden variable",
+    );
   });
 });
 

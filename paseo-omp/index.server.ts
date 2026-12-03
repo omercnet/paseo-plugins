@@ -143,6 +143,7 @@ export default function contribute(server: PluginServerContext) {
   const protocolViolations = new OmpProtocolViolationCollector();
   const operationalFailures = new OmpOperationalFailureCollector();
   const accounts = new OmpAccounts(resolveHostInheritEnv);
+  const removeAccountsListener = launchSettings.subscribe(() => accounts.forgetSnapshots());
   const mcps = new OmpMcps();
   const profiles = discoverOmpProfilesSync();
   const requiresConfiguration = pluginProvidersRequireConfiguration();
@@ -306,6 +307,7 @@ export default function contribute(server: PluginServerContext) {
   return () => {
     browserAuthorizationRegistry.clear();
     accounts.stop();
+    removeAccountsListener();
     mcps.stop();
     removeSessionLimitListener();
     subagentControlRegistry.clear();

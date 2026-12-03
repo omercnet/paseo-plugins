@@ -924,6 +924,8 @@ export class OmpAccounts {
   private readonly logins = new Map<string, LoginState>();
   /** One config write at a time, so each one edits the list the previous one wrote. */
   private readonly writes = new SerialMutationQueue();
+  /** Bumped when the host's inherited names change; a read started before that is not kept. */
+  private environmentGeneration = 0;
 
   constructor(private readonly resolveHostInheritEnv: () => Promise<readonly string[]>) {}
 
@@ -1150,6 +1152,13 @@ export class OmpAccounts {
     }
   }
 
+  /** The host's `inheritEnv` names changed, so listings read under the old ones no longer apply. */
+  forgetSnapshots(): void {
+    this.environmentGeneration += 1;
+    this.snapshots.clear();
+    this.loading.clear();
+  }
+
   private view(
     store: OmpStore | undefined,
     snapshot: Snapshot | null,
@@ -1178,9 +1187,11 @@ export class OmpAccounts {
     const running = this.loading.get(key);
     if (running && !invalidate) return running;
     const startedAt = Date.now();
+    const generation = this.environmentGeneration;
     const next = this.accountsCommand()
       .then((command) => readSnapshot(command, invalidate, startedAt))
       .then((snapshot) => {
+        if (generation !== this.environmentGeneration) return snapshot;
         // A read that began before a later write must not overwrite what that write produced.
         const current = this.snapshots.get(key);
         if (!current || current.startedAt <= startedAt) this.snapshots.set(key, snapshot);

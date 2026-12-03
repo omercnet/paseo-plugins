@@ -56,9 +56,12 @@ describe("Accounts command environment", () => {
 
   test("passes the broker account pool only when the host selects it", async () => {
     stubDaemonEnvironment();
-    const { env } = await resolveAccountsCommand(["OMP_AUTH_BROKER_ACCOUNT_POOL_FILE"]);
+    const { env, redactionValues } = await resolveAccountsCommand([
+      "OMP_AUTH_BROKER_ACCOUNT_POOL_FILE",
+    ]);
     expect(env.OMP_AUTH_BROKER_ACCOUNT_POOL_FILE).toBe(POOL_FILE);
     expect(env.UNRELATED_SECRET).toBeUndefined();
+    expect(redactionValues).toContain(POOL_FILE);
   });
 
   test("names the broken host rule instead of a generic failure", async () => {
