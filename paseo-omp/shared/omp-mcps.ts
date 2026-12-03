@@ -2,6 +2,7 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { OmpLoginSchema } from "./omp-accounts";
 import { OmpStoreSchema } from "./omp-store";
+import { OmpWorkspaceCwdSchema } from "./hub";
 
 /** A server name as `omp` lists it. OMP allows spaces and other characters in names. */
 export const OmpMcpListedNameSchema = z.string().min(1).max(200);
@@ -64,10 +65,27 @@ export const OmpMcpTargetSchema = z
     "A server URL can't contain quotes; write them as %27 and %22",
   );
 
+/** HTTP headers for a remote server. A value may be `!command`, which omp runs at connect time. */
+export const OmpMcpHeadersSchema = z
+  .record(
+    z.string().regex(/^[a-zA-Z0-9-]{1,64}$/u, "Use a header name like x-api-key"),
+    z.string().min(1).max(4096).regex(/^[^\r\n]+$/u, "Use a single line"),
+  )
+  .refine((headers) => Object.keys(headers).length <= 16, "Use 16 headers or fewer");
+export type OmpMcpHeaders = z.infer<typeof OmpMcpHeadersSchema>;
+
 export const listOmpMcps = defineRpc({
   name: "paseo-omp.list-mcps",
-  /** `refresh` asks omp again instead of answering from the last listing. */
-  input: z.object({ store: OmpStoreSchema.optional(), refresh: z.boolean().optional() }),
+  /**
+   * `refresh` asks omp again instead of answering from the last listing. `cwd` reads the MCP
+   * servers of that workspace's project config too; omp resolves each server to the file that
+   * owns it, so enable and disable write back to the project file when it lives there.
+   */
+  input: z.object({
+    store: OmpStoreSchema.optional(),
+    refresh: z.boolean().optional(),
+    cwd: OmpWorkspaceCwdSchema.optional(),
+  }),
   output: OmpMcpsViewSchema,
 });
 
@@ -83,14 +101,20 @@ export const OmpMcpAddResultSchema = z.object({
 });
 export type OmpMcpAddResult = z.infer<typeof OmpMcpAddResultSchema>;
 
-/** Adds the server to omp's user MCP file with `/mcp add`, then tests it. A server that fails the test stays added. */
+/** Adds the server with `/mcp add` — to the project's `.omp/mcp.json` when `cwd` is set, else to the store's user file — then tests it. `headers` are written into the added entry. */
 export const addOmpMcp = defineRpc({
   name: "paseo-omp.add-mcp",
-  input: z.object({
-    store: OmpStoreSchema.optional(),
-    name: OmpMcpNameSchema,
-    target: OmpMcpTargetSchema,
-  }),
+  input: z
+    .object({
+      store: OmpStoreSchema.optional(),
+      cwd: OmpWorkspaceCwdSchema.optional(),
+      name: OmpMcpNameSchema,
+      target: OmpMcpTargetSchema,
+      headers: OmpMcpHeadersSchema.optional(),
+    })
+    .refine((input) => input.headers === undefined || /^https?:\/\//iu.test(input.target), {
+      message: "Headers apply to a remote server's URL, not a local command",
+    }),
   output: OmpMcpAddResultSchema,
 });
 
@@ -99,6 +123,8 @@ export const runOmpMcpAction = defineRpc({
   name: "paseo-omp.run-mcp-action",
   input: z.object({
     store: OmpStoreSchema.optional(),
+    /** Runs omp in this workspace, so a server owned by its project config is the one changed. */
+    cwd: OmpWorkspaceCwdSchema.optional(),
     name: OmpMcpNameSchema,
     action: OmpMcpActionSchema,
   }),

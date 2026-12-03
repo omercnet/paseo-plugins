@@ -17,8 +17,9 @@ import {
   cancelOmpMcpAuth,
   listOmpMcps,
   type OmpMcpAction,
-  OmpMcpNameSchema,
+  OmpMcpHeadersSchema,
   type OmpMcpServer,
+  OmpMcpNameSchema,
   OmpMcpTargetSchema,
   runOmpMcpAction,
   startOmpMcpAuth,
@@ -137,21 +138,37 @@ function ServerSection({
 function AddMcpModal({
   busy,
   error,
+  cwd,
   onAdd,
   onEdit,
   onClose,
 }: {
   busy: boolean;
   error: string | null;
-  onAdd(input: { name: string; target: string }): void;
+  /** The workspace root, when the panel knows one; offers the project's own MCP file. */
+  cwd?: string;
+  onAdd(input: {
+    name: string;
+    target: string;
+    projectScope: boolean;
+    headers?: Record<string, string>;
+  }): void;
   /** The person changed a field, so the last attempt's error no longer describes it. */
   onEdit(): void;
   onClose(): void;
 }) {
   const [name, setName] = useState("");
   const [target, setTarget] = useState("");
+  const [projectScope, setProjectScope] = useState(cwd !== undefined);
+  const [headerName, setHeaderName] = useState("");
+  const [headerValue, setHeaderValue] = useState("");
+  // Their pattern is an API key header, so a bare value names the x-api-key header.
+  const headerKey = headerName.trim() === "" ? "x-api-key" : headerName.trim();
+  const headers = headerValue.trim() === "" ? undefined : { [headerKey]: headerValue.trim() };
   const valid =
-    OmpMcpNameSchema.safeParse(name.trim()).success && OmpMcpTargetSchema.safeParse(target).success;
+    OmpMcpNameSchema.safeParse(name.trim()).success &&
+    OmpMcpTargetSchema.safeParse(target).success &&
+    (headers === undefined || OmpMcpHeadersSchema.safeParse(headers).success);
   return (
     <Modal
       title="Add MCP server"
@@ -178,12 +195,41 @@ function AddMcpModal({
               if (error) onEdit();
             }}
           />
+          {cwd ? (
+            <SettingsSwitch
+              label="Add to this project"
+              hint={`Writes ${cwd}/.omp/mcp.json instead of the user file`}
+              value={projectScope}
+              onValueChange={setProjectScope}
+            />
+          ) : null}
+          <SettingsInput
+            label="Header name"
+            hint='Optional, for an API key. Blank means x-api-key; the value may be a literal or a "!cat $HOME/.omp/secrets/…" command'
+            placeholder="x-api-key"
+            onChangeText={(value) => {
+              setHeaderName(value);
+              if (error) onEdit();
+            }}
+          />
+          <SettingsInput
+            label="API key value"
+            placeholder="!cat $HOME/.omp/secrets/my-key"
+            onChangeText={(value) => {
+              setHeaderValue(value);
+              if (error) onEdit();
+            }}
+          />
           <SettingsAction
             label="Add to OMP"
-            hint="Adds it to OMP's user MCP file, then tests the connection"
+            hint={
+              projectScope && cwd
+                ? "Adds it to this project's MCP file, then tests the connection"
+                : "Adds it to OMP's user MCP file, then tests the connection"
+            }
             actionLabel={busy ? "Adding..." : "Add"}
             disabled={busy || !valid}
-            onPress={() => onAdd({ name: name.trim(), target })}
+            onPress={() => onAdd({ name: name.trim(), target, projectScope, headers })}
           />
         </SettingsCard>
       </Modal.Content>
@@ -195,10 +241,13 @@ export function OmpMcpsSection({
   theme,
   styles,
   store,
+  cwd,
 }: {
   theme: Theme;
   styles: OmpConfigStyles;
   store?: OmpStore;
+  /** A workspace root: list that project's MCP servers too, and let omp change them in place. */
+  cwd?: string;
 }) {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -212,10 +261,11 @@ export function OmpMcpsSection({
   const [pendingRemove, setPendingRemove] = useState<string | null>(null);
   const [authId, setAuthId] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<ReadonlyMap<string, Outcome>>(new Map());
-  const queryKey = [...MCPS_KEY, ompStoreKey(store)];
+  const queryKey = [...MCPS_KEY, ompStoreKey(store), cwd ?? "global"];
+  const context = { store, ...(cwd ? { cwd } : {}) };
   const mcps = useQuery({
     queryKey,
-    queryFn: () => load({ store }),
+    queryFn: () => load(context),
     refetchInterval: (query) =>
       query.state.data?.auths.some(loginIsOpen) ? OPEN_AUTH_POLL_MS : false,
   });
@@ -231,13 +281,13 @@ export function OmpMcpsSection({
 
   const refresh = useMutation({
     mutationKey: [...MCPS_KEY, "refresh"],
-    mutationFn: () => load({ store, refresh: true }),
+    mutationFn: () => load({ ...context, refresh: true }),
     onSuccess: (view) => queryClient.setQueryData(queryKey, view),
     onError: (error) => toast.error(describe(error)),
   });
   const run = useMutation({
     mutationKey: [...MCPS_KEY, "run"],
-    mutationFn: (change: { name: string; action: OmpMcpAction }) => act({ store, ...change }),
+    mutationFn: (change: { name: string; action: OmpMcpAction }) => act({ ...context, ...change }),
     onSuccess: async (result, { name, action }) => {
       if (action === "test") remember(name, result);
       else if (result.ok) toast.show(result.message, { variant: "success" });
@@ -250,7 +300,19 @@ export function OmpMcpsSection({
   });
   const add = useMutation({
     mutationKey: [...MCPS_KEY, "add"],
-    mutationFn: (input: { name: string; target: string }) => addServer({ store, ...input }),
+    mutationFn: (input: {
+      name: string;
+      target: string;
+      projectScope: boolean;
+      headers?: Record<string, string>;
+    }) =>
+      addServer({
+        ...context,
+        name: input.name,
+        target: input.target,
+        headers: input.headers,
+        cwd: input.projectScope ? cwd : undefined,
+      }),
     onSuccess: async (result, { name }) => {
       if (!result.ok) return;
       const healthy = result.check !== "failed";
@@ -345,6 +407,7 @@ export function OmpMcpsSection({
         <AddMcpModal
           busy={add.isPending}
           error={addError}
+          cwd={cwd}
           onAdd={(input) => add.mutate(input)}
           onEdit={() => add.reset()}
           onClose={() => setAdding(false)}

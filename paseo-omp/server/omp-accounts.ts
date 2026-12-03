@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
@@ -79,6 +79,11 @@ export interface OmpCommand {
   env: NodeJS.ProcessEnv;
   /** Inherited secrets to replace in any OMP text shown to the client. */
   redactionValues: readonly string[];
+  /**
+   * The directory omp runs in. Omitted, it is a scratch directory; set, it is a workspace root, so
+   * omp reads that project's `.omp` config and resolves each MCP server to the file that owns it.
+   */
+  cwd?: string;
 }
 
 // Everything `omp` prints is read through these schemas. An entry that does not fit is left out,
@@ -244,11 +249,14 @@ async function requireExecutable(): Promise<string> {
   return executable;
 }
 
-export async function resolveCommand(): Promise<OmpCommand> {
+export async function resolveCommand(cwd?: string): Promise<OmpCommand> {
   return {
     executable: await requireExecutable(),
     env: buildStatefulCommandEnv(currentOmpEnvironment()),
     redactionValues: [],
+    // Only a real absolute directory is honored: anything else would silently read the wrong
+    // project's config.
+    ...(cwd && isAbsolute(cwd) && !cwd.includes("\0") ? { cwd } : {}),
   };
 }
 
@@ -302,7 +310,7 @@ async function runOmp(
     timeoutMs,
     KILL_GRACE_MS,
     MAX_OUTPUT_BYTES,
-    tmpdir(),
+    command.cwd ?? tmpdir(),
   );
 }
 
@@ -362,7 +370,7 @@ export class OmpRpcProcess {
     const selector = this.attempt === 0 ? undefined : this.models[this.attempt - 1];
     const args = selector === undefined ? RPC_ARGS : [...RPC_ARGS, "--model", selector];
     const child = spawn(this.command.executable, args, {
-      cwd: tmpdir(),
+      cwd: this.command.cwd ?? tmpdir(),
       env: this.command.env,
       stdio: ["pipe", "pipe", "pipe"],
     });

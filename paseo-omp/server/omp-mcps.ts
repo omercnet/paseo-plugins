@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { promises as fsPromises, realpathSync } from "node:fs";
+import { join } from "node:path";
 import type { OmpLoginStep } from "../shared/omp-accounts";
 import {
   type OmpMcpAction,
   type OmpMcpAddResult,
   type OmpMcpAuth,
   type OmpMcpCheck,
+  type OmpMcpHeaders,
   type OmpMcpServer,
   OmpMcpServerSchema,
   type OmpMcpsView,
@@ -212,17 +214,19 @@ export class OmpMcps {
   /** One config write at a time, so each one edits the file the previous one wrote. */
   private readonly writes = new SerialMutationQueue();
 
-  async list(store: OmpStore | undefined, refresh: boolean): Promise<OmpMcpsView> {
-    let key: string;
+  async list(store: OmpStore | undefined, refresh: boolean, cwd?: string): Promise<OmpMcpsView> {
+    let identity: string;
     try {
-      key = storeIdentity(store);
+      identity = storeIdentity(store);
     } catch (error) {
       return { installed: true, servers: [], auths: [], error: publicMessage(error) };
     }
-    const auths = [...this.auths.values()].filter((auth) => auth.directory === key).map(toAuth);
+    // The listing cache is per store and workspace; a sign-in belongs to the store alone.
+    const key = `${identity}|${cwd ?? ""}`;
+    const auths = [...this.auths.values()].filter((auth) => auth.directory === identity).map(toAuth);
     let command: OmpCommand;
     try {
-      command = await resolveCommand();
+      command = await resolveCommand(cwd);
     } catch (error) {
       return { installed: false, servers: [], auths, error: publicMessage(error) };
     }
@@ -253,10 +257,11 @@ export class OmpMcps {
     store: OmpStore | undefined,
     name: string,
     action: OmpMcpAction,
+    cwd?: string,
   ): Promise<{ ok: boolean; message: string }> {
-    const command = await resolveCommand();
-    // `remove` defaults to the project in omp's working directory; this plugin only manages the
-    // user's own file.
+    const command = await resolveCommand(cwd);
+    // `remove` defaults to the project in omp's working directory; this plugin removes from the
+    // user's own file only, so a project server is removed where it was added.
     const line =
       action === "remove" ? `/mcp remove ${name} --scope user` : `/mcp ${action} ${name}`;
     const printed = await this.writes.run(async () => {
@@ -272,17 +277,72 @@ export class OmpMcps {
   }
 
   /** `target` was validated by the contract: one URL token, or a command line after `--`. */
-  async add(name: string, target: string): Promise<OmpMcpAddResult> {
-    const command = await resolveCommand();
+  async add(
+    name: string,
+    target: string,
+    cwd?: string,
+    headers?: OmpMcpHeaders,
+  ): Promise<OmpMcpAddResult> {
+    const command = await resolveCommand(cwd);
     const remote = /^https?:\/\//iu.test(target);
+    // A cwd selects the project's own file; without one the add lands in the store's user file.
+    const scope = command.cwd ? "project" : "user";
     const line = remote
-      ? `/mcp add ${name} --scope user --url ${target}`
-      : `/mcp add ${name} --scope user -- ${target}`;
+      ? `/mcp add ${name} --scope ${scope} --url ${target}`
+      : `/mcp add ${name} --scope ${scope} -- ${target}`;
     const printed = await this.writes.run(() => runSlash(command, line));
     this.invalidate();
     const added = actionResult(printed, "add");
     if (!added.ok) return { ...added, check: null };
+    if (headers && Object.keys(headers).length > 0) {
+      const keyed = await this.addHeaders(command.cwd, name, headers);
+      if (keyed) added.message = `${added.message} ${keyed}`;
+    }
     return this.check(command, name, added.message);
+  }
+
+  /**
+   * Writes headers into the entry `/mcp add` just wrote. omp guards that file with `flock` on
+   * `mcp.json.lock` (pi-utils file-lock), which Node cannot take; this plugin's write queue
+   * serializes its own writes and omp's writer renames atomically, so a cross-writer race loses
+   * at most one update, never the file.
+   */
+  private async addHeaders(
+    cwd: string | undefined,
+    name: string,
+    headers: OmpMcpHeaders,
+  ): Promise<string | null> {
+    const file = cwd
+      ? join(cwd, ".omp", "mcp.json")
+      : join(ompAgentDir(buildStatefulCommandEnv(currentOmpEnvironment())), "mcp.json");
+    let config: { mcpServers?: Record<string, Record<string, unknown>> };
+    try {
+      config = JSON.parse(await fsPromises.readFile(file, "utf-8")) as typeof config;
+    } catch {
+      return null;
+    }
+    const entry = config.mcpServers?.[name];
+    if (!entry || typeof entry !== "object") return null;
+    entry.headers = {
+      ...(typeof entry.headers === "object" && entry.headers !== null
+        ? (entry.headers as Record<string, string>)
+        : {}),
+      ...headers,
+    };
+    const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      await fsPromises.writeFile(tmp, `${JSON.stringify(config, null, 2)}\n`, {
+        encoding: "utf-8",
+        mode: 0o600,
+      });
+      await fsPromises.rename(tmp, file);
+    } catch {
+      await fsPromises.rm(tmp, { force: true }).catch(() => {});
+      return null;
+    }
+    return `Its ${Object.keys(headers).join(", ")} header is set in ${
+      cwd ? "the project's mcp.json" : "the user mcp.json"
+    }.`;
   }
 
   /** `/mcp add` never connects, so a mistyped address is only found by testing it. */
