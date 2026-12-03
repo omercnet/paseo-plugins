@@ -142,7 +142,7 @@ export default function contribute(server: PluginServerContext) {
   const subagentControlRegistry = new OmpSubagentControlRegistry();
   const protocolViolations = new OmpProtocolViolationCollector();
   const operationalFailures = new OmpOperationalFailureCollector();
-  const accounts = new OmpAccounts();
+  const accounts = new OmpAccounts(resolveHostInheritEnv);
   const mcps = new OmpMcps();
   const profiles = discoverOmpProfilesSync();
   const requiresConfiguration = pluginProvidersRequireConfiguration();

@@ -147,6 +147,8 @@ Host and profile `inheritEnv` values are combined and deduplicated, with host na
 
 Profiles, persistence, errors, and catalog cache identity contain only the configured `inheritEnv` names, never resolved values or secret-derived hashes. A selected variable that is present and not shadowed by explicit `env` must contain at least 4 UTF-8 bytes. The existing 64 KiB per-value and 1 MiB total environment bounds still apply; shadowed daemon values are neither validated nor counted.
 
+**OMP → Accounts** runs OMP with the same inherited environment as catalog refresh: the built-in allowlist plus the host-wide names from **OMP → Plugin provider**. Profile `providerOptions.inheritEnv` names do not apply there. An Auth Broker configured with `OMP_AUTH_BROKER_URL` and `OMP_AUTH_BROKER_TOKEN` in the daemon environment therefore works in Accounts without extra settings. To limit the broker to an account pool, add `OMP_AUTH_BROKER_ACCOUNT_POOL_FILE` to the host-wide names and set it to an absolute path; Accounts runs OMP from a temporary directory. Inherited and credential-named values are replaced with `<redacted>` in OMP errors, sign-in instructions and prompts, and reset results shown by Accounts; sign-in links are shown unchanged.
+
 Process-control variables are always rejected case-insensitively, even when explicitly selected. The blocked prefix families are `BUN_INSTALL*`, `DYLD_*`, `GIT_CONFIG*`, `LD_*`, and `NPM_CONFIG_*`. The blocked exact names are:
 
 ```text

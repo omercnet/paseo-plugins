@@ -1,7 +1,7 @@
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { OmpAccounts } from "../server/omp-accounts";
 import type { OmpAccountsView, OmpLogin } from "../shared/omp-accounts";
 
@@ -24,6 +24,8 @@ interface Scenario {
   known: number[];
   /** Providers whose `get_logout_accounts` answers with an error frame. */
   brokenProviders?: string[];
+  /** `get_logout_accounts` lists logins only when the daemon's Auth Broker URL reached omp. */
+  brokerOnly?: boolean;
   /** `get_login_providers` answers with an error frame, so a whole read fails. */
   brokenListing?: boolean;
   /** `usage reset <provider>/<id>` exits 0 for these refs and 1 otherwise. */
@@ -53,6 +55,8 @@ if (S.logFile) require("node:fs").appendFileSync(S.logFile, JSON.stringify(args)
 if (args.includes("--mode")) process.stdout.write(JSON.stringify({ type: "ready", protocolVersion: 1 }) + "\\n");
 const print = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 const fail = (message) => { process.stderr.write(message + "\\n"); process.exit(1); };
+// An Auth Broker token omp echoes back, so tests can check Accounts hides it.
+const via = process.env.OMP_AUTH_BROKER_TOKEN ? " via " + process.env.OMP_AUTH_BROKER_TOKEN : "";
 if (S.delayMs && args[0] === "usage" && args[1] === "--json") { const fs = require("node:fs"); const n = fs.existsSync(S.delayFile) ? Number(fs.readFileSync(S.delayFile, "utf8")) : 0; fs.writeFileSync(S.delayFile, String(n + 1)); const wait = n === 1 ? S.delayMs : n === 2 ? S.delayMs * 2 : 0; if (wait) { const until = Date.now() + wait; while (Date.now() < until) {} } }
 if (args[0] === "--version") { console.log("omp/fake"); process.exit(0); }
 if (args.includes("--mode")) {
@@ -66,16 +70,17 @@ if (args.includes("--mode")) {
     }
     if (request.type === "get_logout_accounts") {
       if ((S.brokenProviders ?? []).includes(request.providerId)) return print({ type: "response", id: request.id, success: false, error: "boom" });
+      if (S.brokerOnly && !process.env.OMP_AUTH_BROKER_URL) return respond({ accounts: [] });
       return respond({ accounts: S.accounts[request.providerId] ?? [] });
     }
     if (request.type === "logout") {
       if (S.known.includes(request.credentialId)) return respond({});
-      return print({ type: "response", id: request.id, success: false, error: "Credential " + request.credentialId + " is not stored for " + request.providerId });
+      return print({ type: "response", id: request.id, success: false, error: "Credential " + request.credentialId + " is not stored for " + request.providerId + via });
     }
     if (request.type === "login") {
       writeFileSync(S.pidFile, String(process.pid));
       loginId = request.id;
-      print({ type: "extension_ui_request", id: "ui-1", method: "open_url", url: "https://example.test/authorize", instructions: "Enter code ABCD" });
+      print({ type: "extension_ui_request", id: "ui-1", method: "open_url", url: "https://example.test/authorize", instructions: "Enter code ABCD" + via });
       print({ type: "extension_ui_request", id: "ui-2", method: "notify", message: "Waiting for browser authentication..." });
       print({ type: "extension_ui_request", id: "ui-3", method: "input", title: "Paste the authorization code" });
       return;
@@ -91,7 +96,7 @@ if (args.includes("--mode")) {
   print(S.resets);
 } else if (args[0] === "usage" && args[1] === "reset") {
   if (!S.redeemable.includes(args[2])) fail("No stored account matches " + args[2]);
-  console.log("Used a reset on " + args[2]);
+  console.log("Used a reset on " + args[2] + via);
 } else if (args[0] === "usage" && args.includes("--history")) {
   print(S.history);
 } else if (args[0] === "usage") {
@@ -256,7 +261,7 @@ async function install(overrides: Partial<Scenario> = {}): Promise<OmpAccounts> 
   );
   await chmod(script, 0o755);
   process.env.OMP_COMMAND = script;
-  const accounts = new OmpAccounts();
+  const accounts = new OmpAccounts(async () => []);
   created.push(accounts);
   return accounts;
 }
@@ -488,7 +493,7 @@ describe.skipIf(ON_WINDOWS)("listing", () => {
 
   test("reports omp as missing instead of failing when it is not installed", async () => {
     process.env.OMP_COMMAND = join(directory, "does-not-exist");
-    const accounts = new OmpAccounts();
+    const accounts = new OmpAccounts(async () => []);
     const view = await accounts.list(undefined, false);
 
     expect(view).toMatchObject({ installed: false, accounts: [], providers: [], error: null });
@@ -913,11 +918,59 @@ describe.skipIf(ON_WINDOWS)("review regressions", () => {
       "#!/usr/bin/env node\nprocess.stderr.write('token=abc');process.exit(3);\n",
     );
     await chmod(join(directory, "omp"), 0o755);
-    const accounts = new OmpAccounts();
+    const accounts = new OmpAccounts(async () => []);
     created.push(accounts);
     const view = await accounts.list(undefined, false);
     expect(view.error).not.toContain("abc");
     await expect(accounts.remove(undefined, "anthropic", 3)).rejects.not.toThrow(/abc/);
+  });
+});
+
+describe.skipIf(ON_WINDOWS)("auth broker", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  test("reads logins through the daemon's broker variables and keeps the token out of messages", async () => {
+    vi.stubEnv("OMP_AUTH_BROKER_URL", "http://127.0.0.1:9");
+    vi.stubEnv("OMP_AUTH_BROKER_TOKEN", "fixture-broker-token");
+    const accounts = await install({
+      brokerOnly: true,
+      resets: {
+        accounts: [
+          {
+            provider: "openai-codex",
+            credentialId: 2,
+            accountId: "acc-c",
+            availableCount: 1,
+            redeemableCount: 1,
+          },
+        ],
+      },
+    });
+
+    const view = await accounts.list(undefined, false);
+    expect(view.error).toBeNull();
+    expect(view.accounts.map((a) => `${a.provider}/${a.credentialId}`)).toContain("anthropic/3");
+
+    const removal = accounts.remove(undefined, "anthropic", 99_999);
+    await expect(removal).rejects.toThrow(
+      "Credential 99999 is not stored for anthropic via <redacted>",
+    );
+    await expect(removal).rejects.not.toThrow("fixture-broker-token");
+
+    expect(await accounts.redeem(undefined, "openai-codex", 2)).toEqual({
+      ok: true,
+      message: "Used a reset on openai-codex/2 via <redacted>",
+    });
+
+    const started = await accounts.startLogin(undefined, "anthropic");
+    const waiting = await until(
+      async () => login(await accounts.list(undefined, false), started.id),
+      (entry) => entry?.step === "waiting" && entry.codePrompt !== null,
+    );
+    expect(waiting).toMatchObject({
+      url: "https://example.test/authorize",
+      instructions: "Enter code ABCD via <redacted>",
+    });
   });
 });
 
