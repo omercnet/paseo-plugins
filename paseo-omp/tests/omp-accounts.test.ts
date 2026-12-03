@@ -1,7 +1,9 @@
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import contribute from "../index.server";
 import { OmpAccounts } from "../server/omp-accounts";
 import type { OmpAccountsView, OmpLogin } from "../shared/omp-accounts";
 
@@ -300,10 +302,19 @@ beforeEach(async () => {
   stateFile = join(directory, "config-state.json");
   logFile = join(directory, "calls.jsonl");
   previousCommand = process.env.OMP_COMMAND;
+  // The fake omp reacts to these; a developer's or runner's own broker must not reach it.
+  for (const name of [
+    "OMP_AUTH_BROKER_URL",
+    "OMP_AUTH_BROKER_TOKEN",
+    "OMP_AUTH_BROKER_ACCOUNT_POOL_FILE",
+  ]) {
+    vi.stubEnv(name, undefined);
+  }
 });
 
 afterEach(async () => {
   for (const accounts of created.splice(0)) accounts.stop();
+  vi.unstubAllEnvs();
   if (previousCommand === undefined) delete process.env.OMP_COMMAND;
   else process.env.OMP_COMMAND = previousCommand;
   // stop() kills the fake omp children without waiting; one still starting up can append to
@@ -930,8 +941,6 @@ describe.skipIf(ON_WINDOWS)("review regressions", () => {
 });
 
 describe.skipIf(ON_WINDOWS)("auth broker", () => {
-  afterEach(() => vi.unstubAllEnvs());
-
   test("reads logins through the daemon's broker variables and keeps the token out of messages", async () => {
     vi.stubEnv("OMP_AUTH_BROKER_URL", "http://127.0.0.1:9");
     vi.stubEnv("OMP_AUTH_BROKER_TOKEN", "fixture-broker-token");
@@ -977,16 +986,38 @@ describe.skipIf(ON_WINDOWS)("auth broker", () => {
   });
 
   test("a host inheritEnv change applies on the next list instead of the cached one", async () => {
-    let hostInheritEnv: readonly string[] = [];
-    const accounts = await install({}, async () => hostInheritEnv);
-    expect((await accounts.list(undefined, false)).error).toBeNull();
+    await install();
+    let inheritEnv: string[] = [];
+    const listeners: Array<() => void> = [];
+    const handlers = new Map<string, (input: unknown) => unknown>();
+    const cleanup = contribute({
+      handle(contract: { name: string }, handler: (input: unknown) => unknown) {
+        handlers.set(contract.name, handler);
+      },
+      on: () => () => {},
+      before: () => () => {},
+      registerSettings: () => ({
+        read: async () => ({ status: "ready", revision: 1, values: { inheritEnv } }),
+        subscribe(listener: () => void) {
+          listeners.push(listener);
+          return () => {};
+        },
+      }),
+      registerProvider: () => {},
+    } as unknown as PluginServerContext);
+    try {
+      const list = (input: unknown) => handlers.get("paseo-omp.list-accounts")?.(input);
+      expect(await list({ refresh: false })).toMatchObject({ error: null });
 
-    hostInheritEnv = ["PATH"];
-    accounts.forgetSnapshots();
+      inheritEnv = ["PATH"];
+      for (const listener of listeners) listener();
 
-    expect((await accounts.list(undefined, false)).error).toContain(
-      "OMP inherited environment contains a forbidden variable",
-    );
+      expect(await list({ refresh: false })).toMatchObject({
+        error: expect.stringContaining("OMP inherited environment contains a forbidden variable"),
+      });
+    } finally {
+      cleanup();
+    }
   });
 });
 
