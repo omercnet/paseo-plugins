@@ -275,6 +275,12 @@ export async function writeMcpServerHeaders(
       message: "Its headers could not be saved: the MCP file could not be read.",
     };
   }
+  if (!config || typeof config !== "object") {
+    return {
+      saved: false,
+      message: "Its headers could not be saved: the MCP file could not be read.",
+    };
+  }
   const servers = config.mcpServers;
   const entry =
     servers && typeof servers === "object" && Object.hasOwn(servers, name)
@@ -367,6 +373,9 @@ export class OmpMcps {
     }
     const cached = this.listings.get(key);
     if (cached && !refresh && Date.now() - cached.at < LIST_TTL_MS) {
+      // Touched, so a hot workspace is not evicted by one-off visits (the map evicts in order).
+      this.listings.delete(key);
+      this.listings.set(key, cached);
       return { installed: true, servers: cached.servers, auths, error: null };
     }
     try {
@@ -409,8 +418,9 @@ export class OmpMcps {
       action === "remove" ? `/mcp remove ${name} --scope ${scope}` : `/mcp ${action} ${name}`;
     const printed = await this.writes.run(async () => {
       // Checked here, in the queue, not before it: a sign-in registered while this change waited
-      // for its turn must still stop it.
-      if (action !== "test" && this.hasOpenAuth(store, name)) {
+      // for its turn must still stop it. The sign-in's own config file is what the cwd names, so
+      // the check matches on it too.
+      if (action !== "test" && this.hasOpenAuth(store, name, command.cwd)) {
         throw new OmpAccountsError(`Finish or cancel the sign-in for ${name} before changing it`);
       }
       return runSlash(command, line);
@@ -437,6 +447,11 @@ export class OmpMcps {
     // The header write belongs in the same queue as the add: a queued change that ran in between
     // must not be clobbered by this read-modify-write.
     const { result: added, keyed } = await this.writes.run(async () => {
+      // The same guard as every change: omp's reauthorization copies the config this add is about
+      // to change and may write it back when the browser step ends.
+      if (this.hasOpenAuth(store, name, command.cwd)) {
+        throw new OmpAccountsError(`Finish or cancel the sign-in for ${name} before changing it`);
+      }
       const printed = await runSlash(command, line);
       const result = actionResult(printed, "add");
       if (!result.ok || !headers || Object.keys(headers).length === 0) {
@@ -574,10 +589,16 @@ export class OmpMcps {
     return toAuth(auth);
   }
 
-  private hasOpenAuth(store: OmpStore | undefined, name: string): boolean {
+  private hasOpenAuth(store: OmpStore | undefined, name: string, cwd?: string): boolean {
     const key = storeIdentity(store);
     return [...this.auths.values()].some(
-      (auth) => auth.directory === key && auth.name === name && isOpen(auth.step),
+      (auth) =>
+        auth.directory === key &&
+        auth.name === name &&
+        // The sign-in locks the config file it belongs to: a workspace's own sign-in never blocks
+        // the same-named server elsewhere, and never fails to block this one.
+        auth.cwd === cwd &&
+        isOpen(auth.step),
     );
   }
 

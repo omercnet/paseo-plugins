@@ -945,6 +945,8 @@ describe.skipIf(ON_WINDOWS)("project scope and headers", () => {
   });
 
   test("a user server acted on from a project panel stays in the user file", async () => {
+    // The panel passes no cwd for a row whose source is "user" (one comparison in the client);
+    // these are the server-side effects that dispatch must produce.
     const workspace = await makeWorkspace();
     const mcps = await install({ cwdFile });
 
@@ -981,15 +983,15 @@ describe.skipIf(ON_WINDOWS)("project scope and headers", () => {
       "docs",
       "https://docs.test/mcp",
       workspace,
-      { "x-api-key": "sekret-value" },
+      { "x-api-key": "!cat $HOME/.omp/secrets/docs-key" },
     );
 
     expect(result.ok).toBe(true);
     expect(result.message).toContain("Its x-api-key header is set.");
-    expect(result.message).not.toContain("sekret-value");
+    expect(result.message).not.toContain("docs-key");
     expect((await projectConfig(workspace)).mcpServers.docs).toMatchObject({
       url: "https://docs.test/mcp",
-      headers: { "x-api-key": "sekret-value" },
+      headers: { "x-api-key": "!cat $HOME/.omp/secrets/docs-key" },
     });
   });
 
@@ -1171,6 +1173,22 @@ describe.skipIf(ON_WINDOWS)("project scope and headers", () => {
     await writeFile(config, "not json");
     const failed = await writeMcpServerHeaders(config, "docs", { "x-api-key": "sekret-value" });
     expect(failed.message).not.toContain("sekret-value");
+    await writeFile(config, JSON.stringify({ mcpServers: { docs: { type: "http" } } }));
+    const lost = await readBackMcpServerHeaders(config, "docs", { "x-api-key": "sekret-value" });
+    expect(lost?.message).not.toContain("sekret-value");
+  });
+
+  test("a symlink alias of the workspace answers from the same cache entry", async () => {
+    const workspace = await makeWorkspace();
+    const alias = join(directory, "alias");
+    await symlink(workspace, alias);
+    const mcps = await install({ servers: [docs], cwdFile });
+
+    await mcps.list(undefined, false, workspace);
+    await mcps.list(undefined, false, alias);
+    expect(await calls()).toEqual(["/mcp list"]);
+    await mcps.list(undefined, true, workspace);
+    expect(await calls()).toEqual(["/mcp list", "/mcp list"]);
   });
 
   test("a sign-in for one workspace is hidden from another's view", async () => {

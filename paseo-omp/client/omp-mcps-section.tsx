@@ -121,10 +121,14 @@ function ServerSection({
             onPress={onAuthorize}
           />
         ) : null}
-        {server.source === "user" ? (
+        {server.source === "user" || server.source === "project" ? (
           <SettingsAction
             label="Remove server"
-            hint="Deletes it from OMP's user MCP file"
+            hint={
+              server.source === "project"
+                ? "Deletes it from this project's .omp/mcp.json"
+                : "Deletes it from OMP's user MCP file"
+            }
             actionLabel="Remove"
             disabled={busy}
             onPress={onRemove}
