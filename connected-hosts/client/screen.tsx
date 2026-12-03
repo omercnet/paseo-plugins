@@ -9,6 +9,7 @@ import {
   buildUpdatePatch,
   errorMessage,
   formatMetadata,
+  hostDetails,
   useHostDirectory,
 } from "./hosts";
 
@@ -362,6 +363,11 @@ function HostCard({
       {host.lastOnlineAt ? (
         <Text style={styles.muted}>Last online {new Date(host.lastOnlineAt).toLocaleString()}</Text>
       ) : null}
+      {hostDetails(host).map((line) => (
+        <Text key={line} style={styles.muted}>
+          {line}
+        </Text>
+      ))}
       {host.nextRetryAt && host.status !== "online" ? (
         <Text style={styles.muted}>Next retry {new Date(host.nextRetryAt).toLocaleString()}</Text>
       ) : null}
