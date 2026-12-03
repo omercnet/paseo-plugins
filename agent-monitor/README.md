@@ -133,7 +133,7 @@ screen; on hosts without navigation the same tap selects the agent's card in the
 
 ## Install
 
-Requires Paseo `>=0.13.0`, whose background workspaces the monitor lists. Development uses the 0.18 SDK line from the workspace catalog.
+Requires Paseo `>=0.13.0`, whose background workspaces the monitor lists. Development uses the 0.19 SDK line from the workspace catalog.
 
 Install the published package on the daemon host:
 
@@ -174,7 +174,7 @@ Release Please maintains the version, changelog, component tag, and GitHub relea
 Conventional Commits in the monorepo.
 
 The project supports Paseo `>=0.13.0` and pins `@getpaseo/plugin`, `@getpaseo/client`,
-`@getpaseo/protocol`, and `@getpaseo/cli` to the 0.18 SDK line through the workspace catalog. Renovate groups `@getpaseo/*`
+`@getpaseo/protocol`, and `@getpaseo/cli` to the 0.19 SDK line through the workspace catalog. Renovate groups `@getpaseo/*`
 updates so the SDKs move together.
 
 React `19.1` and React Native `0.81` intentionally match the versions supplied by Paseo.
