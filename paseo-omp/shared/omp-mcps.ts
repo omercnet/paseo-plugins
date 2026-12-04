@@ -1,8 +1,8 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { OmpWorkspaceCwdSchema } from "./hub";
 import { OmpLoginSchema } from "./omp-accounts";
 import { OmpStoreSchema } from "./omp-store";
-import { OmpWorkspaceCwdSchema } from "./hub";
 
 /** A server name as `omp` lists it. OMP allows spaces and other characters in names. */
 export const OmpMcpListedNameSchema = z.string().min(1).max(200);
@@ -71,7 +71,11 @@ export const OmpMcpTargetSchema = z
 export const OmpMcpHeadersSchema = z
   .record(
     z.string().regex(/^[a-zA-Z0-9-]{1,64}$/u, "Use a header name like x-api-key"),
-    z.string().min(1).max(4096).regex(/^[^\r\n]+$/u, "Use a single line"),
+    z
+      .string()
+      .min(1)
+      .max(4096)
+      .regex(/^[^\r\n]+$/u, "Use a single line"),
   )
   .refine((headers) => Object.keys(headers).length <= 16, "Use 16 headers or fewer");
 export type OmpMcpHeaders = z.infer<typeof OmpMcpHeadersSchema>;
@@ -103,7 +107,7 @@ export const OmpMcpAddResultSchema = z.object({
 });
 export type OmpMcpAddResult = z.infer<typeof OmpMcpAddResultSchema>;
 
-/** Adds the server with `/mcp add` — to the project's `.omp/mcp.json` when `cwd` is set, else to the store's user file — then tests it. `headers` are written into the added entry; for a project file they must be `!command` values, so no secret sits in plain text in a file a repo may commit. */
+/** Adds the server with `/mcp add` to the project's `.omp/mcp.json` when `cwd` is set, else to the store's user file, then tests it. `headers` are written into the added entry; for a project file they must be `!command` values, so no secret sits in plain text in a file a repo may commit. */
 export const addOmpMcp = defineRpc({
   name: "paseo-omp.add-mcp",
   input: z

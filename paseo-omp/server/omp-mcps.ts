@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { promises as fsPromises, realpathSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { OmpLoginStep } from "../shared/omp-accounts";
 import {
   type OmpMcpAction,
@@ -16,11 +16,11 @@ import type { OmpStore } from "../shared/omp-store";
 import { SerialMutationQueue } from "./mutation-queue";
 import {
   isOpen,
-  requireExecutable,
   OmpAccountsError,
   type OmpCommand,
   OmpRpcProcess,
   publicMessage,
+  requireExecutable,
   resolveCommand,
 } from "./omp-accounts";
 import { currentOmpEnvironment, ompAgentDir, withOmpStore } from "./paths";
@@ -208,6 +208,9 @@ function toAuth(auth: AuthState): OmpMcpAuth {
   };
 }
 
+/** An omp MCP config file, as far as the header write reads it. */
+type McpConfigFile = { mcpServers?: Record<string, Record<string, unknown>> };
+
 /** What writing headers into a server's entry did, in fixed text safe to show. */
 export interface McpHeadersOutcome {
   saved: boolean;
@@ -225,7 +228,7 @@ function ownHeaders(entry: unknown): Record<string, string> | null {
 }
 
 /**
- * Reads the MCP config file back and checks server `name`'s entry carries exactly `headers` —
+ * Reads the MCP config file back and checks server `name`'s entry carries exactly `headers`,
  * the check that catches an omp write which won the race against this plugin's rename (omp
  * guards the file with `flock` on `mcp.json.lock`, pi-utils file-lock, which Node cannot take).
  * Returns the failure outcome, or null when the entry verifies.
@@ -236,7 +239,7 @@ export async function readBackMcpServerHeaders(
   headers: OmpMcpHeaders,
 ): Promise<McpHeadersOutcome | null> {
   try {
-    const reread = JSON.parse(await fsPromises.readFile(file, "utf-8")) as typeof config;
+    const reread = JSON.parse(await fsPromises.readFile(file, "utf-8")) as McpConfigFile;
     const saved = ownHeaders(reread.mcpServers?.[name]);
     for (const header of Object.keys(headers)) {
       if (!saved || saved[header] !== headers[header]) {
@@ -266,9 +269,9 @@ export async function writeMcpServerHeaders(
   name: string,
   headers: OmpMcpHeaders,
 ): Promise<McpHeadersOutcome> {
-  let config: { mcpServers?: Record<string, Record<string, unknown>> };
+  let config: McpConfigFile;
   try {
-    config = JSON.parse(await fsPromises.readFile(file, "utf-8")) as typeof config;
+    config = JSON.parse(await fsPromises.readFile(file, "utf-8")) as McpConfigFile;
   } catch {
     return {
       saved: false,
@@ -327,6 +330,11 @@ export class OmpMcps {
   /** The workspace root as an existing directory, so cache keys and omp runs cannot drift apart. */
   private canonicalWorkspace(cwd: string | undefined): string | undefined {
     if (cwd === undefined) return undefined;
+    // Absolute before realpath: a relative path would resolve against the daemon's own
+    // directory, and omp would read and write some unrelated project's config.
+    if (!isAbsolute(cwd) || cwd.includes("\0")) {
+      throw new OmpAccountsError("The workspace path must be an absolute directory");
+    }
     try {
       const real = realpathSync(cwd);
       if (!statSync(real).isDirectory()) throw new Error("not a directory");
@@ -355,11 +363,13 @@ export class OmpMcps {
       );
       return { installed, servers: [], auths: [], error: publicMessage(error) };
     }
-    // The listing cache is per store and canonical workspace; a sign-in belongs to one store and
-    // workspace, and is never shown from another workspace's view.
+    // A sign-in for the store's own file is visible from every view, because that file is
+    // shared; one for a workspace's own file is visible only from that workspace's view.
     const key = `${identity}|${workspace ?? ""}`;
     const auths = [...this.auths.values()]
-      .filter((auth) => auth.directory === identity && auth.cwd === workspace)
+      .filter(
+        (auth) => auth.directory === identity && (auth.cwd === undefined || auth.cwd === workspace),
+      )
       .map(toAuth);
     let command: OmpCommand;
     try {
@@ -386,6 +396,8 @@ export class OmpMcps {
         throw new OmpAccountsError("omp's MCP list is not in a format this plugin can read");
       }
       if (began === this.generation) {
+        // Moved to the end like a hit, so a refreshed scope stays hot under the cap.
+        this.listings.delete(key);
         this.listings.set(key, { servers, at: Date.now() });
         while (this.listings.size > LISTING_CAP) {
           const oldest = this.listings.keys().next().value;
@@ -461,6 +473,11 @@ export class OmpMcps {
     });
     this.invalidate();
     if (!added.ok) return { ...added, check: null };
+    // A header write that did not land fails the whole add in the form, so the person is never
+    // told the server is saved when its key is missing.
+    if (keyed && !keyed.saved) {
+      return { ok: false, message: `${added.message} ${keyed.message}`, check: null };
+    }
     if (keyed) added.message = `${added.message} ${keyed.message}`;
     return this.check(command, name, added.message);
   }
@@ -590,15 +607,18 @@ export class OmpMcps {
   }
 
   private hasOpenAuth(store: OmpStore | undefined, name: string, cwd?: string): boolean {
+    // A workspace sign-in locks that workspace's config file whatever store started it, so the
+    // guard keys on the file (the canonical cwd) alone; the user file's guard keeps the store's
+    // own identity.
+    if (cwd !== undefined) {
+      return [...this.auths.values()].some(
+        (auth) => auth.cwd === cwd && auth.name === name && isOpen(auth.step),
+      );
+    }
     const key = storeIdentity(store);
     return [...this.auths.values()].some(
       (auth) =>
-        auth.directory === key &&
-        auth.name === name &&
-        // The sign-in locks the config file it belongs to: a workspace's own sign-in never blocks
-        // the same-named server elsewhere, and never fails to block this one.
-        auth.cwd === cwd &&
-        isOpen(auth.step),
+        auth.directory === key && auth.cwd === undefined && auth.name === name && isOpen(auth.step),
     );
   }
 

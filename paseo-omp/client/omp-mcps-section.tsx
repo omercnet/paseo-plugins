@@ -18,8 +18,8 @@ import {
   listOmpMcps,
   type OmpMcpAction,
   OmpMcpHeadersSchema,
-  type OmpMcpServer,
   OmpMcpNameSchema,
+  type OmpMcpServer,
   OmpMcpTargetSchema,
   runOmpMcpAction,
   startOmpMcpAuth,
@@ -271,9 +271,10 @@ export function OmpMcpsSection({
   const submit = useRpc(submitOmpMcpAuthCode);
   const cancel = useRpc(cancelOmpMcpAuth);
   const [adding, setAdding] = useState(false);
-  const [pendingRemove, setPendingRemove] = useState<{ name: string; projectScope: boolean } | null>(
-    null,
-  );
+  const [pendingRemove, setPendingRemove] = useState<{
+    name: string;
+    projectScope: boolean;
+  } | null>(null);
   const [authId, setAuthId] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<ReadonlyMap<string, Outcome>>(new Map());
   const queryKey = [...MCPS_KEY, ompStoreKey(store), cwd ?? "global"];
@@ -285,11 +286,11 @@ export function OmpMcpsSection({
       query.state.data?.auths.some(loginIsOpen) ? OPEN_AUTH_POLL_MS : false,
   });
 
-  function remember(name: string, outcome: Outcome | null) {
+  function remember(key: string, outcome: Outcome | null) {
     setOutcomes((previous) => {
       const next = new Map(previous);
-      if (outcome) next.set(name, outcome);
-      else next.delete(name);
+      if (outcome) next.set(key, outcome);
+      else next.delete(key);
       return next;
     });
   }
@@ -309,11 +310,12 @@ export function OmpMcpsSection({
         action: change.action,
         cwd: change.projectScope ? cwd : undefined,
       }),
-    onSuccess: async (result, { name, action }) => {
-      if (action === "test") remember(name, result);
+    onSuccess: async (result, { name, action, projectScope }) => {
+      const key = `${projectScope ? "project" : "user"}/${name}`;
+      if (action === "test") remember(key, result);
       else if (result.ok) toast.show(result.message, { variant: "success" });
       else toast.error(result.message);
-      if (action === "remove" && result.ok) remember(name, null);
+      if (action === "remove" && result.ok) remember(key, null);
       await queryClient.invalidateQueries({ queryKey: MCPS_KEY });
     },
     onError: (error) => toast.error(describe(error)),
@@ -334,10 +336,13 @@ export function OmpMcpsSection({
         headers: input.headers,
         cwd: input.projectScope ? cwd : undefined,
       }),
-    onSuccess: async (result, { name }) => {
+    onSuccess: async (result, { name, projectScope }) => {
       if (!result.ok) return;
       const healthy = result.check !== "failed";
-      remember(name, { ok: healthy, message: result.message });
+      remember(`${projectScope ? "project" : "user"}/${name}`, {
+        ok: healthy,
+        message: result.message,
+      });
       toast.show(result.message, { variant: healthy ? "success" : "warning" });
       setAdding(false);
       await queryClient.invalidateQueries({ queryKey: MCPS_KEY });
@@ -411,12 +416,21 @@ export function OmpMcpsSection({
           key={`${server.source}/${server.name}`}
           styles={styles}
           server={server}
-          outcome={outcomes.get(server.name)}
+          outcome={outcomes.get(
+            `${server.source === "project" ? "project" : "user"}/${server.name}`,
+          )}
           busy={run.isPending}
           testing={
-            run.isPending && run.variables?.name === server.name && run.variables.action === "test"
+            run.isPending &&
+            run.variables?.name === server.name &&
+            run.variables.action === "test" &&
+            run.variables.projectScope === (server.source === "project")
           }
-          authorizing={authorize.isPending && authorize.variables?.name === server.name}
+          authorizing={
+            authorize.isPending &&
+            authorize.variables?.name === server.name &&
+            (authorize.variables.cwd !== undefined) === (server.source === "project")
+          }
           onToggle={(enabled) =>
             run.mutate({
               name: server.name,
