@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { promises as fsPromises, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import type { OmpLoginStep } from "../shared/omp-accounts";
 import {
   type OmpMcpAction,
   type OmpMcpAddResult,
   type OmpMcpAuth,
   type OmpMcpCheck,
+  type OmpMcpHeaders,
   type OmpMcpServer,
   OmpMcpServerSchema,
   type OmpMcpsView,
@@ -18,6 +20,7 @@ import {
   type OmpCommand,
   OmpRpcProcess,
   publicMessage,
+  requireExecutable,
   resolveCommand,
 } from "./omp-accounts";
 import { currentOmpEnvironment, ompAgentDir, withOmpStore } from "./paths";
@@ -56,6 +59,8 @@ const AUTH_TIMEOUT_MS = 6 * 60_000;
 const FINISHED_AUTH_TTL_MS = 10 * 60_000;
 /** Listing starts an omp process, so a quick re-read (a poll, a reopened tab) reuses the last one. */
 const LIST_TTL_MS = 30_000;
+/** Workspace-scoped listings kept, so a panel visiting many workspaces stays bounded. */
+const LISTING_CAP = 24;
 const CALLBACK_TIMEOUT_MS = 10_000;
 const LOOPBACK_HOSTS: readonly string[] = ["localhost", "127.0.0.1", "[::1]"];
 
@@ -177,6 +182,8 @@ interface AuthState {
   id: string;
   /** The agent directory omp reads, not the selector that named it. */
   directory: string;
+  /** The workspace root a project-scoped sign-in runs in; undefined for a user-store server. */
+  cwd?: string;
   name: string;
   step: OmpLoginStep;
   url: string | null;
@@ -192,12 +199,120 @@ function toAuth(auth: AuthState): OmpMcpAuth {
   return {
     id: auth.id,
     name: auth.name,
+    cwd: auth.cwd,
     step: auth.step,
     url: auth.url,
     instructions: auth.instructions,
     codePrompt: auth.codePrompt,
     message: auth.message,
   };
+}
+
+/** An omp MCP config file, as far as the header write reads it. */
+type McpConfigFile = { mcpServers?: Record<string, Record<string, unknown>> };
+
+/** What writing headers into a server's entry did, in fixed text safe to show. */
+export interface McpHeadersOutcome {
+  saved: boolean;
+  message: string;
+}
+
+function ownHeaders(entry: unknown): Record<string, string> | null {
+  if (!entry || typeof entry !== "object" || !("headers" in entry)) return null;
+  const { headers } = entry;
+  if (!headers || typeof headers !== "object") return null;
+  const pairs = Object.entries(headers).filter(
+    (pair): pair is [string, string] => typeof pair[1] === "string",
+  );
+  return Object.fromEntries(pairs);
+}
+
+/**
+ * Reads the MCP config file back and checks server `name`'s entry carries exactly `headers`,
+ * the check that catches an omp write which won the race against this plugin's rename (omp
+ * guards the file with `flock` on `mcp.json.lock`, pi-utils file-lock, which Node cannot take).
+ * Returns the failure outcome, or null when the entry verifies.
+ */
+export async function readBackMcpServerHeaders(
+  file: string,
+  name: string,
+  headers: OmpMcpHeaders,
+): Promise<McpHeadersOutcome | null> {
+  try {
+    const reread = JSON.parse(await fsPromises.readFile(file, "utf-8")) as McpConfigFile;
+    const saved = ownHeaders(reread.mcpServers?.[name]);
+    for (const header of Object.keys(headers)) {
+      if (!saved || saved[header] !== headers[header]) {
+        return {
+          saved: false,
+          message: "Its headers were not saved: the MCP file changed while writing. Try again.",
+        };
+      }
+    }
+  } catch {
+    return {
+      saved: false,
+      message: "Its headers were not saved: the MCP file changed while writing. Try again.",
+    };
+  }
+  return null;
+}
+
+/**
+ * Writes `headers` into server `name`'s entry of the MCP config file at `file`, keeping every
+ * other field and server. omp guards that file with `flock` on `mcp.json.lock` (pi-utils
+ * file-lock), which Node cannot take, so an omp write in flight can still win; the read after the
+ * rename catches that. The messages are fixed text: never a path, a raw error, or a header value.
+ */
+export async function writeMcpServerHeaders(
+  file: string,
+  name: string,
+  headers: OmpMcpHeaders,
+): Promise<McpHeadersOutcome> {
+  let config: McpConfigFile;
+  try {
+    config = JSON.parse(await fsPromises.readFile(file, "utf-8")) as McpConfigFile;
+  } catch {
+    return {
+      saved: false,
+      message: "Its headers could not be saved: the MCP file could not be read.",
+    };
+  }
+  if (!config || typeof config !== "object") {
+    return {
+      saved: false,
+      message: "Its headers could not be saved: the MCP file could not be read.",
+    };
+  }
+  const servers = config.mcpServers;
+  const entry =
+    servers && typeof servers === "object" && Object.hasOwn(servers, name)
+      ? servers[name]
+      : undefined;
+  if (!entry || typeof entry !== "object") {
+    return {
+      saved: false,
+      message: "Its headers could not be saved: the server is not in the MCP file.",
+    };
+  }
+  entry.headers = { ...(ownHeaders(entry) ?? {}), ...headers };
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await fsPromises.writeFile(tmp, `${JSON.stringify(config, null, 2)}\n`, {
+      encoding: "utf-8",
+      mode: 0o600,
+    });
+    await fsPromises.rename(tmp, file);
+  } catch {
+    await fsPromises.rm(tmp, { force: true }).catch(() => {});
+    return {
+      saved: false,
+      message: "Its headers could not be saved: the MCP file could not be written.",
+    };
+  }
+  const verified = await readBackMcpServerHeaders(file, name, headers);
+  if (verified) return verified;
+  return { saved: true, message: `Its ${Object.keys(headers).join(", ")} header is set.` };
 }
 
 /**
@@ -212,22 +327,65 @@ export class OmpMcps {
   /** One config write at a time, so each one edits the file the previous one wrote. */
   private readonly writes = new SerialMutationQueue();
 
-  async list(store: OmpStore | undefined, refresh: boolean): Promise<OmpMcpsView> {
-    let key: string;
+  /** The workspace root as an existing directory, so cache keys and omp runs cannot drift apart. */
+  private canonicalWorkspace(cwd: string | undefined): string | undefined {
+    if (cwd === undefined) return undefined;
+    // Absolute before realpath: a relative path would resolve against the daemon's own
+    // directory, and omp would read and write some unrelated project's config.
+    if (!isAbsolute(cwd) || cwd.includes("\0")) {
+      throw new OmpAccountsError("The workspace path must be an absolute directory");
+    }
     try {
-      key = storeIdentity(store);
+      const real = realpathSync(cwd);
+      if (!statSync(real).isDirectory()) throw new Error("not a directory");
+      return real;
+    } catch {
+      throw new OmpAccountsError("The workspace path must be an existing directory");
+    }
+  }
+
+  async list(store: OmpStore | undefined, refresh: boolean, cwd?: string): Promise<OmpMcpsView> {
+    let identity: string;
+    try {
+      identity = storeIdentity(store);
     } catch (error) {
       return { installed: true, servers: [], auths: [], error: publicMessage(error) };
     }
-    const auths = [...this.auths.values()].filter((auth) => auth.directory === key).map(toAuth);
+    let workspace: string | undefined;
+    try {
+      workspace = this.canonicalWorkspace(cwd);
+    } catch (error) {
+      // A missing omp binary reports "not installed"; anything else (a workspace path omp cannot
+      // use) reports as a listing error on an installed omp.
+      const installed = await requireExecutable().then(
+        () => true,
+        () => false,
+      );
+      return { installed, servers: [], auths: [], error: publicMessage(error) };
+    }
+    // A sign-in for the store's own file is visible from every view, because that file is
+    // shared; one for a workspace's own file is visible only from that workspace's view.
+    const key = `${identity}|${workspace ?? ""}`;
+    const auths = [...this.auths.values()]
+      .filter(
+        (auth) => auth.directory === identity && (auth.cwd === undefined || auth.cwd === workspace),
+      )
+      .map(toAuth);
     let command: OmpCommand;
     try {
-      command = await resolveCommand();
+      command = await resolveCommand(workspace);
     } catch (error) {
-      return { installed: false, servers: [], auths, error: publicMessage(error) };
+      const installed = await requireExecutable().then(
+        () => true,
+        () => false,
+      );
+      return { installed, servers: [], auths, error: publicMessage(error) };
     }
     const cached = this.listings.get(key);
     if (cached && !refresh && Date.now() - cached.at < LIST_TTL_MS) {
+      // Touched, so a hot workspace is not evicted by one-off visits (the map evicts in order).
+      this.listings.delete(key);
+      this.listings.set(key, cached);
       return { installed: true, servers: cached.servers, auths, error: null };
     }
     try {
@@ -237,7 +395,16 @@ export class OmpMcps {
       if (servers.length === 0 && printed.trim() !== "" && !EMPTY_LIST.test(printed.trim())) {
         throw new OmpAccountsError("omp's MCP list is not in a format this plugin can read");
       }
-      if (began === this.generation) this.listings.set(key, { servers, at: Date.now() });
+      if (began === this.generation) {
+        // Moved to the end like a hit, so a refreshed scope stays hot under the cap.
+        this.listings.delete(key);
+        this.listings.set(key, { servers, at: Date.now() });
+        while (this.listings.size > LISTING_CAP) {
+          const oldest = this.listings.keys().next().value;
+          if (oldest === undefined) break;
+          this.listings.delete(oldest);
+        }
+      }
       return { installed: true, servers, auths, error: null };
     } catch (error) {
       return { installed: true, servers: [], auths, error: publicMessage(error) };
@@ -253,16 +420,19 @@ export class OmpMcps {
     store: OmpStore | undefined,
     name: string,
     action: OmpMcpAction,
+    cwd?: string,
   ): Promise<{ ok: boolean; message: string }> {
-    const command = await resolveCommand();
-    // `remove` defaults to the project in omp's working directory; this plugin only manages the
+    const command = await resolveCommand(this.canonicalWorkspace(cwd));
+    // Remove follows the scope the listing showed: a cwd manages the project's file, no cwd the
     // user's own file.
+    const scope = command.cwd ? "project" : "user";
     const line =
-      action === "remove" ? `/mcp remove ${name} --scope user` : `/mcp ${action} ${name}`;
+      action === "remove" ? `/mcp remove ${name} --scope ${scope}` : `/mcp ${action} ${name}`;
     const printed = await this.writes.run(async () => {
       // Checked here, in the queue, not before it: a sign-in registered while this change waited
-      // for its turn must still stop it.
-      if (action !== "test" && this.hasOpenAuth(store, name)) {
+      // for its turn must still stop it. The sign-in's own config file is what the cwd names, so
+      // the check matches on it too.
+      if (action !== "test" && this.hasOpenAuth(store, name, command.cwd)) {
         throw new OmpAccountsError(`Finish or cancel the sign-in for ${name} before changing it`);
       }
       return runSlash(command, line);
@@ -272,17 +442,82 @@ export class OmpMcps {
   }
 
   /** `target` was validated by the contract: one URL token, or a command line after `--`. */
-  async add(name: string, target: string): Promise<OmpMcpAddResult> {
-    const command = await resolveCommand();
+  async add(
+    name: string,
+    target: string,
+    cwd?: string,
+    headers?: OmpMcpHeaders,
+    store?: OmpStore,
+  ): Promise<OmpMcpAddResult> {
+    const command = await resolveCommand(this.canonicalWorkspace(cwd));
     const remote = /^https?:\/\//iu.test(target);
+    // A cwd selects the project's own file; without one the add lands in the store's user file.
+    const scope = command.cwd ? "project" : "user";
     const line = remote
-      ? `/mcp add ${name} --scope user --url ${target}`
-      : `/mcp add ${name} --scope user -- ${target}`;
-    const printed = await this.writes.run(() => runSlash(command, line));
+      ? `/mcp add ${name} --scope ${scope} --url ${target}`
+      : `/mcp add ${name} --scope ${scope} -- ${target}`;
+    // The header write belongs in the same queue as the add: a queued change that ran in between
+    // must not be clobbered by this read-modify-write.
+    const { result: added, keyed } = await this.writes.run(async () => {
+      // The same guard as every change: omp's reauthorization copies the config this add is about
+      // to change and may write it back when the browser step ends.
+      if (this.hasOpenAuth(store, name, command.cwd)) {
+        throw new OmpAccountsError(`Finish or cancel the sign-in for ${name} before changing it`);
+      }
+      const printed = await runSlash(command, line);
+      const result = actionResult(printed, "add");
+      if (!result.ok || !headers || Object.keys(headers).length === 0) {
+        return { result, keyed: null };
+      }
+      const keyed = await this.addHeaders(store, command.cwd, name, headers);
+      if (keyed.saved) return { result, keyed };
+      // The server exists without its key: undo the add in the same queue turn, so adding it
+      // again is never met with a duplicate-name error and the file keeps no half-made entry.
+      // An undo that itself throws (omp dying mid-command) reads as any other refused undo.
+      let removed = false;
+      try {
+        const undone = await runSlash(command, `/mcp remove ${name} --scope ${scope}`);
+        removed = actionResult(undone, "remove").ok;
+      } catch {
+        removed = false;
+      }
+      return {
+        result,
+        keyed: {
+          ...keyed,
+          message: removed
+            ? `${keyed.message} The half-made server was removed, so adding it again starts clean.`
+            : `${keyed.message} It could not be removed automatically; remove it from the list, then add it again.`,
+        },
+      };
+    });
     this.invalidate();
-    const added = actionResult(printed, "add");
     if (!added.ok) return { ...added, check: null };
+    // A header write that did not land fails the whole add in the form, so the person is never
+    // told the server is saved when its key is missing; the add itself was undone above.
+    if (keyed && !keyed.saved) {
+      return { ok: false, message: `${added.message} ${keyed.message}`, check: null };
+    }
+    if (keyed) added.message = `${added.message} ${keyed.message}`;
     return this.check(command, name, added.message);
+  }
+
+  /**
+   * Writes the headers into the entry `/mcp add` just wrote, in the file that owns the server:
+   * the project's when it was added under a workspace, else the store's user file.
+   */
+  private async addHeaders(
+    store: OmpStore | undefined,
+    cwd: string | undefined,
+    name: string,
+    headers: OmpMcpHeaders,
+  ): Promise<McpHeadersOutcome> {
+    const file = cwd
+      ? join(cwd, ".omp", "mcp.json")
+      : withOmpStore(store, () =>
+          join(ompAgentDir(buildStatefulCommandEnv(currentOmpEnvironment())), "mcp.json"),
+        );
+    return writeMcpServerHeaders(file, name, headers);
   }
 
   /** `/mcp add` never connects, so a mistyped address is only found by testing it. */
@@ -305,16 +540,17 @@ export class OmpMcps {
     return { ok: true, message: `${added} ${advice} omp said: ${reason}`, check };
   }
 
-  async startAuth(store: OmpStore | undefined, name: string): Promise<OmpMcpAuth> {
-    const command = await resolveCommand();
+  async startAuth(store: OmpStore | undefined, name: string, cwd?: string): Promise<OmpMcpAuth> {
+    const workspace = this.canonicalWorkspace(cwd);
+    const command = await resolveCommand(workspace);
     // Registered in the write queue: a change already running finishes before omp copies the
     // server's config, and every later change finds this sign-in open and is refused.
-    const auth = await this.writes.run(async () => this.register(store, name));
+    const auth = await this.writes.run(async () => this.register(store, name, workspace));
     void this.runAuth(auth, command);
     return toAuth(auth);
   }
 
-  private register(store: OmpStore | undefined, name: string): AuthState {
+  private register(store: OmpStore | undefined, name: string, cwd?: string): AuthState {
     // Resolved first: a store that cannot be resolved must not cancel anyone's open sign-in.
     const directory = storeIdentity(store);
     // OAuth callbacks listen on fixed local ports, so only one authorization runs at a time.
@@ -331,6 +567,7 @@ export class OmpMcps {
     const auth: AuthState = {
       id: randomUUID(),
       directory,
+      cwd,
       name,
       step: "starting",
       url: null,
@@ -389,10 +626,19 @@ export class OmpMcps {
     return toAuth(auth);
   }
 
-  private hasOpenAuth(store: OmpStore | undefined, name: string): boolean {
+  private hasOpenAuth(store: OmpStore | undefined, name: string, cwd?: string): boolean {
+    // A workspace sign-in locks that workspace's config file whatever store started it, so the
+    // guard keys on the file (the canonical cwd) alone; the user file's guard keeps the store's
+    // own identity.
+    if (cwd !== undefined) {
+      return [...this.auths.values()].some(
+        (auth) => auth.cwd === cwd && auth.name === name && isOpen(auth.step),
+      );
+    }
     const key = storeIdentity(store);
     return [...this.auths.values()].some(
-      (auth) => auth.directory === key && auth.name === name && isOpen(auth.step),
+      (auth) =>
+        auth.directory === key && auth.cwd === undefined && auth.name === name && isOpen(auth.step),
     );
   }
 
@@ -438,7 +684,7 @@ export class OmpMcps {
     auth.codePrompt = null;
     let tested: string;
     try {
-      tested = (await runSlash(await resolveCommand(), `/mcp test ${auth.name}`)).trim();
+      tested = (await runSlash(await resolveCommand(auth.cwd), `/mcp test ${auth.name}`)).trim();
     } catch (error) {
       const reason = publicMessage(error);
       const message = `${signedIn} The login is saved, but the connection check could not run: ${reason}`;

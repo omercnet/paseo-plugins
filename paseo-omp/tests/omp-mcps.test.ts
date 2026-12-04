@@ -1,17 +1,27 @@
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { resolveCommand } from "../server/omp-accounts";
 import {
   callbackUrl,
   OmpMcps,
   parseMcpList,
   readAuthOutput,
+  readBackMcpServerHeaders,
   readConnectionCheck,
   reportsFailure,
+  writeMcpServerHeaders,
 } from "../server/omp-mcps";
-import { OmpMcpNameSchema, OmpMcpTargetSchema } from "../shared/omp-mcps";
+import {
+  addOmpMcp,
+  listOmpMcps,
+  OmpMcpNameSchema,
+  OmpMcpTargetSchema,
+  runOmpMcpAction,
+} from "../shared/omp-mcps";
 
 // The fake omp is a shebang script, which Windows cannot run as `omp`; the pure rules below stay
 // covered everywhere.
@@ -201,6 +211,12 @@ interface Scenario {
   crashOnTest?: boolean;
   /** Enable and disable log a `done` line and answer only after a delay. */
   slowMutation?: boolean;
+  /** Every prompt's spawning directory is appended here, one per line. */
+  cwdFile?: string;
+  /** The project add answers success but leaves the config file unwritten, so the header write fails. */
+  breakHeaderWrite?: boolean;
+  /** `/mcp remove` answers with a failure, so a failed header write cannot roll the add back. */
+  refuseRemove?: boolean;
   /** Every slash command is appended here, one per line. */
   logFile: string;
   stateFile: string;
@@ -216,6 +232,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const S = ${JSON.stringify(scenario)};
 const args = process.argv.slice(2);
+const join2 = require("node:path").join;
 if (S.requireModel && process.env.OPENAI_API_KEY === undefined && args[args.indexOf("--model") + 1] !== "anthropic/claude-haiku-4-5") {
   process.stderr.write("No default model selected. Use /login, set an API key environment variable, or select a local model with /model or --model.");
   process.exit(1);
@@ -230,10 +247,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const request = JSON.parse(line);
   if (request.type !== "prompt") return;
   fs.appendFileSync(S.logFile, request.message + "\\n");
+  if (S.cwdFile) fs.appendFileSync(S.cwdFile, process.cwd() + "\\n");
   const tokens = request.message.split(" ");
   const sub = tokens[1];
   const name = tokens[2];
   const ack = () => print({ type: "response", id: request.id, success: true, data: { agentInvoked: false } });
+  const projectScope = request.message.includes("--scope project");
+  const userFile = join2(process.env.PI_CODING_AGENT_DIR ?? join2(process.env.HOME ?? "", ".omp", "agent"), "mcp.json");
+  const file = projectScope ? join2(process.cwd(), ".omp", "mcp.json") : userFile;
   const servers = state();
   if (sub === "list") {
     const text = S.listRaw !== undefined ? S.listRaw : servers.length === 0 ? "No MCP servers configured." : servers.map((s) => s.name + " | " + s.transport + " | " + (s.enabled ? "enabled" : "disabled") + " | " + s.target + " [user]").join("\\n");
@@ -242,11 +263,28 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   if (sub === "add") {
-    if (servers.some((s) => s.name === name)) { out('Failed to add server: Server "' + name + '" already exists'); return ack(); }
+    if (!projectScope && servers.some((s) => s.name === name)) { out('Failed to add server: Server "' + name + '" already exists'); return ack(); }
     const url = tokens.indexOf("--url");
     const command = tokens.indexOf("--");
+    if (projectScope) {
+      if (S.breakHeaderWrite) { out('Added MCP server "' + name + '" (project).'); return ack(); }
+      let config = { mcpServers: {} };
+      try { config = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+      config.mcpServers = config.mcpServers ?? {};
+      config.mcpServers[name] = url > 0 ? { type: "http", url: tokens[url + 1] } : { type: "stdio", command: tokens.slice(command + 1).join(" ") };
+      fs.mkdirSync(require("node:path").dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(config, null, 2));
+      out('Added MCP server "' + name + '" (project).');
+      return ack();
+    }
     servers.push(url > 0 ? { name, transport: "http", enabled: true, target: tokens[url + 1] } : { name, transport: "stdio", enabled: true, target: tokens.slice(command + 1).join(" ") });
     fs.writeFileSync(S.stateFile, JSON.stringify(servers));
+    let userConfig = { mcpServers: {} };
+    try { userConfig = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+    userConfig.mcpServers = userConfig.mcpServers ?? {};
+    userConfig.mcpServers[name] = url > 0 ? { type: "http", url: tokens[url + 1] } : { type: "stdio", command: tokens.slice(command + 1).join(" ") };
+    fs.mkdirSync(require("node:path").dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(userConfig, null, 2));
     out('Added MCP server "' + name + '" (user).');
     return ack();
   }
@@ -256,6 +294,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return ack();
   }
   if (sub === "remove") {
+    if (S.refuseRemove) { out('Failed to remove server: Server "' + name + '" is not in the config'); return ack(); }
+    if (projectScope) {
+      let config = { mcpServers: {} };
+      try { config = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+      delete (config.mcpServers ?? {})[name];
+      fs.writeFileSync(file, JSON.stringify(config, null, 2));
+      out('Removed server "' + name + '" from project config.');
+      return ack();
+    }
     fs.writeFileSync(S.stateFile, JSON.stringify(servers.filter((s) => s.name !== name)));
     out('Removed server "' + name + '" from user config.');
     return ack();
@@ -295,6 +342,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
 let directory: string;
 let logFile: string;
+let cwdFile: string;
 let stateFile: string;
 let pidFile: string;
 let previousCommand: string | undefined;
@@ -354,6 +402,7 @@ beforeEach(async () => {
     vi.stubEnv(name, undefined);
   }
   logFile = join(directory, "calls.log");
+  cwdFile = join(directory, "cwds.log");
   stateFile = join(directory, "servers.json");
   pidFile = join(directory, "auth.pid");
   previousCommand = process.env.OMP_COMMAND;
@@ -812,5 +861,486 @@ describe.skipIf(ON_WINDOWS)("authorization", () => {
 
     expect((await step(mcps, first.id))?.step).toBe("canceled");
     expect((await step(mcps, second.id))?.step).toBe("waiting");
+  });
+});
+
+describe("resolveCommand's workspace path", () => {
+  test("a relative path is refused", async () => {
+    await expect(resolveCommand("./workspace")).rejects.toThrow(
+      "The workspace path must be an absolute directory",
+    );
+  });
+
+  test("a missing directory is refused", async () => {
+    await expect(resolveCommand(join(directory, "missing"))).rejects.toThrow(
+      "The workspace path must be an existing directory",
+    );
+  });
+
+  test("a file is refused", async () => {
+    const file = join(directory, "a-file");
+    await writeFile(file, "x");
+    await expect(resolveCommand(file)).rejects.toThrow(
+      "The workspace path must be an existing directory",
+    );
+  });
+
+  test.skipIf(ON_WINDOWS)("a symlink to a directory is accepted", async () => {
+    const workspace = join(directory, "workspace");
+    const alias = join(directory, "alias");
+    await mkdir(workspace, { recursive: true });
+    await symlink(workspace, alias);
+    const command = await resolveCommand(alias);
+    expect(command.cwd).toBe(alias);
+    expect(command.redactionValues).toEqual([]);
+  });
+
+  test("an omitted cwd leaves the command without one", async () => {
+    expect((await resolveCommand()).cwd).toBeUndefined();
+  });
+
+  test.skipIf(ON_WINDOWS)(
+    "omitted, omp runs in the scratch directory; with one, in the workspace",
+    async () => {
+      const workspace = join(directory, "workspace");
+      await mkdir(join(workspace, ".omp"), { recursive: true });
+      const mcps = await install({ cwdFile });
+      await mcps.list(undefined, false);
+      await mcps.list(undefined, false, workspace);
+      const seen = (await readFile(cwdFile, "utf8")).split("\n").filter(Boolean);
+      expect(seen[0]).toBe(realpathSync(tmpdir()));
+      expect(seen[1]).toBe(realpathSync(workspace));
+    },
+  );
+});
+
+describe.skipIf(ON_WINDOWS)("project scope and headers", () => {
+  const docs = { name: "docs", transport: "http", enabled: true, target: "https://docs.test" };
+
+  async function makeWorkspace(): Promise<string> {
+    const workspace = join(directory, "project");
+    await mkdir(join(workspace, ".omp"), { recursive: true });
+    return workspace;
+  }
+
+  function projectConfig(workspace: string): Promise<{ mcpServers: Record<string, unknown> }> {
+    return readFile(join(workspace, ".omp", "mcp.json"), "utf8").then(
+      (text) => JSON.parse(text) as { mcpServers: Record<string, unknown> },
+    );
+  }
+
+  test("an add with a workspace targets the project file and runs in it", async () => {
+    const workspace = await makeWorkspace();
+    const mcps = await install({ cwdFile });
+
+    expect(await mcps.add("docs", "https://docs.test/mcp", workspace)).toMatchObject({ ok: true });
+
+    expect(await calls()).toContain("/mcp add docs --scope project --url https://docs.test/mcp");
+    expect((await readFile(cwdFile, "utf8")).split("\n")[0]).toBe(realpathSync(workspace));
+    expect(Object.keys((await projectConfig(workspace)).mcpServers)).toEqual(["docs"]);
+    expect(await readFile(stateFile, "utf8")).toBe("[]");
+  });
+
+  test("a remove with a workspace removes from the project file", async () => {
+    const workspace = await makeWorkspace();
+    const mcps = await install({ cwdFile });
+    await mcps.add("docs", "https://docs.test/mcp", workspace);
+
+    expect(await mcps.run(undefined, "docs", "remove", workspace)).toMatchObject({ ok: true });
+
+    expect(await calls()).toContain("/mcp remove docs --scope project");
+    expect((await projectConfig(workspace)).mcpServers).toEqual({});
+  });
+
+  test("a user server acted on from a project panel stays in the user file", async () => {
+    // The panel passes no cwd for a row whose source is "user" (one comparison in the client);
+    // these are the server-side effects that dispatch must produce.
+    const workspace = await makeWorkspace();
+    const mcps = await install({ cwdFile });
+
+    expect(await mcps.add("docs", "https://docs.test/mcp")).toMatchObject({ ok: true });
+    expect(await calls()).toContain("/mcp add docs --scope user --url https://docs.test/mcp");
+    expect((await readFile(cwdFile, "utf8")).split("\n")[0]).toBe(realpathSync(tmpdir()));
+    expect(
+      await readFile(join(workspace, ".omp", "mcp.json"), "utf8").then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false);
+
+    expect(await mcps.run(undefined, "docs", "remove")).toMatchObject({ ok: true });
+    expect(await calls()).toContain("/mcp remove docs --scope user");
+    expect(await readFile(stateFile, "utf8")).toBe("[]");
+  });
+
+  test("the workspace path must be an absolute, existing directory", async () => {
+    const mcps = await install();
+    await expect(mcps.add("docs", "https://docs.test/mcp", "relative/path")).rejects.toThrow(
+      "The workspace path must be an absolute directory",
+    );
+    await expect(mcps.run(undefined, "docs", "remove", "relative/path")).rejects.toThrow(
+      "The workspace path must be an absolute directory",
+    );
+    await expect(mcps.startAuth(undefined, "docs", "relative/path")).rejects.toThrow(
+      "The workspace path must be an absolute directory",
+    );
+    const view = await mcps.list(undefined, false, "relative/path");
+    expect(view.installed).toBe(true);
+    expect(view.error).toBe("The workspace path must be an absolute directory");
+
+    await expect(
+      mcps.add("docs", "https://docs.test/mcp", join(directory, "missing")),
+    ).rejects.toThrow("The workspace path must be an existing directory");
+    const missing = await mcps.list(undefined, false, join(directory, "missing"));
+    expect(missing.installed).toBe(true);
+    expect(missing.error).toBe("The workspace path must be an existing directory");
+  });
+
+  test("an add with headers writes them into the project file and reports the outcome, never the value", async () => {
+    const workspace = await makeWorkspace();
+    const mcps = await install({ cwdFile });
+
+    const result = await mcps.add("docs", "https://docs.test/mcp", workspace, {
+      "x-api-key": "!cat $HOME/.omp/secrets/docs-key",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain("Its x-api-key header is set.");
+    expect(result.message).not.toContain("docs-key");
+    expect((await projectConfig(workspace)).mcpServers.docs).toMatchObject({
+      url: "https://docs.test/mcp",
+      headers: { "x-api-key": "!cat $HOME/.omp/secrets/docs-key" },
+    });
+  });
+
+  test("a failed header write undoes the add, so adding again starts clean", async () => {
+    const workspace = await makeWorkspace();
+    const mcps = await install({ cwdFile, breakHeaderWrite: true });
+
+    const result = await mcps.add("docs", "https://docs.test/mcp", workspace, {
+      "x-api-key": "!cat $HOME/.omp/secrets/docs-key",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("The half-made server was removed");
+    expect(result.message).not.toContain("docs-key");
+    expect(await calls()).toContain("/mcp remove docs --scope project");
+    const project = JSON.parse(await readFile(join(workspace, ".omp", "mcp.json"), "utf-8")) as {
+      mcpServers: Record<string, unknown>;
+    };
+    expect(Object.keys(project.mcpServers)).toEqual([]);
+
+    // The undo is what makes the retry meaningful: the same add, on a healthy omp, now lands.
+    const retry = await install({ cwdFile });
+    const again = await retry.add("docs", "https://docs.test/mcp", workspace, {
+      "x-api-key": "!cat $HOME/.omp/secrets/docs-key",
+    });
+    expect(again.ok).toBe(true);
+    expect(again.message).toContain("Its x-api-key header is set.");
+  });
+
+  test("an add whose rollback is refused says the server is still there", async () => {
+    const workspace = await makeWorkspace();
+    const mcps = await install({ cwdFile, breakHeaderWrite: true, refuseRemove: true });
+
+    const result = await mcps.add("docs", "https://docs.test/mcp", workspace, {
+      "x-api-key": "!cat $HOME/.omp/secrets/docs-key",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("It could not be removed automatically");
+    expect(result.message).not.toContain("docs-key");
+  });
+
+  test("the header write keeps every other field and server", async () => {
+    const workspace = await makeWorkspace();
+    await writeFile(
+      join(workspace, ".omp", "mcp.json"),
+      JSON.stringify({
+        $schema: "https://example.test/schema.json",
+        mcpServers: {
+          docs: { type: "http", url: "https://docs.test", enabled: true },
+          other: { type: "http", url: "https://other.test", enabled: false },
+        },
+      }),
+    );
+
+    const outcome = await writeMcpServerHeaders(join(workspace, ".omp", "mcp.json"), "docs", {
+      "x-api-key": "sekret-value",
+    });
+
+    expect(outcome.saved).toBe(true);
+    const config = (await projectConfig(workspace)) as {
+      $schema?: string;
+      mcpServers: Record<string, { url?: string; enabled?: boolean; headers?: unknown }>;
+    };
+    expect(config.$schema).toBe("https://example.test/schema.json");
+    expect(config.mcpServers.docs).toMatchObject({
+      type: "http",
+      url: "https://docs.test",
+      enabled: true,
+      headers: { "x-api-key": "sekret-value" },
+    });
+    expect(config.mcpServers.other).toMatchObject({ url: "https://other.test" });
+  });
+
+  test("a missing file is reported in fixed text", async () => {
+    const workspace = await makeWorkspace();
+    const outcome = await writeMcpServerHeaders(join(workspace, ".omp", "mcp.json"), "docs", {
+      "x-api-key": "sekret-value",
+    });
+    expect(outcome).toEqual({
+      saved: false,
+      message: "Its headers could not be saved: the MCP file could not be read.",
+    });
+  });
+
+  test("a file that is not JSON is reported in fixed text", async () => {
+    const workspace = await makeWorkspace();
+    await writeFile(join(workspace, ".omp", "mcp.json"), "not json at all");
+    const outcome = await writeMcpServerHeaders(join(workspace, ".omp", "mcp.json"), "docs", {
+      "x-api-key": "sekret-value",
+    });
+    expect(outcome).toEqual({
+      saved: false,
+      message: "Its headers could not be saved: the MCP file could not be read.",
+    });
+  });
+
+  test("a missing entry is reported in fixed text", async () => {
+    const workspace = await makeWorkspace();
+    await writeFile(
+      join(workspace, ".omp", "mcp.json"),
+      JSON.stringify({ mcpServers: { other: { type: "http" } } }),
+    );
+    const outcome = await writeMcpServerHeaders(join(workspace, ".omp", "mcp.json"), "docs", {
+      "x-api-key": "sekret-value",
+    });
+    expect(outcome).toEqual({
+      saved: false,
+      message: "Its headers could not be saved: the server is not in the MCP file.",
+    });
+  });
+
+  test("__proto__ as a name cannot pollute the prototype", async () => {
+    const workspace = await makeWorkspace();
+    await writeFile(
+      join(workspace, ".omp", "mcp.json"),
+      '{"mcpServers": {"__proto__": {"type": "http", "url": "https://docs.test"}}}',
+    );
+
+    const outcome = await writeMcpServerHeaders(join(workspace, ".omp", "mcp.json"), "__proto__", {
+      "x-api-key": "sekret-value",
+    });
+
+    expect(outcome.saved).toBe(true);
+    expect(Object.getPrototypeOf({})).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(await readFile(join(workspace, ".omp", "mcp.json"), "utf8")).toContain('"__proto__"');
+  });
+
+  test("__proto__ as a missing entry stays a fixed-text refusal", async () => {
+    const workspace = await makeWorkspace();
+    await writeFile(
+      join(workspace, ".omp", "mcp.json"),
+      JSON.stringify({ mcpServers: { docs: { type: "http" } } }),
+    );
+
+    const outcome = await writeMcpServerHeaders(join(workspace, ".omp", "mcp.json"), "__proto__", {
+      "x-api-key": "sekret-value",
+    });
+
+    expect(outcome.saved).toBe(false);
+    expect(Object.getPrototypeOf({})).toBe(Object.prototype);
+  });
+
+  test.skipIf(ON_WINDOWS)("a failed write removes its tmp file and is reported", async () => {
+    const workspace = await makeWorkspace();
+    const config = join(workspace, ".omp", "mcp.json");
+    await writeFile(config, JSON.stringify({ mcpServers: { docs: { type: "http" } } }));
+    await chmod(join(workspace, ".omp"), 0o500);
+    try {
+      const outcome = await writeMcpServerHeaders(config, "docs", { "x-api-key": "sekret-value" });
+      expect(outcome).toEqual({
+        saved: false,
+        message: "Its headers could not be saved: the MCP file could not be written.",
+      });
+      expect(await readdir(join(workspace, ".omp"))).toEqual(["mcp.json"]);
+    } finally {
+      await chmod(join(workspace, ".omp"), 0o700);
+    }
+  });
+
+  test("an entry left headerless by a lost race is reported, never set", async () => {
+    const workspace = await makeWorkspace();
+    await writeFile(
+      join(workspace, ".omp", "mcp.json"),
+      JSON.stringify({ mcpServers: { docs: { type: "http", url: "https://docs.test" } } }),
+    );
+
+    const outcome = await readBackMcpServerHeaders(join(workspace, ".omp", "mcp.json"), "docs", {
+      "x-api-key": "sekret-value",
+    });
+
+    expect(outcome).toEqual({
+      saved: false,
+      message: "Its headers were not saved: the MCP file changed while writing. Try again.",
+    });
+  });
+
+  test("a verified entry reads back clean", async () => {
+    const workspace = await makeWorkspace();
+    await writeFile(
+      join(workspace, ".omp", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          docs: {
+            type: "http",
+            url: "https://docs.test",
+            headers: { "x-api-key": "sekret-value" },
+          },
+        },
+      }),
+    );
+
+    expect(
+      await readBackMcpServerHeaders(join(workspace, ".omp", "mcp.json"), "docs", {
+        "x-api-key": "sekret-value",
+      }),
+    ).toBeNull();
+  });
+
+  test("no header value lands in any message", async () => {
+    const workspace = await makeWorkspace();
+    const config = join(workspace, ".omp", "mcp.json");
+    await writeFile(config, JSON.stringify({ mcpServers: { docs: { type: "http" } } }));
+    const saved = await writeMcpServerHeaders(config, "docs", { "x-api-key": "sekret-value" });
+    expect(saved.message).not.toContain("sekret-value");
+    await writeFile(config, "not json");
+    const failed = await writeMcpServerHeaders(config, "docs", { "x-api-key": "sekret-value" });
+    expect(failed.message).not.toContain("sekret-value");
+    await writeFile(config, JSON.stringify({ mcpServers: { docs: { type: "http" } } }));
+    const lost = await readBackMcpServerHeaders(config, "docs", { "x-api-key": "sekret-value" });
+    expect(lost?.message).not.toContain("sekret-value");
+  });
+
+  test("a symlink alias of the workspace answers from the same cache entry", async () => {
+    const workspace = await makeWorkspace();
+    const alias = join(directory, "alias");
+    await symlink(workspace, alias);
+    const mcps = await install({ servers: [docs], cwdFile });
+
+    await mcps.list(undefined, false, workspace);
+    await mcps.list(undefined, false, alias);
+    expect(await calls()).toEqual(["/mcp list"]);
+    await mcps.list(undefined, true, workspace);
+    expect(await calls()).toEqual(["/mcp list", "/mcp list"]);
+  });
+
+  test("a sign-in for one workspace is hidden from another's view", async () => {
+    const workspace = await makeWorkspace();
+    const other = join(directory, "other");
+    await mkdir(other, { recursive: true });
+    const mcps = await install({ servers: [docs], cwdFile });
+
+    const started = await mcps.startAuth(undefined, "docs", workspace);
+    expect(started.cwd).toBe(realpathSync(workspace));
+    await until(
+      async () =>
+        (await mcps.list(undefined, false, workspace)).auths.filter((a) => a.step === "waiting")
+          .length,
+      (count) => count > 0,
+    );
+
+    expect(await mcps.list(undefined, false, other)).toMatchObject({ auths: [] });
+    expect(await mcps.list(undefined, false)).toMatchObject({ auths: [] });
+    expect(await mcps.list(undefined, false, workspace)).toMatchObject({
+      auths: [{ name: "docs" }],
+    });
+
+    // A sign-in for the store's own file stays visible from a workspace view, so the dialog that
+    // polls it by id still opens there.
+    const userAuth = await mcps.startAuth(undefined, "user-srv");
+    await until(
+      async () =>
+        (await mcps.list(undefined, false, workspace)).auths.find((a) => a.id === userAuth.id),
+      (auth) => auth?.step === "waiting",
+    );
+  });
+});
+
+describe("contract: project scope refuses literal keys", () => {
+  test("a project add only takes !command header values", () => {
+    const literal = addOmpMcp.input.safeParse({
+      cwd: "/workspace/project",
+      name: "docs",
+      target: "https://docs.test/mcp",
+      headers: { "x-api-key": "plain-secret" },
+    });
+    expect(literal.success).toBe(false);
+    if (!literal.success) {
+      expect(literal.error.issues[0]?.message).toContain("plain text");
+    }
+    const command = addOmpMcp.input.safeParse({
+      cwd: "/workspace/project",
+      name: "docs",
+      target: "https://docs.test/mcp",
+      headers: { "x-api-key": "!cat $HOME/.omp/secrets/my-key" },
+    });
+    expect(command.success).toBe(true);
+  });
+
+  test("headers only go to an https or localhost address", () => {
+    const allowed = [
+      addOmpMcp.input.safeParse({
+        name: "docs",
+        target: "https://docs.test/mcp",
+        headers: { "x-api-key": "!cat $HOME/.omp/secrets/my-key" },
+      }),
+      addOmpMcp.input.safeParse({
+        name: "docs",
+        target: "http://localhost:3100/mcp",
+        headers: { "x-api-key": "!cat $HOME/.omp/secrets/my-key" },
+      }),
+    ];
+    expect(allowed.map((parsed) => parsed.success)).toEqual([true, true]);
+    const cleartext = addOmpMcp.input.safeParse({
+      name: "docs",
+      target: "http://docs.test/mcp",
+      headers: { "x-api-key": "!cat $HOME/.omp/secrets/my-key" },
+    });
+    expect(cleartext.success).toBe(false);
+    if (!cleartext.success) {
+      expect(cleartext.error.issues[0]?.message).toContain("clear text");
+    }
+  });
+
+  test("a user add still takes a literal key", () => {
+    expect(
+      addOmpMcp.input.safeParse({
+        name: "docs",
+        target: "https://docs.test/mcp",
+        headers: { "x-api-key": "plain-secret" },
+      }).success,
+    ).toBe(true);
+  });
+
+  test("headers never apply to a stdio target", () => {
+    expect(
+      addOmpMcp.input.safeParse({
+        name: "docs",
+        target: "/usr/local/bin/mcp-server",
+        headers: { "x-api-key": "!cat $HOME/.omp/secrets/my-key" },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("the rpc shapes keep their names and bounds", () => {
+    expect(listOmpMcps.name).toBe("paseo-omp.list-mcps");
+    expect(runOmpMcpAction.name).toBe("paseo-omp.run-mcp-action");
+    // The contract stays host-portable: a relative cwd parses here and is refused by the
+    // server's resolveCommand, covered in the resolveCommand tests above.
+    expect(listOmpMcps.input.safeParse({ cwd: "relative" }).success).toBe(true);
+    expect(runOmpMcpAction.input.safeParse({ name: "docs", action: "enable" }).success).toBe(true);
   });
 });

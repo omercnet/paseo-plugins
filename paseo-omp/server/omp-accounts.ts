@@ -1,8 +1,8 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
@@ -79,6 +79,11 @@ export interface OmpCommand {
   env: NodeJS.ProcessEnv;
   /** Inherited secrets to replace in any OMP text shown to the client. */
   redactionValues: readonly string[];
+  /**
+   * The directory omp runs in. Omitted, it is a scratch directory; set, it is a workspace root, so
+   * omp reads that project's `.omp` config and resolves each MCP server to the file that owns it.
+   */
+  cwd?: string;
 }
 
 // Everything `omp` prints is read through these schemas. An entry that does not fit is left out,
@@ -238,17 +243,31 @@ function readOutput<T>(schema: z.ZodType<T>, value: unknown, command: string): T
   return parsed.data;
 }
 
-async function requireExecutable(): Promise<string> {
+export async function requireExecutable(): Promise<string> {
   const executable = await resolveOmpExecutable();
   if (!executable) throw new OmpAccountsError("The omp command was not found on this host");
   return executable;
 }
 
-export async function resolveCommand(): Promise<OmpCommand> {
+export async function resolveCommand(cwd?: string): Promise<OmpCommand> {
+  // A workspace path that is not absolute would silently read the wrong project's config; say so
+  // instead of falling back to the user store. It must also be an existing directory: a missing
+  // path or a file would have omp read nothing where the panel shows a workspace.
+  if (cwd !== undefined && (!isAbsolute(cwd) || cwd.includes("\0"))) {
+    throw new OmpAccountsError("The workspace path must be an absolute directory");
+  }
+  if (cwd !== undefined) {
+    try {
+      if (!statSync(realpathSync(cwd)).isDirectory()) throw new Error("not a directory");
+    } catch {
+      throw new OmpAccountsError("The workspace path must be an existing directory");
+    }
+  }
   return {
     executable: await requireExecutable(),
     env: buildStatefulCommandEnv(currentOmpEnvironment()),
     redactionValues: [],
+    ...(cwd ? { cwd } : {}),
   };
 }
 
@@ -302,7 +321,7 @@ async function runOmp(
     timeoutMs,
     KILL_GRACE_MS,
     MAX_OUTPUT_BYTES,
-    tmpdir(),
+    command.cwd ?? tmpdir(),
   );
 }
 
@@ -362,7 +381,7 @@ export class OmpRpcProcess {
     const selector = this.attempt === 0 ? undefined : this.models[this.attempt - 1];
     const args = selector === undefined ? RPC_ARGS : [...RPC_ARGS, "--model", selector];
     const child = spawn(this.command.executable, args, {
-      cwd: tmpdir(),
+      cwd: this.command.cwd ?? tmpdir(),
       env: this.command.env,
       stdio: ["pipe", "pipe", "pipe"],
     });

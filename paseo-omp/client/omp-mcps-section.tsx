@@ -17,12 +17,14 @@ import {
   cancelOmpMcpAuth,
   listOmpMcps,
   type OmpMcpAction,
+  OmpMcpHeadersSchema,
   OmpMcpNameSchema,
   type OmpMcpServer,
   OmpMcpTargetSchema,
   runOmpMcpAction,
   startOmpMcpAuth,
   submitOmpMcpAuthCode,
+  targetAcceptsHeaders,
 } from "../shared/omp-mcps";
 import type { OmpStore } from "../shared/omp-store";
 import { ConfirmModal, describe, LoginProgress } from "./omp-accounts-section";
@@ -120,10 +122,14 @@ function ServerSection({
             onPress={onAuthorize}
           />
         ) : null}
-        {server.source === "user" ? (
+        {server.source === "user" || server.source === "project" ? (
           <SettingsAction
             label="Remove server"
-            hint="Deletes it from OMP's user MCP file"
+            hint={
+              server.source === "project"
+                ? "Deletes it from this project's .omp/mcp.json"
+                : "Deletes it from OMP's user MCP file"
+            }
             actionLabel="Remove"
             disabled={busy}
             onPress={onRemove}
@@ -137,21 +143,53 @@ function ServerSection({
 function AddMcpModal({
   busy,
   error,
+  cwd,
   onAdd,
   onEdit,
   onClose,
 }: {
   busy: boolean;
   error: string | null;
-  onAdd(input: { name: string; target: string }): void;
+  /** The workspace root, when the panel knows one; offers the project's own MCP file. */
+  cwd?: string;
+  onAdd(input: {
+    name: string;
+    target: string;
+    projectScope: boolean;
+    headers?: Record<string, string>;
+  }): void;
   /** The person changed a field, so the last attempt's error no longer describes it. */
   onEdit(): void;
   onClose(): void;
 }) {
   const [name, setName] = useState("");
   const [target, setTarget] = useState("");
+  const [projectScope, setProjectScope] = useState(cwd !== undefined);
+  const [headerName, setHeaderName] = useState("");
+  const [headerValue, setHeaderValue] = useState("");
+  // Headers only make sense for a remote URL, and the fields stay hidden for a command target
+  // so the form never offers what the contract refuses.
+  const remote = /^https?:\/\//iu.test(target.trim());
+  // Their pattern is an API key header, so a bare value names the x-api-key header.
+  const headerKey = headerName.trim() === "" ? "x-api-key" : headerName.trim();
+  const headers =
+    remote && headerValue.trim() !== "" ? { [headerKey]: headerValue.trim() } : undefined;
+  // A project file often lives in a committed repo: a literal key there is a leaked secret, so
+  // the form refuses it and asks for a `!command` value omp runs at connect time.
+  const literalError =
+    headers !== undefined && projectScope && !headerValue.trim().startsWith("!")
+      ? "A literal key would be saved in plain text in the project's mcp.json. Use a !command value, like !cat $HOME/.omp/secrets/my-key"
+      : null;
+  const clearTextError =
+    headers !== undefined && !targetAcceptsHeaders(target.trim())
+      ? "A header would be sent in clear text to a plain HTTP address. Use https, or a localhost address"
+      : null;
   const valid =
-    OmpMcpNameSchema.safeParse(name.trim()).success && OmpMcpTargetSchema.safeParse(target).success;
+    OmpMcpNameSchema.safeParse(name.trim()).success &&
+    OmpMcpTargetSchema.safeParse(target).success &&
+    !literalError &&
+    !clearTextError &&
+    (headers === undefined || OmpMcpHeadersSchema.safeParse(headers).success);
   return (
     <Modal
       title="Add MCP server"
@@ -175,15 +213,56 @@ function AddMcpModal({
             error={error}
             onChangeText={(value) => {
               setTarget(value);
+              // A key typed for one address must not silently ride along to another once the
+              // fields hide: a command target drops it, and a fresh URL starts clean.
+              if (!/^https?:\/\//iu.test(value.trim())) {
+                setHeaderName("");
+                setHeaderValue("");
+              }
               if (error) onEdit();
             }}
           />
+          {cwd ? (
+            <SettingsSwitch
+              label="Add to this project"
+              hint={`Writes ${cwd}/.omp/mcp.json instead of the user file`}
+              value={projectScope}
+              onValueChange={setProjectScope}
+            />
+          ) : null}
+          {remote ? (
+            <>
+              <SettingsInput
+                label="Header name"
+                hint='Optional, for an API key. Blank means x-api-key; the value may be a literal or a "!cat $HOME/.omp/secrets/…" command'
+                placeholder="x-api-key"
+                onChangeText={(value) => {
+                  setHeaderName(value);
+                  if (error) onEdit();
+                }}
+              />
+              <SettingsInput
+                label="API key value"
+                hint='A literal value for the user file, or a "!command" value like !cat $HOME/.omp/secrets/my-key. A project file only takes !command values'
+                placeholder="!cat $HOME/.omp/secrets/my-key"
+                error={literalError ?? clearTextError}
+                onChangeText={(value) => {
+                  setHeaderValue(value);
+                  if (error || literalError || clearTextError) onEdit();
+                }}
+              />
+            </>
+          ) : null}
           <SettingsAction
             label="Add to OMP"
-            hint="Adds it to OMP's user MCP file, then tests the connection"
+            hint={
+              projectScope && cwd
+                ? "Adds it to this project's MCP file, then tests the connection"
+                : "Adds it to OMP's user MCP file, then tests the connection"
+            }
             actionLabel={busy ? "Adding..." : "Add"}
             disabled={busy || !valid}
-            onPress={() => onAdd({ name: name.trim(), target })}
+            onPress={() => onAdd({ name: name.trim(), target, projectScope, headers })}
           />
         </SettingsCard>
       </Modal.Content>
@@ -195,10 +274,13 @@ export function OmpMcpsSection({
   theme,
   styles,
   store,
+  cwd,
 }: {
   theme: Theme;
   styles: OmpConfigStyles;
   store?: OmpStore;
+  /** A workspace root: list that project's MCP servers too, and let omp change them in place. */
+  cwd?: string;
 }) {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -209,40 +291,51 @@ export function OmpMcpsSection({
   const submit = useRpc(submitOmpMcpAuthCode);
   const cancel = useRpc(cancelOmpMcpAuth);
   const [adding, setAdding] = useState(false);
-  const [pendingRemove, setPendingRemove] = useState<string | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<{
+    name: string;
+    projectScope: boolean;
+  } | null>(null);
   const [authId, setAuthId] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<ReadonlyMap<string, Outcome>>(new Map());
-  const queryKey = [...MCPS_KEY, ompStoreKey(store)];
+  const queryKey = [...MCPS_KEY, ompStoreKey(store), cwd ?? "global"];
+  const context = { store, ...(cwd ? { cwd } : {}) };
   const mcps = useQuery({
     queryKey,
-    queryFn: () => load({ store }),
+    queryFn: () => load(context),
     refetchInterval: (query) =>
       query.state.data?.auths.some(loginIsOpen) ? OPEN_AUTH_POLL_MS : false,
   });
 
-  function remember(name: string, outcome: Outcome | null) {
+  function remember(key: string, outcome: Outcome | null) {
     setOutcomes((previous) => {
       const next = new Map(previous);
-      if (outcome) next.set(name, outcome);
-      else next.delete(name);
+      if (outcome) next.set(key, outcome);
+      else next.delete(key);
       return next;
     });
   }
 
   const refresh = useMutation({
     mutationKey: [...MCPS_KEY, "refresh"],
-    mutationFn: () => load({ store, refresh: true }),
+    mutationFn: () => load({ ...context, refresh: true }),
     onSuccess: (view) => queryClient.setQueryData(queryKey, view),
     onError: (error) => toast.error(describe(error)),
   });
   const run = useMutation({
     mutationKey: [...MCPS_KEY, "run"],
-    mutationFn: (change: { name: string; action: OmpMcpAction }) => act({ store, ...change }),
-    onSuccess: async (result, { name, action }) => {
-      if (action === "test") remember(name, result);
+    mutationFn: (change: { name: string; action: OmpMcpAction; projectScope: boolean }) =>
+      act({
+        store,
+        name: change.name,
+        action: change.action,
+        cwd: change.projectScope ? cwd : undefined,
+      }),
+    onSuccess: async (result, { name, action, projectScope }) => {
+      const key = `${projectScope ? "project" : "user"}/${name}`;
+      if (action === "test") remember(key, result);
       else if (result.ok) toast.show(result.message, { variant: "success" });
       else toast.error(result.message);
-      if (action === "remove" && result.ok) remember(name, null);
+      if (action === "remove" && result.ok) remember(key, null);
       await queryClient.invalidateQueries({ queryKey: MCPS_KEY });
     },
     onError: (error) => toast.error(describe(error)),
@@ -250,19 +343,38 @@ export function OmpMcpsSection({
   });
   const add = useMutation({
     mutationKey: [...MCPS_KEY, "add"],
-    mutationFn: (input: { name: string; target: string }) => addServer({ store, ...input }),
-    onSuccess: async (result, { name }) => {
-      if (!result.ok) return;
-      const healthy = result.check !== "failed";
-      remember(name, { ok: healthy, message: result.message });
-      toast.show(result.message, { variant: healthy ? "success" : "warning" });
-      setAdding(false);
+    mutationFn: (input: {
+      name: string;
+      target: string;
+      projectScope: boolean;
+      headers?: Record<string, string>;
+    }) =>
+      addServer({
+        ...context,
+        name: input.name,
+        target: input.target,
+        headers: input.headers,
+        cwd: input.projectScope ? cwd : undefined,
+      }),
+    onSuccess: async (result, { name, projectScope }) => {
+      if (result.ok) {
+        const healthy = result.check !== "failed";
+        remember(`${projectScope ? "project" : "user"}/${name}`, {
+          ok: healthy,
+          message: result.message,
+        });
+        toast.show(result.message, { variant: healthy ? "success" : "warning" });
+        setAdding(false);
+      }
+      // The list is refreshed on failure too: a failed header write undoes the add, and the
+      // panel must show the file the way it is.
       await queryClient.invalidateQueries({ queryKey: MCPS_KEY });
     },
   });
   const authorize = useMutation({
     mutationKey: [...MCPS_KEY, "authorize"],
-    mutationFn: (name: string) => start({ store, name }),
+    mutationFn: (input: { name: string; cwd?: string }) =>
+      start({ store, name: input.name, cwd: input.cwd }),
     onSuccess: async (started) => {
       setAuthId(started.id);
       await queryClient.invalidateQueries({ queryKey: MCPS_KEY });
@@ -327,24 +439,51 @@ export function OmpMcpsSection({
           key={`${server.source}/${server.name}`}
           styles={styles}
           server={server}
-          outcome={outcomes.get(server.name)}
+          outcome={outcomes.get(
+            `${server.source === "project" ? "project" : "user"}/${server.name}`,
+          )}
           busy={run.isPending}
           testing={
-            run.isPending && run.variables?.name === server.name && run.variables.action === "test"
+            run.isPending &&
+            run.variables?.name === server.name &&
+            run.variables.action === "test" &&
+            run.variables.projectScope === (server.source === "project")
           }
-          authorizing={authorize.isPending && authorize.variables === server.name}
+          authorizing={
+            authorize.isPending &&
+            authorize.variables?.name === server.name &&
+            (authorize.variables.cwd !== undefined) === (server.source === "project")
+          }
           onToggle={(enabled) =>
-            run.mutate({ name: server.name, action: enabled ? "enable" : "disable" })
+            run.mutate({
+              name: server.name,
+              action: enabled ? "enable" : "disable",
+              projectScope: server.source === "project",
+            })
           }
-          onTest={() => run.mutate({ name: server.name, action: "test" })}
-          onAuthorize={() => authorize.mutate(server.name)}
-          onRemove={() => setPendingRemove(server.name)}
+          onTest={() =>
+            run.mutate({
+              name: server.name,
+              action: "test",
+              projectScope: server.source === "project",
+            })
+          }
+          onAuthorize={() =>
+            authorize.mutate({
+              name: server.name,
+              cwd: server.source === "project" ? cwd : undefined,
+            })
+          }
+          onRemove={() =>
+            setPendingRemove({ name: server.name, projectScope: server.source === "project" })
+          }
         />
       ))}
       {adding ? (
         <AddMcpModal
           busy={add.isPending}
           error={addError}
+          cwd={cwd}
           onAdd={(input) => add.mutate(input)}
           onEdit={() => add.reset()}
           onClose={() => setAdding(false)}
@@ -354,12 +493,18 @@ export function OmpMcpsSection({
         <ConfirmModal
           styles={styles}
           theme={theme}
-          title={`Remove ${pendingRemove}?`}
-          body="This deletes the server from OMP's user MCP file, for the terminal too. Its OAuth sign-in is kept."
+          title={`Remove ${pendingRemove.name}?`}
+          body="This deletes the server from the file that owns it, for the terminal too. Its OAuth sign-in is kept."
           confirmLabel="Remove"
           tone="danger"
           busy={run.isPending}
-          onConfirm={() => run.mutate({ name: pendingRemove, action: "remove" })}
+          onConfirm={() =>
+            run.mutate({
+              name: pendingRemove.name,
+              action: "remove",
+              projectScope: pendingRemove.projectScope,
+            })
+          }
           onCancel={() => setPendingRemove(null)}
         />
       ) : null}
@@ -377,7 +522,7 @@ export function OmpMcpsSection({
                 await submit({ store, authId: auth.id, code });
                 await queryClient.invalidateQueries({ queryKey: MCPS_KEY });
               }}
-              onRetry={() => authorize.mutate(auth.name)}
+              onRetry={() => authorize.mutate({ name: auth.name, cwd: auth.cwd })}
               onClose={closeAuth}
             />
           </Modal.Content>

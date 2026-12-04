@@ -1421,7 +1421,9 @@ function OmpConfigContent({
         <OmpAccountsSection theme={theme} styles={styles} store={store} />
       ) : null}
 
-      {view === "mcps" ? <OmpMcpsSection theme={theme} styles={styles} store={store} /> : null}
+      {view === "mcps" ? (
+        <OmpMcpsSection theme={theme} styles={styles} store={store} cwd={cwd} />
+      ) : null}
 
       {view === "plugin" ? (
         <>

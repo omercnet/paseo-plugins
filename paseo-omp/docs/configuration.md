@@ -34,26 +34,26 @@ Advanced profile-specific launch overrides belong in an `omp-plugin` provider pr
 }
 ```
 
-| Option | Purpose |
-| --- | --- |
-| `command` | Complete OMP executable and argument prefix. |
-| `env` | Non-secret process overrides applied below the session launch environment. |
-| `inheritEnv` | Additional daemon environment variable names copied only when OMP starts. Host-wide names are configured in **OMP → Plugin provider**; values are never stored in a profile or displayed in the sidebar. |
-| `outputRedaction` | `none` (default) preserves native output. `configured-values` performs best-effort literal replacement only for explicitly supplied configured credential values from profile/session credential environment fields and configured MCP headers or environment. |
-| `params.sessionDir` | Native OMP session directory supplied through `--session-dir`. Used consistently by discovery, import, resume, and launch. |
-| `params.rpcTimeoutMs` | Startup, request, catalog, and availability timeout, from 1 ms through 10 minutes. |
-| `params.smolModel` | Native selector supplied through `--smol`. |
-| `params.slowModel` | Native selector supplied through `--slow`. |
-| `params.planModel` | Native selector supplied through `--plan`. |
+| Option                | Purpose                                                                                                                                                                                                                                                        |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `command`             | Complete OMP executable and argument prefix.                                                                                                                                                                                                                   |
+| `env`                 | Non-secret process overrides applied below the session launch environment.                                                                                                                                                                                     |
+| `inheritEnv`          | Additional daemon environment variable names copied only when OMP starts. Host-wide names are configured in **OMP → Plugin provider**; values are never stored in a profile or displayed in the sidebar.                                                       |
+| `outputRedaction`     | `none` (default) preserves native output. `configured-values` performs best-effort literal replacement only for explicitly supplied configured credential values from profile/session credential environment fields and configured MCP headers or environment. |
+| `params.sessionDir`   | Native OMP session directory supplied through `--session-dir`. Used consistently by discovery, import, resume, and launch.                                                                                                                                     |
+| `params.rpcTimeoutMs` | Startup, request, catalog, and availability timeout, from 1 ms through 10 minutes.                                                                                                                                                                             |
+| `params.smolModel`    | Native selector supplied through `--smol`.                                                                                                                                                                                                                     |
+| `params.slowModel`    | Native selector supplied through `--slow`.                                                                                                                                                                                                                     |
+| `params.planModel`    | Native selector supplied through `--plan`.                                                                                                                                                                                                                     |
 
 Paseo's generic provider profile fields remain available:
 
-| Profile field | Behavior |
-| --- | --- |
-| `models` | Replaces the discovered model list. |
-| `additionalModels` | Extends the discovered model list. |
-| `disallowedTools` | Restricts only the known native OMP built-ins accepted by this plugin. It becomes an explicit OMP allow-list; unknown names fail closed rather than being ignored. It does not filter MCP host tools. |
-| `paseoTools` | Enables or restricts which caller-scoped Paseo orchestration tools the daemon includes before they reach OMP as MCP host tools. |
+| Profile field      | Behavior                                                                                                                                                                                              |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `models`           | Replaces the discovered model list.                                                                                                                                                                   |
+| `additionalModels` | Extends the discovered model list.                                                                                                                                                                    |
+| `disallowedTools`  | Restricts only the known native OMP built-ins accepted by this plugin. It becomes an explicit OMP allow-list; unknown names fail closed rather than being ignored. It does not filter MCP host tools. |
+| `paseoTools`       | Enables or restricts which caller-scoped Paseo orchestration tools the daemon includes before they reach OMP as MCP host tools.                                                                       |
 
 These options cover plugin-specific profile overrides. Host-wide inherited environment names are configured separately in **OMP → Plugin provider**. Values that belong to an individual agent, including model, mode, thinking level, title, system prompt, MCP servers, persistence, and cwd, remain standard Paseo session fields rather than duplicate plugin options.
 
@@ -68,7 +68,6 @@ Open **OMP → OMP plugins** globally for user-scoped management, or use the wor
 Project-scoped lifecycle commands run from the selected workspace and use `--scope project`. Duplicate path installations that share one npm package identity remain read-only because OMP's lifecycle CLI addresses npm plugins by package name rather than installation path. Plugin configuration exposes schema metadata without returning current or default values. Non-secret scalar plugin settings can be set or deleted through write-only controls. Secret settings are presence-only and delete-only because OMP's CLI would otherwise expose a new secret through process arguments.
 
 The Configuration view links to the official OMP settings reference, value parsing and precedence guides, relevant category sections, and a small curated set of setting-specific anchors.
-
 
 ## MCP tools, management, and policy boundary
 
@@ -105,13 +104,13 @@ The plugin reads no OMP credential file and never receives a token. Every read a
 
 ## OMP MCP servers
 
-The **MCPs** tab of the OMP screen lists the MCP servers `omp` reports for the selected store, with their transport, state and where each is defined. Every read and change the tab makes goes through OMP's own `/mcp` commands, so `omp` in a terminal sees the same list and the tab never reads or writes `mcp.json` itself.
+The **MCPs** tab of the OMP screen lists the MCP servers `omp` reports for the selected store, with their transport, state and where each is defined. Every read and change the tab makes goes through OMP's own `/mcp` commands, so `omp` in a terminal sees the same list. The one write the tab makes itself is a new server's headers, serialized in its own queue and verified by a read-back.
 
-- **Add server** takes a name and either a URL, added with `/mcp add <name> --scope user --url <url>`, or a command line, added after `--`. It writes to OMP's user MCP file. A URL cannot contain spaces. OMP's `/mcp add` never connects, so the plugin runs `/mcp test` right after. A server that answers is reported as connected; one that answers HTTP 401 is reported as needing **Authorize**; anything else (refused connection, unknown host, 404, a page that is not an MCP server) stays added but is flagged on the page as probably not a working MCP server, with OMP's own message, so a mistyped address is not mistaken for a good one.
-- **Test**, **Enable** and **Disable** run the matching `/mcp` command. **Remove** asks for confirmation and removes the server from the user file only; its OAuth sign-in is kept.
+- **Add server** takes a name and either a URL, added with `/mcp add <name> --scope user --url <url>`, or a command line, added after `--`. It writes to the file the form names: the user file, or the open workspace's `.omp/mcp.json` when **Add to this project** is on. A URL cannot contain spaces. Header fields are offered only for an https or localhost address, and a project file takes only `!command` values, so no literal key is written into a file a repo may commit. OMP's `/mcp add` never connects, so the plugin runs `/mcp test` right after. A server that answers is reported as connected; one that answers HTTP 401 is reported as needing **Authorize**; anything else (refused connection, unknown host, 404, a page that is not an MCP server) stays added but is flagged on the page as probably not a working MCP server, with OMP's own message, so a mistyped address is not mistaken for a good one.
+- **Test**, **Enable** and **Disable** run the matching `/mcp` command. **Remove** asks for confirmation and deletes the server from the file that owns it (the project's for a project server, the user file otherwise); its OAuth sign-in is kept.
 - **Authorize** runs `/mcp reauth` for a remote server (HTTP or SSE). Open the sign-in page on any device. On the host's computer OMP's own callback finishes it by itself; anywhere else, paste the address of the page that failed to load, or the code, and the plugin hands it to OMP's local callback. Only OMP's own loopback address is ever called. One authorization runs at a time because OMP's callback listens on a fixed local port, and closing the dialog stops the `omp` process. OMP stores the login under the exact server URL, and sign-in can succeed on a URL that is not the MCP endpoint (for example a missing `/mcp` path), so the plugin tests the server once sign-in finishes. If the test still fails, the dialog says the login is saved but the address may be wrong, with OMP's message.
 
-OMP's rpc mode reports the outcome of a command only as printed text, so a result the plugin cannot recognise as a failure is shown as success. The server list is cached for 30 seconds; **Refresh** and every change read it again. Servers belong to the selected store, not to a project. The tab also appears in the workspace OMP panel and shows the same servers.
+OMP's rpc mode reports the outcome of a command only as printed text, so a result the plugin cannot recognise as a failure is shown as success. The server list is cached for 30 seconds; **Refresh** and every change read it again. Servers live in the selected store's user file or in the open workspace's `.omp/mcp.json`: from the workspace OMP panel the tab shows both, with each project server tagged, and every action acts on the file that owns the server. An add from a workspace can target the project file (the form's **Add to this project**), where a header value must be a `!command` for omp to run; a literal key would sit in plain text in a file a repo may commit. The header write is the one time the plugin writes `mcp.json` itself, inside its own write queue and verified by a read-back; everything else still goes through OMP's own commands. A failed header write undoes the add, so the form's failure message is always about a file without a half-made entry.
 
 ## OMP rules
 

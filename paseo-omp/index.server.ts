@@ -207,19 +207,19 @@ export default function contribute(server: PluginServerContext) {
   );
   server.handle(
     listOmpMcps,
-    scoped(({ store, refresh }) => mcps.list(store, refresh ?? false)),
+    scoped(({ store, refresh, cwd }) => mcps.list(store, refresh ?? false, cwd)),
   );
   server.handle(
     addOmpMcp,
-    scoped(({ name, target }) => mcps.add(name, target)),
+    scoped(({ name, target, cwd, headers, store }) => mcps.add(name, target, cwd, headers, store)),
   );
   server.handle(
     runOmpMcpAction,
-    scoped(({ store, name, action }) => mcps.run(store, name, action)),
+    scoped(({ store, name, action, cwd }) => mcps.run(store, name, action, cwd)),
   );
   server.handle(
     startOmpMcpAuth,
-    scoped(({ store, name }) => mcps.startAuth(store, name)),
+    scoped(({ store, name, cwd }) => mcps.startAuth(store, name, cwd)),
   );
   server.handle(
     submitOmpMcpAuthCode,
