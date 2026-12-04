@@ -24,6 +24,7 @@ import {
   runOmpMcpAction,
   startOmpMcpAuth,
   submitOmpMcpAuthCode,
+  targetAcceptsHeaders,
 } from "../shared/omp-mcps";
 import type { OmpStore } from "../shared/omp-store";
 import { ConfirmModal, describe, LoginProgress } from "./omp-accounts-section";
@@ -166,19 +167,28 @@ function AddMcpModal({
   const [projectScope, setProjectScope] = useState(cwd !== undefined);
   const [headerName, setHeaderName] = useState("");
   const [headerValue, setHeaderValue] = useState("");
+  // Headers only make sense for a remote URL, and the fields stay hidden for a command target
+  // so the form never offers what the contract refuses.
+  const remote = /^https?:\/\//iu.test(target.trim());
   // Their pattern is an API key header, so a bare value names the x-api-key header.
   const headerKey = headerName.trim() === "" ? "x-api-key" : headerName.trim();
-  const headers = headerValue.trim() === "" ? undefined : { [headerKey]: headerValue.trim() };
+  const headers =
+    remote && headerValue.trim() !== "" ? { [headerKey]: headerValue.trim() } : undefined;
   // A project file often lives in a committed repo: a literal key there is a leaked secret, so
   // the form refuses it and asks for a `!command` value omp runs at connect time.
   const literalError =
     headers !== undefined && projectScope && !headerValue.trim().startsWith("!")
       ? "A literal key would be saved in plain text in the project's mcp.json. Use a !command value, like !cat $HOME/.omp/secrets/my-key"
       : null;
+  const clearTextError =
+    headers !== undefined && !targetAcceptsHeaders(target.trim())
+      ? "A header would be sent in clear text to a plain HTTP address. Use https, or a localhost address"
+      : null;
   const valid =
     OmpMcpNameSchema.safeParse(name.trim()).success &&
     OmpMcpTargetSchema.safeParse(target).success &&
     !literalError &&
+    !clearTextError &&
     (headers === undefined || OmpMcpHeadersSchema.safeParse(headers).success);
   return (
     <Modal
@@ -214,25 +224,29 @@ function AddMcpModal({
               onValueChange={setProjectScope}
             />
           ) : null}
-          <SettingsInput
-            label="Header name"
-            hint='Optional, for an API key. Blank means x-api-key; the value may be a literal or a "!cat $HOME/.omp/secrets/…" command'
-            placeholder="x-api-key"
-            onChangeText={(value) => {
-              setHeaderName(value);
-              if (error) onEdit();
-            }}
-          />
-          <SettingsInput
-            label="API key value"
-            hint='A literal value for the user file, or a "!command" value like !cat $HOME/.omp/secrets/my-key. A project file only takes !command values'
-            placeholder="!cat $HOME/.omp/secrets/my-key"
-            error={literalError}
-            onChangeText={(value) => {
-              setHeaderValue(value);
-              if (error || literalError) onEdit();
-            }}
-          />
+          {remote ? (
+            <>
+              <SettingsInput
+                label="Header name"
+                hint='Optional, for an API key. Blank means x-api-key; the value may be a literal or a "!cat $HOME/.omp/secrets/…" command'
+                placeholder="x-api-key"
+                onChangeText={(value) => {
+                  setHeaderName(value);
+                  if (error) onEdit();
+                }}
+              />
+              <SettingsInput
+                label="API key value"
+                hint='A literal value for the user file, or a "!command" value like !cat $HOME/.omp/secrets/my-key. A project file only takes !command values'
+                placeholder="!cat $HOME/.omp/secrets/my-key"
+                error={literalError ?? clearTextError}
+                onChangeText={(value) => {
+                  setHeaderValue(value);
+                  if (error || literalError || clearTextError) onEdit();
+                }}
+              />
+            </>
+          ) : null}
           <SettingsAction
             label="Add to OMP"
             hint={
@@ -337,14 +351,17 @@ export function OmpMcpsSection({
         cwd: input.projectScope ? cwd : undefined,
       }),
     onSuccess: async (result, { name, projectScope }) => {
-      if (!result.ok) return;
-      const healthy = result.check !== "failed";
-      remember(`${projectScope ? "project" : "user"}/${name}`, {
-        ok: healthy,
-        message: result.message,
-      });
-      toast.show(result.message, { variant: healthy ? "success" : "warning" });
-      setAdding(false);
+      if (result.ok) {
+        const healthy = result.check !== "failed";
+        remember(`${projectScope ? "project" : "user"}/${name}`, {
+          ok: healthy,
+          message: result.message,
+        });
+        toast.show(result.message, { variant: healthy ? "success" : "warning" });
+        setAdding(false);
+      }
+      // The list is refreshed on failure too: a failed header write undoes the add, and the
+      // panel must show the file the way it is.
       await queryClient.invalidateQueries({ queryKey: MCPS_KEY });
     },
   });

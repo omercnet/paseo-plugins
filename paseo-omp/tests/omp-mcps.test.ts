@@ -213,6 +213,10 @@ interface Scenario {
   slowMutation?: boolean;
   /** Every prompt's spawning directory is appended here, one per line. */
   cwdFile?: string;
+  /** The project add answers success but leaves the config file unwritten, so the header write fails. */
+  breakHeaderWrite?: boolean;
+  /** `/mcp remove` answers with a failure, so a failed header write cannot roll the add back. */
+  refuseRemove?: boolean;
   /** Every slash command is appended here, one per line. */
   logFile: string;
   stateFile: string;
@@ -263,6 +267,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const url = tokens.indexOf("--url");
     const command = tokens.indexOf("--");
     if (projectScope) {
+      if (S.breakHeaderWrite) { out('Added MCP server "' + name + '" (project).'); return ack(); }
       let config = { mcpServers: {} };
       try { config = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
       config.mcpServers = config.mcpServers ?? {};
@@ -289,6 +294,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return ack();
   }
   if (sub === "remove") {
+    if (S.refuseRemove) { out('Failed to remove server: Server "' + name + '" is not in the config'); return ack(); }
     if (projectScope) {
       let config = { mcpServers: {} };
       try { config = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
@@ -1007,6 +1013,37 @@ describe.skipIf(ON_WINDOWS)("project scope and headers", () => {
     });
   });
 
+  test("a failed header write undoes the add, so adding again starts clean", async () => {
+    const workspace = await makeWorkspace();
+    const mcps = await install({ cwdFile, breakHeaderWrite: true });
+
+    const result = await mcps.add("docs", "https://docs.test/mcp", workspace, {
+      "x-api-key": "!cat $HOME/.omp/secrets/docs-key",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("The half-made server was removed");
+    expect(result.message).not.toContain("docs-key");
+    expect(await calls()).toContain("/mcp remove docs --scope project");
+    const project = JSON.parse(await readFile(join(workspace, ".omp", "mcp.json"), "utf-8")) as {
+      mcpServers: Record<string, unknown>;
+    };
+    expect(Object.keys(project.mcpServers)).toEqual([]);
+  });
+
+  test("an add whose rollback is refused says the server is still there", async () => {
+    const workspace = await makeWorkspace();
+    const mcps = await install({ cwdFile, breakHeaderWrite: true, refuseRemove: true });
+
+    const result = await mcps.add("docs", "https://docs.test/mcp", workspace, {
+      "x-api-key": "!cat $HOME/.omp/secrets/docs-key",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("It could not be removed automatically");
+    expect(result.message).not.toContain("docs-key");
+  });
+
   test("the header write keeps every other field and server", async () => {
     const workspace = await makeWorkspace();
     await writeFile(
@@ -1243,6 +1280,31 @@ describe("contract: project scope refuses literal keys", () => {
       headers: { "x-api-key": "!cat $HOME/.omp/secrets/my-key" },
     });
     expect(command.success).toBe(true);
+  });
+
+  test("headers only go to an https or localhost address", () => {
+    const allowed = [
+      addOmpMcp.input.safeParse({
+        name: "docs",
+        target: "https://docs.test/mcp",
+        headers: { "x-api-key": "!cat $HOME/.omp/secrets/my-key" },
+      }),
+      addOmpMcp.input.safeParse({
+        name: "docs",
+        target: "http://localhost:3100/mcp",
+        headers: { "x-api-key": "!cat $HOME/.omp/secrets/my-key" },
+      }),
+    ];
+    expect(allowed.map((parsed) => parsed.success)).toEqual([true, true]);
+    const cleartext = addOmpMcp.input.safeParse({
+      name: "docs",
+      target: "http://docs.test/mcp",
+      headers: { "x-api-key": "!cat $HOME/.omp/secrets/my-key" },
+    });
+    expect(cleartext.success).toBe(false);
+    if (!cleartext.success) {
+      expect(cleartext.error.issues[0]?.message).toContain("clear text");
+    }
   });
 
   test("a user add still takes a literal key", () => {

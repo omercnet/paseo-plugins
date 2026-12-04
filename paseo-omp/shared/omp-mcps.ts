@@ -107,7 +107,25 @@ export const OmpMcpAddResultSchema = z.object({
 });
 export type OmpMcpAddResult = z.infer<typeof OmpMcpAddResultSchema>;
 
-/** Adds the server with `/mcp add` to the project's `.omp/mcp.json` when `cwd` is set, else to the store's user file, then tests it. `headers` are written into the added entry; for a project file they must be `!command` values, so no secret sits in plain text in a file a repo may commit. */
+/** Hosts a plain-HTTP target may carry headers to: development servers on this machine. */
+const LOOPBACK_HOSTS: readonly string[] = ["localhost", "127.0.0.1", "[::1]", "::1"];
+
+/**
+ * Whether a target URL may carry headers: https anywhere, plain http only on this machine. The
+ * client form and the RPC contract ask the same question through this one function, so the form
+ * can never offer what the contract refuses.
+ */
+export function targetAcceptsHeaders(target: string): boolean {
+  if (/^https:\/\//iu.test(target)) return true;
+  if (!/^http:\/\//iu.test(target)) return false;
+  try {
+    return LOOPBACK_HOSTS.includes(new URL(target).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Adds the server with `/mcp add` to the project's `.omp/mcp.json` when `cwd` is set, else to the store's user file, then tests it. `headers` are written into the added entry; they only go to an https or localhost address, and for a project file they must be `!command` values, so no secret sits in plain text in a file a repo may commit. */
 export const addOmpMcp = defineRpc({
   name: "paseo-omp.add-mcp",
   input: z
@@ -119,14 +137,20 @@ export const addOmpMcp = defineRpc({
       headers: OmpMcpHeadersSchema.optional(),
     })
     .superRefine((input, ctx) => {
-      if (input.headers === undefined || /^https?:\/\//iu.test(input.target) === false) {
-        if (input.headers !== undefined) {
-          ctx.addIssue({
-            code: "custom",
-            message: "Headers apply to a remote server's URL, not a local command",
-          });
-        }
+      if (input.headers === undefined) return;
+      if (/^https?:\/\//iu.test(input.target) === false) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Headers apply to a remote server's URL, not a local command",
+        });
         return;
+      }
+      if (!targetAcceptsHeaders(input.target)) {
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "A header would be sent in clear text to a plain HTTP address. Use https, or a localhost address",
+        });
       }
       if (input.cwd === undefined) return;
       for (const [header, value] of Object.entries(input.headers)) {

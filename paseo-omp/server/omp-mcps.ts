@@ -469,12 +469,26 @@ export class OmpMcps {
       if (!result.ok || !headers || Object.keys(headers).length === 0) {
         return { result, keyed: null };
       }
-      return { result, keyed: await this.addHeaders(store, command.cwd, name, headers) };
+      const keyed = await this.addHeaders(store, command.cwd, name, headers);
+      if (keyed.saved) return { result, keyed };
+      // The server exists without its key: undo the add in the same queue turn, so adding it
+      // again is never met with a duplicate-name error and the file keeps no half-made entry.
+      const undone = await runSlash(command, `/mcp remove ${name} --scope ${scope}`);
+      const removed = actionResult(undone, "remove").ok;
+      return {
+        result,
+        keyed: {
+          ...keyed,
+          message: removed
+            ? `${keyed.message} The half-made server was removed, so adding it again starts clean.`
+            : `${keyed.message} It could not be removed automatically; remove it from the list, then add it again.`,
+        },
+      };
     });
     this.invalidate();
     if (!added.ok) return { ...added, check: null };
     // A header write that did not land fails the whole add in the form, so the person is never
-    // told the server is saved when its key is missing.
+    // told the server is saved when its key is missing; the add itself was undone above.
     if (keyed && !keyed.saved) {
       return { ok: false, message: `${added.message} ${keyed.message}`, check: null };
     }
