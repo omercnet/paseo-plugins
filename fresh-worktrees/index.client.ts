@@ -8,6 +8,7 @@ import { createWorkspaceSummary } from "./client/workspace-summary";
 import { refreshSourceBranch, workspaceFreshness } from "./shared/workspace-freshness";
 
 const REFRESH_INTERVAL_MS = 5 * 60_000;
+const MAX_CONCURRENT_CHECKS = 4;
 
 interface WorkspaceEntry {
   id: string;
@@ -19,11 +20,33 @@ interface ReleasableSubscription {
   release(): Promise<void>;
 }
 
+interface QueuedCheck {
+  run(): void;
+  cancel(): void;
+  promote(): void;
+}
+
+type CheckPriority = "normal" | "high";
+
+interface CheckOptions {
+  priority?: CheckPriority;
+  recheck?: boolean;
+}
+
+interface ScheduledCheck {
+  promise: Promise<void>;
+  queued: QueuedCheck | null;
+  recheck: boolean;
+  followUpRecheck: Promise<void> | null;
+}
+
 export default function contribute(client: PluginClientContext) {
   const buttons = new Map<string, PluginButtonRegistration>();
-  const checks = new Map<string, Promise<void>>();
+  const checks = new Map<string, ScheduledCheck>();
   const workspaceLocations = new Map<string, { projectId: string; workspaceDirectory: string }>();
   const projectRoots = new Map<string, string>();
+  const pendingChecks: QueuedCheck[] = [];
+  let activeChecks = 0;
   let stopped = false;
   let workspaceSubscription: ReleasableSubscription | undefined;
   let releaseSubscriptionPromise: Promise<void> | undefined;
@@ -33,12 +56,24 @@ export default function contribute(client: PluginClientContext) {
       return (await client.rpc(refreshSourceBranch, { projectRootPath })).kind;
     },
     async recheck(workspaceId) {
-      // A check already in flight may have read the pre-fast-forward state.
-      await checks.get(workspaceId)?.catch(() => {});
-      await scheduleFreshnessCheck(workspaceId);
+      const existing = checks.get(workspaceId);
+      if (existing && !existing.queued) {
+        // A check already in flight may have read the pre-fast-forward state.
+        await existing.promise.catch(() => {});
+      }
+      await scheduleFreshnessCheck(workspaceId, { priority: "high", recheck: true });
     },
   });
   const removeFooter = registerWorkspaceFooter(client, summary);
+
+  function drainCheckQueue() {
+    while (!stopped && activeChecks < MAX_CONCURRENT_CHECKS) {
+      const next = pendingChecks.shift();
+      if (!next) return;
+      activeChecks += 1;
+      next.run();
+    }
+  }
 
   function releaseWorkspaceSubscription(): Promise<void> {
     if (releaseSubscriptionPromise) return releaseSubscriptionPromise;
@@ -65,7 +100,7 @@ export default function contribute(client: PluginClientContext) {
     return projectRootPath;
   }
 
-  async function checkFreshness(workspaceId: string) {
+  async function checkFreshness(workspaceId: string, recheck = false) {
     const location = workspaceLocations.get(workspaceId);
     if (!location) return;
     const projectRootPath = await projectRootFor(location);
@@ -74,6 +109,7 @@ export default function contribute(client: PluginClientContext) {
     const freshness = await client.rpc(workspaceFreshness, {
       projectRootPath,
       workspaceDirectory: location.workspaceDirectory,
+      ...(recheck ? { recheck: true } : {}),
     });
     if (stopped || workspaceLocations.get(workspaceId) !== location) return;
     if (freshness.kind !== "behind") {
@@ -96,7 +132,7 @@ export default function contribute(client: PluginClientContext) {
       behavior: {
         kind: "action",
         onPress() {
-          return scheduleFreshnessCheck(workspaceId);
+          return scheduleFreshnessCheck(workspaceId, { priority: "high", recheck: true });
         },
       },
     };
@@ -110,21 +146,91 @@ export default function contribute(client: PluginClientContext) {
     }
   }
 
-  function scheduleFreshnessCheck(workspaceId: string): Promise<void> {
-    const existing = checks.get(workspaceId);
-    if (existing) return existing;
+  function scheduleFreshnessCheck(workspaceId: string, options?: CheckOptions): Promise<void> {
+    if (stopped) return Promise.resolve();
+    const priority = options?.priority ?? "normal";
+    const recheck = Boolean(options?.recheck);
 
-    const scheduled = checkFreshness(workspaceId);
-    checks.set(workspaceId, scheduled);
-    void scheduled.then(
+    const existing = checks.get(workspaceId);
+    if (existing) {
+      if (existing.queued) {
+        if (recheck) existing.recheck = true;
+        if (priority === "high") existing.queued.promote();
+        return existing.promise;
+      }
+      if (recheck && !existing.recheck) {
+        if (!existing.followUpRecheck) {
+          existing.followUpRecheck = existing.promise
+            .catch(() => {})
+            .then(() => {
+              if (stopped || !workspaceLocations.has(workspaceId)) return;
+              return scheduleFreshnessCheck(workspaceId, { priority: "high", recheck: true });
+            });
+        }
+        return existing.followUpRecheck;
+      }
+      return existing.promise;
+    }
+
+    const entry: ScheduledCheck = {
+      promise: Promise.resolve(),
+      queued: null,
+      recheck,
+      followUpRecheck: null,
+    };
+
+    entry.promise = new Promise<void>((resolve, reject) => {
+      const queued: QueuedCheck = {
+        run() {
+          entry.queued = null;
+          if (stopped) {
+            activeChecks -= 1;
+            resolve();
+            return;
+          }
+          Promise.resolve()
+            .then(() => checkFreshness(workspaceId, entry.recheck))
+            .then(resolve, reject)
+            .finally(() => {
+              activeChecks -= 1;
+              drainCheckQueue();
+            });
+        },
+        cancel() {
+          entry.queued = null;
+          const index = pendingChecks.indexOf(queued);
+          if (index !== -1) pendingChecks.splice(index, 1);
+          if (checks.get(workspaceId) === entry) checks.delete(workspaceId);
+          resolve();
+        },
+        promote() {
+          if (stopped || entry.queued !== queued) return;
+          const index = pendingChecks.indexOf(queued);
+          if (index > 0) {
+            pendingChecks.splice(index, 1);
+            pendingChecks.unshift(queued);
+          }
+          drainCheckQueue();
+        },
+      };
+
+      entry.queued = queued;
+      if (priority === "high") pendingChecks.unshift(queued);
+      else pendingChecks.push(queued);
+      checks.set(workspaceId, entry);
+      drainCheckQueue();
+    });
+
+    void entry.promise.then(
       () => {
-        if (checks.get(workspaceId) === scheduled) checks.delete(workspaceId);
+        if (checks.get(workspaceId) === entry) checks.delete(workspaceId);
       },
       () => {
-        if (checks.get(workspaceId) === scheduled) checks.delete(workspaceId);
+        if (checks.get(workspaceId) === entry) checks.delete(workspaceId);
       },
     );
-    return scheduled;
+
+    return entry.promise;
   }
 
   function trackWorkspace(workspace: WorkspaceEntry) {
@@ -146,13 +252,14 @@ export default function contribute(client: PluginClientContext) {
 
     const existing = checks.get(workspace.id);
     if (existing) {
-      const recheck = () => {
+      if (existing.queued) return;
+      const recheckMoved = () => {
         if (stopped || workspaceLocations.get(workspace.id) !== location) return;
         void scheduleFreshnessCheck(workspace.id).catch((error) => {
           console.warn(`[fresh-worktrees] Could not inspect workspace ${workspace.id}`, error);
         });
       };
-      void existing.then(recheck, recheck);
+      void existing.promise.then(recheckMoved, recheckMoved);
       return;
     }
 
@@ -165,6 +272,7 @@ export default function contribute(client: PluginClientContext) {
     if (update.kind === "upsert") trackWorkspace(update.workspace);
     else {
       workspaceLocations.delete(update.id);
+      checks.get(update.id)?.queued?.cancel();
       removeIndicator(update.id);
     }
   });
@@ -202,6 +310,7 @@ export default function contribute(client: PluginClientContext) {
   return () => {
     stopped = true;
     clearInterval(interval);
+    for (const queued of pendingChecks.splice(0)) queued.cancel();
     unsubscribe();
     removeFooter();
     summary.clear();

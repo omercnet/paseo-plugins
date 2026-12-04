@@ -3,30 +3,37 @@ import {
   createRepositoryRefreshCoordinator,
   refreshWorkspaceRequest,
 } from "./server/fresh-worktrees";
-import { inspectWorkspaceFreshness, refreshSourceBranch } from "./server/workspace-freshness";
+import {
+  createSourceTrackingCache,
+  inspectWorkspaceFreshness,
+  refreshSourceBranch,
+} from "./server/workspace-freshness";
 import {
   refreshSourceBranch as refreshSourceBranchContract,
   workspaceFreshness,
 } from "./shared/workspace-freshness";
 
-// Polls share one never-aborted signal so concurrent ones still dedupe;
-// only a cancellable workspace.create signal runs a separate refresh.
-const pollSignal = new AbortController().signal;
-
 export default function contribute(server: PluginServerContext) {
+  // Polls share one signal per plugin instance so concurrent ones still dedupe,
+  // while plugin cleanup aborts queued and in-flight poll git commands.
+  const pollController = new AbortController();
   const refreshRepository = createRepositoryRefreshCoordinator();
+  const trackingCache = createSourceTrackingCache();
 
-  server.handle(workspaceFreshness, ({ projectRootPath, workspaceDirectory }) =>
+  server.handle(workspaceFreshness, ({ projectRootPath, workspaceDirectory, recheck }) =>
     inspectWorkspaceFreshness(projectRootPath, workspaceDirectory, {
-      signal: pollSignal,
+      signal: pollController.signal,
       refreshRepository,
+      trackingCache,
+      recheck,
     }),
   );
 
   server.handle(refreshSourceBranchContract, ({ projectRootPath }) =>
     refreshSourceBranch(projectRootPath, {
-      signal: pollSignal,
+      signal: pollController.signal,
       refreshRepository,
+      trackingCache,
     }),
   );
 
@@ -46,5 +53,8 @@ export default function contribute(server: PluginServerContext) {
     });
   });
 
-  return () => {};
+  return () => {
+    pollController.abort();
+    trackingCache.clear();
+  };
 }
