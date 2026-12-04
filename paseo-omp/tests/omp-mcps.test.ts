@@ -1029,6 +1029,14 @@ describe.skipIf(ON_WINDOWS)("project scope and headers", () => {
       mcpServers: Record<string, unknown>;
     };
     expect(Object.keys(project.mcpServers)).toEqual([]);
+
+    // The undo is what makes the retry meaningful: the same add, on a healthy omp, now lands.
+    const retry = await install({ cwdFile });
+    const again = await retry.add("docs", "https://docs.test/mcp", workspace, {
+      "x-api-key": "!cat $HOME/.omp/secrets/docs-key",
+    });
+    expect(again.ok).toBe(true);
+    expect(again.message).toContain("Its x-api-key header is set.");
   });
 
   test("an add whose rollback is refused says the server is still there", async () => {

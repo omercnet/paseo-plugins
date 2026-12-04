@@ -473,8 +473,14 @@ export class OmpMcps {
       if (keyed.saved) return { result, keyed };
       // The server exists without its key: undo the add in the same queue turn, so adding it
       // again is never met with a duplicate-name error and the file keeps no half-made entry.
-      const undone = await runSlash(command, `/mcp remove ${name} --scope ${scope}`);
-      const removed = actionResult(undone, "remove").ok;
+      // An undo that itself throws (omp dying mid-command) reads as any other refused undo.
+      let removed = false;
+      try {
+        const undone = await runSlash(command, `/mcp remove ${name} --scope ${scope}`);
+        removed = actionResult(undone, "remove").ok;
+      } catch {
+        removed = false;
+      }
       return {
         result,
         keyed: {

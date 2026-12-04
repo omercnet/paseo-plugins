@@ -213,6 +213,12 @@ function AddMcpModal({
             error={error}
             onChangeText={(value) => {
               setTarget(value);
+              // A key typed for one address must not silently ride along to another once the
+              // fields hide: a command target drops it, and a fresh URL starts clean.
+              if (!/^https?:\/\//iu.test(value.trim())) {
+                setHeaderName("");
+                setHeaderValue("");
+              }
               if (error) onEdit();
             }}
           />
