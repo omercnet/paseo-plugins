@@ -8,15 +8,15 @@
       "name": "@omercnet/paseo-omp",
       "version": "5.8.4",
       "dependencies": {
-        "@getpaseo/protocol": "0.19.0-beta.1",
+        "@getpaseo/protocol": "0.19.1",
         "@modelcontextprotocol/sdk": "1.32.2",
         "yaml": "^2.9.0"
       }
     },
     "node_modules/@getpaseo/protocol": {
-      "version": "0.19.0-beta.1",
-      "resolved": "https://registry.npmjs.org/@getpaseo/protocol/-/protocol-0.19.0-beta.1.tgz",
-      "integrity": "sha512-hj2PjSWd3xhqn+DHF1oF4rXvVVNNVMebD4tapYeuHq0cIF/Y100avz6iJ00Wk0UeC6IIZLShy5hDj/0vtDPdkQ==",
+      "version": "0.19.1",
+      "resolved": "https://registry.npmjs.org/@getpaseo/protocol/-/protocol-0.19.1.tgz",
+      "integrity": "sha512-BHCFNlI+LJbLB8ul5gAghRhY57zEed8pI2BXaQI+f1vkPslBf2tLvgVdCx7UX+ESKp0tN9Dtm3urXWbsiUKUjQ==",
       "license": "Apache-2.0",
       "dependencies": {
         "semver": "^7.8.5",
