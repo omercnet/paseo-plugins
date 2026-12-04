@@ -571,6 +571,7 @@ export class OmpProviderSession implements OmpOpenedSession, OmpSubagentControls
             systemPrompt: undefined,
             resumeSessionId,
             resumeSessionFile: persistedDescriptor?.transcriptFile,
+            ...(persistedDescriptor?.model ? { model: persistedDescriptor.model } : {}),
           }
         : {}),
       signal,

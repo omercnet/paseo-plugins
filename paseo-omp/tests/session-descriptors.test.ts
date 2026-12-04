@@ -139,6 +139,27 @@ describe("OMP session descriptor discovery", () => {
       )[0]?.id,
     ).toBe(OTHER_ID);
   });
+  test("keeps the last model recorded in the transcript", async () => {
+    const root = await temporaryRoot();
+    const sessionRoot = join(root, "custom-sessions");
+    const suffix = Buffer.from(
+      `${[
+        { type: "model_change", id: "first", parentId: null, model: "openai-codex/gpt-6.2-sol" },
+        { type: "model_change", id: "last", parentId: "first", model: "plusvibe/gpt-6.2-sol" },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join("\n")}\n`,
+    );
+    await writeSession(sessionRoot, "workspace", SESSION_ID, "/repo", [], suffix);
+
+    const sessions = await listOmpSessionDescriptors(
+      { cwd: "/repo", limit: 1 },
+      { OMP_SESSION_DIR: sessionRoot },
+    );
+    expect(sessions).toEqual([
+      expect.objectContaining({ id: SESSION_ID, model: "plusvibe/gpt-6.2-sol" }),
+    ]);
+  });
 
   test("returns bounded distinct first and last user prompt previews", async () => {
     const root = await temporaryRoot();
