@@ -301,4 +301,201 @@ describe("freshness scheduling", () => {
 
     await cleanup();
   });
+
+  test("bounds concurrent freshness RPCs across many listed workspaces", async () => {
+    const pending: Array<ReturnType<typeof deferred<{ kind: "current"; remoteRef: string }>>> = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const rpc = vi.fn(() => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      const next = deferred<{ kind: "current"; remoteRef: string }>();
+      pending.push(next);
+      return next.promise.finally(() => {
+        inFlight -= 1;
+      });
+    });
+
+    const entries = Array.from({ length: 20 }, (_, index) => ({
+      id: `workspace-${index + 1}`,
+      projectId: index % 2 === 0 ? "project-1" : "project-2",
+      workspaceDirectory: `/repo/worktree-${index + 1}`,
+    }));
+
+    const client = {
+      paseo: {
+        projects: {
+          list: vi.fn(async () => ({
+            projects: [
+              { projectId: "project-1", projectRootPath: "/repo-1" },
+              { projectId: "project-2", projectRootPath: "/repo-2" },
+            ],
+          })),
+        },
+        workspaces: {
+          list: vi.fn(async () => ({
+            entries,
+            subscription: { release: vi.fn().mockResolvedValue(undefined) },
+          })),
+          subscribe: vi.fn(() => () => {}),
+        },
+      },
+      rpc,
+      addHeaderButton: vi.fn(),
+      addSidebarFooterItem: vi.fn(() => () => {}),
+    } as unknown as PluginClientContext;
+
+    const cleanup = contribute(client);
+
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(4));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    expect(inFlight).toBe(4);
+    expect(rpc).toHaveBeenCalledTimes(4);
+
+    let resolvedCount = 0;
+    while (resolvedCount < entries.length) {
+      await vi.waitFor(() => expect(pending.length).toBeGreaterThan(resolvedCount));
+      const next = pending[resolvedCount];
+      resolvedCount += 1;
+      next.resolve({ kind: "current", remoteRef: "origin/main" });
+      await Promise.resolve();
+      expect(maxInFlight).toBeLessThanOrEqual(4);
+    }
+
+    await vi.waitFor(() => expect(inFlight).toBe(0));
+    expect(rpc).toHaveBeenCalledTimes(entries.length);
+    expect(maxInFlight).toBe(4);
+
+    await cleanup();
+  });
+
+  test("cancels queued freshness checks on cleanup without sending further RPCs", async () => {
+    const pending: Array<
+      ReturnType<typeof deferred<{ kind: "behind"; remoteRef: string; behindBy: number }>>
+    > = [];
+    const rpc = vi.fn(() => {
+      const next = deferred<{ kind: "behind"; remoteRef: string; behindBy: number }>();
+      pending.push(next);
+      return next.promise;
+    });
+    const addHeaderButton = vi.fn();
+
+    const entries = Array.from({ length: 12 }, (_, index) => ({
+      id: `workspace-${index + 1}`,
+      projectId: "project-1",
+      workspaceDirectory: `/repo/worktree-${index + 1}`,
+    }));
+
+    const client = {
+      paseo: {
+        projects: {
+          list: vi.fn(async () => ({
+            projects: [{ projectId: "project-1", projectRootPath: "/repo" }],
+          })),
+        },
+        workspaces: {
+          list: vi.fn(async () => ({
+            entries,
+            subscription: { release: vi.fn().mockResolvedValue(undefined) },
+          })),
+          subscribe: vi.fn(() => () => {}),
+        },
+      },
+      rpc,
+      addHeaderButton,
+      addSidebarFooterItem: vi.fn(() => () => {}),
+    } as unknown as PluginClientContext;
+
+    const cleanup = contribute(client);
+
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(4));
+    await cleanup();
+
+    for (const item of pending) {
+      item.resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 2 });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(rpc).toHaveBeenCalledTimes(4);
+    expect(addHeaderButton).not.toHaveBeenCalled();
+  });
+
+  test("bounds concurrent freshness RPCs on periodic interval refreshes", async () => {
+    vi.useFakeTimers();
+    try {
+      let deferRpc = false;
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const pending: Array<ReturnType<typeof deferred<{ kind: "current"; remoteRef: string }>>> =
+        [];
+      const rpc = vi.fn(() => {
+        if (!deferRpc) {
+          return Promise.resolve({ kind: "current", remoteRef: "origin/main" });
+        }
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        const next = deferred<{ kind: "current"; remoteRef: string }>();
+        pending.push(next);
+        return next.promise.finally(() => {
+          inFlight -= 1;
+        });
+      });
+
+      const entries = Array.from({ length: 12 }, (_, index) => ({
+        id: `workspace-${index + 1}`,
+        projectId: "project-1",
+        workspaceDirectory: `/repo/worktree-${index + 1}`,
+      }));
+
+      const client = {
+        paseo: {
+          projects: {
+            list: vi.fn(async () => ({
+              projects: [{ projectId: "project-1", projectRootPath: "/repo" }],
+            })),
+          },
+          workspaces: {
+            list: vi.fn(async () => ({
+              entries,
+              subscription: { release: vi.fn().mockResolvedValue(undefined) },
+            })),
+            subscribe: vi.fn(() => () => {}),
+          },
+        },
+        rpc,
+        addHeaderButton: vi.fn(),
+        addSidebarFooterItem: vi.fn(() => () => {}),
+      } as unknown as PluginClientContext;
+
+      const cleanup = contribute(client);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rpc).toHaveBeenCalledTimes(entries.length);
+
+      deferRpc = true;
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+      expect(maxInFlight).toBeLessThanOrEqual(4);
+      expect(inFlight).toBe(4);
+      expect(pending.length).toBe(4);
+
+      let resolvedCount = 0;
+      while (resolvedCount < entries.length) {
+        const next = pending[resolvedCount];
+        expect(next).toBeDefined();
+        resolvedCount += 1;
+        next.resolve({ kind: "current", remoteRef: "origin/main" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(maxInFlight).toBeLessThanOrEqual(4);
+      }
+
+      expect(inFlight).toBe(0);
+      expect(rpc).toHaveBeenCalledTimes(entries.length * 2);
+      expect(maxInFlight).toBe(4);
+
+      await cleanup();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

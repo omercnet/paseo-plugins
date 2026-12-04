@@ -8,6 +8,7 @@ import { createWorkspaceSummary } from "./client/workspace-summary";
 import { refreshSourceBranch, workspaceFreshness } from "./shared/workspace-freshness";
 
 const REFRESH_INTERVAL_MS = 5 * 60_000;
+const MAX_CONCURRENT_CHECKS = 4;
 
 interface WorkspaceEntry {
   id: string;
@@ -19,11 +20,20 @@ interface ReleasableSubscription {
   release(): Promise<void>;
 }
 
+interface QueuedCheck {
+  run(): void;
+  cancel(): void;
+}
+
+type CheckPriority = "normal" | "high";
+
 export default function contribute(client: PluginClientContext) {
   const buttons = new Map<string, PluginButtonRegistration>();
   const checks = new Map<string, Promise<void>>();
   const workspaceLocations = new Map<string, { projectId: string; workspaceDirectory: string }>();
   const projectRoots = new Map<string, string>();
+  const pendingChecks: QueuedCheck[] = [];
+  let activeChecks = 0;
   let stopped = false;
   let workspaceSubscription: ReleasableSubscription | undefined;
   let releaseSubscriptionPromise: Promise<void> | undefined;
@@ -35,10 +45,47 @@ export default function contribute(client: PluginClientContext) {
     async recheck(workspaceId) {
       // A check already in flight may have read the pre-fast-forward state.
       await checks.get(workspaceId)?.catch(() => {});
-      await scheduleFreshnessCheck(workspaceId);
+      await scheduleFreshnessCheck(workspaceId, { priority: "high" });
     },
   });
   const removeFooter = registerWorkspaceFooter(client, summary);
+
+  function drainCheckQueue() {
+    while (!stopped && activeChecks < MAX_CONCURRENT_CHECKS) {
+      const next = pendingChecks.shift();
+      if (!next) return;
+      activeChecks += 1;
+      next.run();
+    }
+  }
+
+  function enqueueCheck(task: () => Promise<void>, priority: CheckPriority = "normal") {
+    if (stopped) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const queued: QueuedCheck = {
+        run() {
+          if (stopped) {
+            activeChecks -= 1;
+            resolve();
+            return;
+          }
+          Promise.resolve()
+            .then(task)
+            .then(resolve, reject)
+            .finally(() => {
+              activeChecks -= 1;
+              drainCheckQueue();
+            });
+        },
+        cancel() {
+          resolve();
+        },
+      };
+      if (priority === "high") pendingChecks.unshift(queued);
+      else pendingChecks.push(queued);
+      drainCheckQueue();
+    });
+  }
 
   function releaseWorkspaceSubscription(): Promise<void> {
     if (releaseSubscriptionPromise) return releaseSubscriptionPromise;
@@ -96,7 +143,7 @@ export default function contribute(client: PluginClientContext) {
       behavior: {
         kind: "action",
         onPress() {
-          return scheduleFreshnessCheck(workspaceId);
+          return scheduleFreshnessCheck(workspaceId, { priority: "high" });
         },
       },
     };
@@ -110,11 +157,14 @@ export default function contribute(client: PluginClientContext) {
     }
   }
 
-  function scheduleFreshnessCheck(workspaceId: string): Promise<void> {
+  function scheduleFreshnessCheck(
+    workspaceId: string,
+    options?: { priority?: CheckPriority },
+  ): Promise<void> {
     const existing = checks.get(workspaceId);
     if (existing) return existing;
 
-    const scheduled = checkFreshness(workspaceId);
+    const scheduled = enqueueCheck(() => checkFreshness(workspaceId), options?.priority);
     checks.set(workspaceId, scheduled);
     void scheduled.then(
       () => {
@@ -202,6 +252,7 @@ export default function contribute(client: PluginClientContext) {
   return () => {
     stopped = true;
     clearInterval(interval);
+    for (const queued of pendingChecks.splice(0)) queued.cancel();
     unsubscribe();
     removeFooter();
     summary.clear();

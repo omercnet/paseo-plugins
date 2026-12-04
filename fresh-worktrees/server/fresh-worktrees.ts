@@ -22,12 +22,21 @@ export type RepositoryRefreshResult =
   | { kind: "unchanged" }
   | { kind: "dirty" };
 
+export interface RepositoryRefreshOptions {
+  maxAgeMs?: number;
+}
+
+export interface RepositoryRefreshCoordinatorOptions {
+  now?: () => number;
+}
+
 export type RepositoryRefresh = (
   cwd: string,
   remote: string,
   localBranch: string | null,
   upstream: string | null,
   signal: AbortSignal,
+  options?: RepositoryRefreshOptions,
 ) => Promise<RepositoryRefreshResult>;
 
 export interface RefreshDependencies {
@@ -41,8 +50,22 @@ export interface RefreshDependencies {
 
 const execFileAsync = promisify(execFile);
 const GIT_TIMEOUT_MS = 10_000;
+export const MAX_CONCURRENT_GIT = 4;
+const MAX_FETCH_CACHE_ENTRIES = 512;
 
-export async function executeGit(
+interface QueuedGitCall {
+  signal: AbortSignal;
+  start(): void;
+}
+
+type CachedFetch = { ok: true; at: number } | { ok: false; error: unknown; at: number };
+
+function abortError(signal: AbortSignal): Error {
+  if (signal.reason instanceof Error) return signal.reason;
+  return new Error(signal.reason === undefined ? "Aborted" : String(signal.reason));
+}
+
+async function runGitCommand(
   cwd: string,
   args: readonly string[],
   signal: AbortSignal,
@@ -66,13 +89,101 @@ export async function executeGit(
   }
 }
 
+export function createLimitedGitRunner(
+  runGit: GitRunner,
+  maxConcurrent = MAX_CONCURRENT_GIT,
+): GitRunner {
+  if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1) {
+    throw new RangeError(`maxConcurrent must be a positive integer, received ${maxConcurrent}`);
+  }
+
+  let active = 0;
+  const queue: QueuedGitCall[] = [];
+
+  function release() {
+    active -= 1;
+    while (active < maxConcurrent) {
+      const next = queue.shift();
+      if (!next) return;
+      if (next.signal.aborted) continue;
+      active += 1;
+      next.start();
+    }
+  }
+
+  return async (cwd, args, signal) => {
+    if (signal.aborted) throw abortError(signal);
+
+    if (active >= maxConcurrent) {
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          const index = queue.indexOf(entry);
+          if (index !== -1) queue.splice(index, 1);
+          reject(abortError(signal));
+        };
+        const entry: QueuedGitCall = {
+          signal,
+          start() {
+            signal.removeEventListener("abort", onAbort);
+            resolve();
+          },
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        queue.push(entry);
+      });
+    } else {
+      active += 1;
+    }
+
+    try {
+      if (signal.aborted) throw abortError(signal);
+      return await runGit(cwd, args, signal);
+    } finally {
+      release();
+    }
+  };
+}
+
+export const executeGit: GitRunner = createLimitedGitRunner(runGitCommand, MAX_CONCURRENT_GIT);
+
 export function createRepositoryRefreshCoordinator(
   runGit: GitRunner = executeGit,
+  options?: RepositoryRefreshCoordinatorOptions,
 ): RepositoryRefresh {
+  const now = options?.now ?? Date.now;
   const inFlight = new WeakMap<AbortSignal, Map<string, Promise<RepositoryRefreshResult>>>();
   const repositoryTails = new Map<string, Promise<void>>();
+  const recentFetches = new Map<string, CachedFetch>();
 
-  return async (cwd, remote, localBranch, upstream, signal) => {
+  function readFreshFetch(fetchKey: string, maxAgeMs: number | undefined): CachedFetch | null {
+    if (maxAgeMs === undefined || maxAgeMs <= 0) return null;
+    const cached = recentFetches.get(fetchKey);
+    if (!cached || now() - cached.at >= maxAgeMs) return null;
+    return cached;
+  }
+
+  function recordFetch(fetchKey: string, entry: CachedFetch) {
+    recentFetches.delete(fetchKey);
+    if (recentFetches.size >= MAX_FETCH_CACHE_ENTRIES) {
+      const oldestKey = recentFetches.keys().next().value;
+      if (oldestKey !== undefined) recentFetches.delete(oldestKey);
+    }
+    recentFetches.set(fetchKey, entry);
+  }
+
+  return async (cwd, remote, localBranch, upstream, signal, refreshOptions) => {
+    const fetchKey = `${cwd}\0${remote}`;
+    // Only fetch-only callers that explicitly opt into a freshness budget reuse recent fetches.
+    const maxAgeMs = localBranch ? undefined : refreshOptions?.maxAgeMs;
+    if (maxAgeMs !== undefined && maxAgeMs > 0) {
+      if (signal.aborted) throw abortError(signal);
+      const cached = readFreshFetch(fetchKey, maxAgeMs);
+      if (cached) {
+        if (cached.ok) return { kind: "unchanged" };
+        throw cached.error;
+      }
+    }
+
     const targetKey = `${cwd}\0${remote}\0${localBranch ?? ""}\0${upstream ?? ""}`;
     const signalRefreshes = inFlight.get(signal) ?? new Map();
     inFlight.set(signal, signalRefreshes);
@@ -83,7 +194,22 @@ export function createRepositoryRefreshCoordinator(
     const refresh = previousRefresh
       .catch(() => {})
       .then(async (): Promise<RepositoryRefreshResult> => {
-        await runGit(cwd, ["fetch", "--prune", "--quiet", remote], signal);
+        if (maxAgeMs !== undefined && maxAgeMs > 0) {
+          if (signal.aborted) throw abortError(signal);
+          const cached = readFreshFetch(fetchKey, maxAgeMs);
+          if (cached) {
+            if (cached.ok) return { kind: "unchanged" };
+            throw cached.error;
+          }
+        }
+
+        try {
+          await runGit(cwd, ["fetch", "--prune", "--quiet", remote], signal);
+          recordFetch(fetchKey, { ok: true, at: now() });
+        } catch (error) {
+          if (!signal.aborted) recordFetch(fetchKey, { ok: false, error, at: now() });
+          throw error;
+        }
         if (!localBranch) return { kind: "unchanged" };
 
         const matchingRemoteBranch = `${remote}/${localBranch}`;
