@@ -1,19 +1,40 @@
-import type { PluginClientContext } from "@getpaseo/plugin/client";
+import type { PluginButton, PluginClientContext } from "@getpaseo/plugin/client";
 import { describe, expect, test, vi } from "vitest";
+import type { createWorkspaceSummary } from "../client/workspace-summary";
 import contribute from "../index.client";
-import { workspaceFreshness } from "../shared/workspace-freshness";
+import { refreshSourceBranch, workspaceFreshness } from "../shared/workspace-freshness";
+
+let latestSummary: ReturnType<typeof createWorkspaceSummary> | undefined;
 
 vi.mock("react-native", () => ({ Text: "Text", View: "View", Pressable: "Pressable" }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({ ScrollView: "ScrollView", SidebarRow: () => null }));
-
-interface WorkspaceUpdate {
-  kind: "upsert";
-  workspace: {
-    id: string;
-    projectId: string;
-    workspaceDirectory: string;
+vi.mock("../client/workspace-summary", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../client/workspace-summary")>();
+  return {
+    ...actual,
+    createWorkspaceSummary(actions: Parameters<typeof actual.createWorkspaceSummary>[0]) {
+      const summary = actual.createWorkspaceSummary(actions);
+      latestSummary = summary;
+      return summary;
+    },
   };
-}
+});
+
+type WorkspaceUpdate =
+  | {
+      kind: "upsert";
+      workspace: {
+        id: string;
+        projectId: string;
+        workspaceDirectory: string;
+      };
+    }
+  | {
+      kind: "remove";
+      id: string;
+    };
+
+type WorkspaceEntry = Extract<WorkspaceUpdate, { kind: "upsert" }>["workspace"];
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -113,7 +134,7 @@ describe("freshness scheduling", () => {
 
   test("releases a late workspace observation without scheduling work", async () => {
     const listed = deferred<{
-      entries: WorkspaceUpdate["workspace"][];
+      entries: WorkspaceEntry[];
       subscription: { release: () => Promise<void> };
     }>();
     const release = vi.fn().mockResolvedValue(undefined);
@@ -347,8 +368,11 @@ describe("freshness scheduling", () => {
 
     const cleanup = contribute(client);
 
-    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(4));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await vi.waitFor(() => {
+      expect(rpc).toHaveBeenCalledTimes(4);
+      expect(inFlight).toBe(4);
+    });
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
     expect(maxInFlight).toBeLessThanOrEqual(4);
     expect(inFlight).toBe(4);
     expect(rpc).toHaveBeenCalledTimes(4);
@@ -374,9 +398,16 @@ describe("freshness scheduling", () => {
     const pending: Array<
       ReturnType<typeof deferred<{ kind: "behind"; remoteRef: string; behindBy: number }>>
     > = [];
+    const settled: Array<Promise<void>> = [];
     const rpc = vi.fn(() => {
       const next = deferred<{ kind: "behind"; remoteRef: string; behindBy: number }>();
       pending.push(next);
+      settled.push(
+        next.promise.then(
+          () => {},
+          () => {},
+        ),
+      );
       return next.promise;
     });
     const addHeaderButton = vi.fn();
@@ -415,7 +446,8 @@ describe("freshness scheduling", () => {
     for (const item of pending) {
       item.resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 2 });
     }
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await Promise.all(settled);
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
 
     expect(rpc).toHaveBeenCalledTimes(4);
     expect(addHeaderButton).not.toHaveBeenCalled();
@@ -497,5 +529,533 @@ describe("freshness scheduling", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("clicking a badge promotes an already-queued workspace check in place with recheck intent and preserves dedupe", async () => {
+    vi.useFakeTimers();
+    try {
+      let deferRpc = false;
+      const pending: Array<{
+        directory: string;
+        deferred: ReturnType<
+          typeof deferred<{ kind: "behind"; remoteRef: string; behindBy: number }>
+        >;
+      }> = [];
+      const rpc = vi.fn((contract: unknown, input: { workspaceDirectory?: string }) => {
+        if (contract !== workspaceFreshness) {
+          return Promise.resolve({ kind: "unchanged" });
+        }
+        if (!deferRpc) {
+          if (input.workspaceDirectory === "/repo/worktree-8") {
+            return Promise.resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 2 });
+          }
+          return Promise.resolve({ kind: "current", remoteRef: "origin/main" });
+        }
+        const next = deferred<{ kind: "behind"; remoteRef: string; behindBy: number }>();
+        pending.push({ directory: input.workspaceDirectory ?? "", deferred: next });
+        return next.promise;
+      });
+      const registeredButtons = new Map<string, PluginButton>();
+      const addHeaderButton = vi.fn(
+        ({ workspaceId, button }: { workspaceId: string; button: PluginButton }) => {
+          registeredButtons.set(workspaceId, button);
+          return {
+            update(nextButton: PluginButton) {
+              registeredButtons.set(workspaceId, nextButton);
+            },
+            remove() {
+              registeredButtons.delete(workspaceId);
+            },
+          };
+        },
+      );
+
+      const entries = Array.from({ length: 8 }, (_, index) => ({
+        id: `workspace-${index + 1}`,
+        projectId: "project-1",
+        workspaceDirectory: `/repo/worktree-${index + 1}`,
+      }));
+
+      const client = {
+        paseo: {
+          projects: {
+            list: vi.fn(async () => ({
+              projects: [{ projectId: "project-1", projectRootPath: "/repo" }],
+            })),
+          },
+          workspaces: {
+            list: vi.fn(async () => ({
+              entries,
+              subscription: { release: vi.fn().mockResolvedValue(undefined) },
+            })),
+            subscribe: vi.fn(() => () => {}),
+          },
+        },
+        rpc,
+        addHeaderButton,
+        addSidebarFooterItem: vi.fn(() => () => {}),
+      } as unknown as PluginClientContext;
+
+      const cleanup = contribute(client);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rpc).toHaveBeenCalledTimes(entries.length);
+      const button = registeredButtons.get("workspace-8");
+      expect(button?.behavior.kind).toBe("action");
+
+      deferRpc = true;
+      rpc.mockClear();
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(rpc).toHaveBeenCalledTimes(4);
+      expect(pending.map((item) => item.directory)).toEqual([
+        "/repo/worktree-1",
+        "/repo/worktree-2",
+        "/repo/worktree-3",
+        "/repo/worktree-4",
+      ]);
+
+      // workspace-8 is currently queued at the tail; clicking its badge promotes it in place.
+      let clickPromise: Promise<void> | undefined;
+      if (button?.behavior.kind === "action") {
+        clickPromise = Promise.resolve(button.behavior.onPress());
+      }
+      expect(clickPromise).toBeDefined();
+      expect(rpc).toHaveBeenCalledTimes(4);
+
+      pending[0].deferred.resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 2 });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(rpc).toHaveBeenCalledTimes(5);
+      expect(rpc.mock.calls[4]?.[1]).toEqual({
+        projectRootPath: "/repo",
+        workspaceDirectory: "/repo/worktree-8",
+        recheck: true,
+      });
+
+      pending[4].deferred.resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 3 });
+      await clickPromise;
+
+      let resolved = 5;
+      for (let index = 1; index < 4; index += 1) {
+        pending[index].deferred.resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 1 });
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      while (resolved < pending.length) {
+        pending[resolved].deferred.resolve({
+          kind: "behind",
+          remoteRef: "origin/main",
+          behindBy: 1,
+        });
+        resolved += 1;
+        await vi.advanceTimersByTimeAsync(0);
+      }
+
+      // Dedupe keeps the round at 8 RPCs total instead of queuing a duplicate for workspace-8.
+      expect(rpc).toHaveBeenCalledTimes(8);
+
+      await cleanup();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("footer refresh-all promotes an already-queued workspace in place with recheck intent", async () => {
+    vi.useFakeTimers();
+    try {
+      let deferRpc = false;
+      const pending: Array<{
+        directory: string;
+        deferred: ReturnType<
+          typeof deferred<{ kind: "behind"; remoteRef: string; behindBy: number }>
+        >;
+      }> = [];
+      const rpc = vi.fn((contract: unknown, input: { workspaceDirectory?: string }) => {
+        if (contract === refreshSourceBranch) {
+          return Promise.resolve({ kind: "updated" });
+        }
+        if (!deferRpc) {
+          if (input.workspaceDirectory === "/repo/worktree-8") {
+            return Promise.resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 2 });
+          }
+          return Promise.resolve({ kind: "current", remoteRef: "origin/main" });
+        }
+        const next = deferred<{ kind: "behind"; remoteRef: string; behindBy: number }>();
+        pending.push({ directory: input.workspaceDirectory ?? "", deferred: next });
+        return next.promise;
+      });
+
+      const entries = Array.from({ length: 8 }, (_, index) => ({
+        id: `workspace-${index + 1}`,
+        projectId: "project-1",
+        workspaceDirectory: `/repo/worktree-${index + 1}`,
+      }));
+
+      const client = {
+        paseo: {
+          projects: {
+            list: vi.fn(async () => ({
+              projects: [{ projectId: "project-1", projectRootPath: "/repo" }],
+            })),
+          },
+          workspaces: {
+            list: vi.fn(async () => ({
+              entries,
+              subscription: { release: vi.fn().mockResolvedValue(undefined) },
+            })),
+            subscribe: vi.fn(() => () => {}),
+          },
+        },
+        rpc,
+        addHeaderButton: vi.fn(() => ({ update: vi.fn(), remove: vi.fn() })),
+        addSidebarFooterItem: vi.fn(() => () => {}),
+      } as unknown as PluginClientContext;
+
+      const cleanup = contribute(client);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(latestSummary?.getSnapshot().map((item) => item.id)).toEqual(["workspace-8"]);
+
+      deferRpc = true;
+      rpc.mockClear();
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(rpc).toHaveBeenCalledTimes(4);
+
+      const refreshPromise = latestSummary?.refreshAll();
+      expect(refreshPromise).toBeDefined();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rpc).toHaveBeenCalledWith(refreshSourceBranch, { projectRootPath: "/repo" });
+
+      // Resolving 1 active check immediately dispatches workspace-8 ahead of workspace-5..7.
+      pending[0].deferred.resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 2 });
+      await vi.advanceTimersByTimeAsync(0);
+
+      const freshnessCalls = rpc.mock.calls.filter(([contract]) => contract === workspaceFreshness);
+      expect(freshnessCalls).toHaveLength(5);
+      expect(freshnessCalls[4]?.[1]).toEqual({
+        projectRootPath: "/repo",
+        workspaceDirectory: "/repo/worktree-8",
+        recheck: true,
+      });
+
+      pending[4].deferred.resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(refreshPromise).resolves.toEqual({
+        updated: 1,
+        unchanged: 0,
+        dirty: 0,
+        unavailable: 0,
+        failed: 0,
+      });
+
+      for (let index = 1; index < 4; index += 1) {
+        pending[index].deferred.resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 1 });
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      let resolved = 5;
+      while (resolved < pending.length) {
+        pending[resolved].deferred.resolve({
+          kind: "behind",
+          remoteRef: "origin/main",
+          behindBy: 1,
+        });
+        resolved += 1;
+        await vi.advanceTimersByTimeAsync(0);
+      }
+
+      expect(rpc.mock.calls.filter(([contract]) => contract === workspaceFreshness)).toHaveLength(
+        8,
+      );
+
+      await cleanup();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("clicking a badge while a normal poll is in flight schedules a follow-up recheck", async () => {
+    vi.useFakeTimers();
+    try {
+      let deferRpc = false;
+      const pending: Array<
+        ReturnType<typeof deferred<{ kind: "behind"; remoteRef: string; behindBy: number }>>
+      > = [];
+      const rpc = vi.fn((_contract: unknown, _input: unknown) => {
+        if (!deferRpc) {
+          return Promise.resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 1 });
+        }
+        const next = deferred<{ kind: "behind"; remoteRef: string; behindBy: number }>();
+        pending.push(next);
+        return next.promise;
+      });
+      let badgeButton: PluginButton | undefined;
+      const addHeaderButton = vi.fn(({ button }: { button: PluginButton }) => {
+        badgeButton = button;
+        return {
+          update(nextButton: PluginButton) {
+            badgeButton = nextButton;
+          },
+          remove: vi.fn(),
+        };
+      });
+
+      const client = {
+        paseo: {
+          projects: {
+            list: vi.fn(async () => ({
+              projects: [{ projectId: "project-1", projectRootPath: "/repo" }],
+            })),
+          },
+          workspaces: {
+            list: vi.fn(async () => ({
+              entries: [
+                {
+                  id: "workspace-1",
+                  projectId: "project-1",
+                  workspaceDirectory: "/repo/worktree-1",
+                },
+              ],
+              subscription: { release: vi.fn().mockResolvedValue(undefined) },
+            })),
+            subscribe: vi.fn(() => () => {}),
+          },
+        },
+        rpc,
+        addHeaderButton,
+        addSidebarFooterItem: vi.fn(() => () => {}),
+      } as unknown as PluginClientContext;
+
+      const cleanup = contribute(client);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(badgeButton?.behavior.kind).toBe("action");
+
+      deferRpc = true;
+      rpc.mockClear();
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(rpc.mock.calls[0]?.[1]).toEqual({
+        projectRootPath: "/repo",
+        workspaceDirectory: "/repo/worktree-1",
+      });
+
+      let clickPromise: Promise<void> | undefined;
+      if (badgeButton?.behavior.kind === "action") {
+        clickPromise = Promise.resolve(badgeButton.behavior.onPress());
+      }
+      pending[0].resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(rpc).toHaveBeenCalledTimes(2);
+      expect(rpc.mock.calls[1]?.[1]).toEqual({
+        projectRootPath: "/repo",
+        workspaceDirectory: "/repo/worktree-1",
+        recheck: true,
+      });
+
+      pending[1].resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 3 });
+      await clickPromise;
+
+      await cleanup();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a second timer tick while a round is still running does not duplicate queued or in-flight checks", async () => {
+    vi.useFakeTimers();
+    try {
+      let deferRpc = false;
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const pending: Array<ReturnType<typeof deferred<{ kind: "current"; remoteRef: string }>>> =
+        [];
+      const rpc = vi.fn(() => {
+        if (!deferRpc) {
+          return Promise.resolve({ kind: "current", remoteRef: "origin/main" });
+        }
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        const next = deferred<{ kind: "current"; remoteRef: string }>();
+        pending.push(next);
+        return next.promise.finally(() => {
+          inFlight -= 1;
+        });
+      });
+
+      const entries = Array.from({ length: 10 }, (_, index) => ({
+        id: `workspace-${index + 1}`,
+        projectId: "project-1",
+        workspaceDirectory: `/repo/worktree-${index + 1}`,
+      }));
+
+      const client = {
+        paseo: {
+          projects: {
+            list: vi.fn(async () => ({
+              projects: [{ projectId: "project-1", projectRootPath: "/repo" }],
+            })),
+          },
+          workspaces: {
+            list: vi.fn(async () => ({
+              entries,
+              subscription: { release: vi.fn().mockResolvedValue(undefined) },
+            })),
+            subscribe: vi.fn(() => () => {}),
+          },
+        },
+        rpc,
+        addHeaderButton: vi.fn(),
+        addSidebarFooterItem: vi.fn(() => () => {}),
+      } as unknown as PluginClientContext;
+
+      const cleanup = contribute(client);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rpc).toHaveBeenCalledTimes(10);
+
+      deferRpc = true;
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(inFlight).toBe(4);
+      expect(rpc).toHaveBeenCalledTimes(14);
+
+      // Second timer tick fires before any check in the current round has settled.
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(inFlight).toBe(4);
+      expect(rpc).toHaveBeenCalledTimes(14);
+
+      let resolved = 0;
+      while (resolved < entries.length) {
+        const next = pending[resolved];
+        expect(next).toBeDefined();
+        resolved += 1;
+        next.resolve({ kind: "current", remoteRef: "origin/main" });
+        await vi.advanceTimersByTimeAsync(0);
+      }
+
+      expect(inFlight).toBe(0);
+      expect(maxInFlight).toBe(4);
+      expect(rpc).toHaveBeenCalledTimes(20);
+
+      await cleanup();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("removing a queued workspace cancels its pending check without sending an RPC", async () => {
+    const pending: Array<
+      ReturnType<typeof deferred<{ kind: "behind"; remoteRef: string; behindBy: number }>>
+    > = [];
+    const rpc = vi.fn((_contract: unknown, _input: unknown) => {
+      const next = deferred<{ kind: "behind"; remoteRef: string; behindBy: number }>();
+      pending.push(next);
+      return next.promise;
+    });
+    const addHeaderButton = vi.fn((_arg: { workspaceId: string }) => ({
+      update: vi.fn(),
+      remove: vi.fn(),
+    }));
+    let onWorkspaceUpdate!: (update: WorkspaceUpdate) => void;
+
+    const entries = Array.from({ length: 8 }, (_, index) => ({
+      id: `workspace-${index + 1}`,
+      projectId: "project-1",
+      workspaceDirectory: `/repo/worktree-${index + 1}`,
+    }));
+
+    const client = {
+      paseo: {
+        projects: {
+          list: vi.fn(async () => ({
+            projects: [{ projectId: "project-1", projectRootPath: "/repo" }],
+          })),
+        },
+        workspaces: {
+          list: vi.fn(async () => ({
+            entries,
+            subscription: { release: vi.fn().mockResolvedValue(undefined) },
+          })),
+          subscribe: vi.fn((callback) => {
+            onWorkspaceUpdate = callback;
+            return () => {};
+          }),
+        },
+      },
+      rpc,
+      addHeaderButton,
+      addSidebarFooterItem: vi.fn(() => () => {}),
+    } as unknown as PluginClientContext;
+
+    const cleanup = contribute(client);
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(4));
+
+    onWorkspaceUpdate({ kind: "remove", id: "workspace-7" });
+
+    let resolved = 0;
+    while (resolved < 7) {
+      await vi.waitFor(() => expect(pending.length).toBeGreaterThan(resolved));
+      pending[resolved].resolve({ kind: "behind", remoteRef: "origin/main", behindBy: 2 });
+      resolved += 1;
+      await Promise.resolve();
+    }
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+
+    expect(rpc).toHaveBeenCalledTimes(7);
+    expect(
+      rpc.mock.calls.map(
+        ([, input]) => (input as { workspaceDirectory: string }).workspaceDirectory,
+      ),
+    ).not.toContain("/repo/worktree-7");
+    expect(addHeaderButton.mock.calls.map(([arg]) => arg.workspaceId)).not.toContain("workspace-7");
+
+    await cleanup();
+  });
+
+  test("client stop followed by a fresh contribution checks workspaces normally", async () => {
+    const createClient = () => {
+      const rpc = vi.fn().mockResolvedValue({
+        kind: "behind",
+        remoteRef: "origin/main",
+        behindBy: 1,
+      });
+      const addHeaderButton = vi.fn(() => ({ update: vi.fn(), remove: vi.fn() }));
+      const client = {
+        paseo: {
+          projects: {
+            list: vi.fn(async () => ({
+              projects: [{ projectId: "project-1", projectRootPath: "/repo" }],
+            })),
+          },
+          workspaces: {
+            list: vi.fn(async () => ({
+              entries: [
+                {
+                  id: "workspace-1",
+                  projectId: "project-1",
+                  workspaceDirectory: "/repo/worktree-1",
+                },
+              ],
+              subscription: { release: vi.fn().mockResolvedValue(undefined) },
+            })),
+            subscribe: vi.fn(() => () => {}),
+          },
+        },
+        rpc,
+        addHeaderButton,
+        addSidebarFooterItem: vi.fn(() => () => {}),
+      } as unknown as PluginClientContext;
+      return { client, rpc, addHeaderButton };
+    };
+
+    const first = createClient();
+    const cleanup1 = contribute(first.client);
+    await vi.waitFor(() => expect(first.addHeaderButton).toHaveBeenCalledTimes(1));
+    await cleanup1();
+
+    const second = createClient();
+    const cleanup2 = contribute(second.client);
+    await vi.waitFor(() => expect(second.addHeaderButton).toHaveBeenCalledTimes(1));
+    expect(second.rpc).toHaveBeenCalledWith(workspaceFreshness, {
+      projectRootPath: "/repo",
+      workspaceDirectory: "/repo/worktree-1",
+    });
+
+    await cleanup2();
   });
 });

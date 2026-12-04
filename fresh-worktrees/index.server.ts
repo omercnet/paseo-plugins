@@ -20,11 +20,12 @@ export default function contribute(server: PluginServerContext) {
   const refreshRepository = createRepositoryRefreshCoordinator();
   const trackingCache = createSourceTrackingCache();
 
-  server.handle(workspaceFreshness, ({ projectRootPath, workspaceDirectory }) =>
+  server.handle(workspaceFreshness, ({ projectRootPath, workspaceDirectory, recheck }) =>
     inspectWorkspaceFreshness(projectRootPath, workspaceDirectory, {
       signal: pollController.signal,
       refreshRepository,
       trackingCache,
+      recheck,
     }),
   );
 

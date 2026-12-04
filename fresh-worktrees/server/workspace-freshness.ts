@@ -25,11 +25,16 @@ export interface SourceTrackingCacheOptions {
   now?: () => number;
 }
 
+export interface SourceTrackingResolveOptions {
+  bypassCache?: boolean;
+}
+
 export interface SourceTrackingCache {
   resolve(
     projectRootPath: string,
     signal: AbortSignal,
     load: () => Promise<SourceTracking | null>,
+    options?: SourceTrackingResolveOptions,
   ): Promise<SourceTracking | null>;
   invalidate(projectRootPath: string): void;
   clear(): void;
@@ -41,6 +46,7 @@ export interface WorkspaceFreshnessDependencies {
   runGit?: GitRunner;
   fetchMaxAgeMs?: number;
   trackingCache?: SourceTrackingCache;
+  recheck?: boolean;
 }
 
 function abortError(signal: AbortSignal): Error {
@@ -58,15 +64,23 @@ export function createSourceTrackingCache(
   let generation = 0;
 
   return {
-    async resolve(projectRootPath, signal, load) {
+    async resolve(projectRootPath, signal, load, resolveOptions) {
       if (signal.aborted) throw abortError(signal);
-      const cached = entries.get(projectRootPath);
-      if (cached && now() - cached.at < ttlMs) return cached.value;
+      const bypassCache = Boolean(resolveOptions?.bypassCache);
+      if (bypassCache) {
+        generation += 1;
+        entries.delete(projectRootPath);
+      } else {
+        const cached = entries.get(projectRootPath);
+        if (cached && now() - cached.at < ttlMs) return cached.value;
+      }
 
       const signalLoads = inFlight.get(signal) ?? new Map();
       inFlight.set(signal, signalLoads);
-      const existing = signalLoads.get(projectRootPath);
-      if (existing) return existing;
+      if (!bypassCache) {
+        const existing = signalLoads.get(projectRootPath);
+        if (existing) return existing;
+      }
 
       const startGeneration = generation;
       const pending = load().then((value) => {
@@ -158,14 +172,18 @@ export async function inspectWorkspaceFreshness(
 ): Promise<RpcOutput<typeof workspaceFreshness>> {
   const runGit = dependencies.runGit ?? executeGit;
   const { signal } = dependencies;
+  const bypassCache = Boolean(dependencies.recheck);
   const tracking = dependencies.trackingCache
-    ? await dependencies.trackingCache.resolve(projectRootPath, signal, () =>
-        resolveSourceTracking(runGit, projectRootPath, signal),
+    ? await dependencies.trackingCache.resolve(
+        projectRootPath,
+        signal,
+        () => resolveSourceTracking(runGit, projectRootPath, signal),
+        bypassCache ? { bypassCache: true } : undefined,
       )
     : await resolveSourceTracking(runGit, projectRootPath, signal);
   if (!tracking) return { kind: "unavailable" };
 
-  const maxAgeMs = dependencies.fetchMaxAgeMs ?? POLL_CACHE_TTL_MS;
+  const maxAgeMs = bypassCache ? 0 : (dependencies.fetchMaxAgeMs ?? POLL_CACHE_TTL_MS);
   try {
     await dependencies.refreshRepository(projectRootPath, tracking.remote, null, null, signal, {
       maxAgeMs,

@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import contributeServer from "../index.server";
 import {
   createLimitedGitRunner,
@@ -28,7 +28,26 @@ function git(cwd: string, ...args: string[]): string {
   }).trim();
 }
 
+beforeEach(() => {
+  for (const name of [
+    "PASEO_HOME",
+    "PASEO_HOST",
+    "PASEO_WORKSPACE_ID",
+    "PASEO_AGENT_ID",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  ]) {
+    vi.stubEnv(name, undefined);
+  }
+  vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+});
+
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(
     temporaryDirectories
       .splice(0)
@@ -612,5 +631,219 @@ describe("worktree refresh", () => {
     await expect(
       freshnessHandler?.({ projectRootPath: "/unused", workspaceDirectory: "/unused/wt" }),
     ).rejects.toThrow();
+  });
+
+  test("explicit recheck bypasses tracking and fetch caches, sees new upstream commits and changed upstream, without fast-forwarding", async () => {
+    const now = 10_000;
+    let currentBranch = "main";
+    const remoteHeads = new Map<string, number>([
+      ["origin/main", 1],
+      ["origin/release", 3],
+    ]);
+    const fetchedHeads = new Map<string, number>([
+      ["origin/main", 0],
+      ["origin/release", 0],
+    ]);
+    let fetchCalls = 0;
+    let symbolicRefCalls = 0;
+    let mergeCalls = 0;
+
+    const runGit = async (_cwd: string, args: readonly string[]) => {
+      const [command] = args;
+      if (command === "symbolic-ref") {
+        symbolicRefCalls += 1;
+        return currentBranch;
+      }
+      if (command === "config" && args[2] === `branch.${currentBranch}.remote`) return "origin";
+      if (command === "config" && args[2] === `branch.${currentBranch}.merge`) {
+        return `refs/heads/${currentBranch}`;
+      }
+      if (command === "fetch") {
+        fetchCalls += 1;
+        for (const [ref, head] of remoteHeads) fetchedHeads.set(ref, head);
+        return "";
+      }
+      if (command === "rev-list") {
+        const ref = args[2]?.replace("HEAD..refs/remotes/", "") ?? "";
+        return String(fetchedHeads.get(ref) ?? 0);
+      }
+      if (command === "merge") {
+        mergeCalls += 1;
+        return "";
+      }
+      throw new Error(`Unexpected git command: ${args.join(" ")}`);
+    };
+
+    const signal = new AbortController().signal;
+    const refreshRepository = createRepositoryRefreshCoordinator(runGit, { now: () => now });
+    const trackingCache = createSourceTrackingCache({ ttlMs: POLL_CACHE_TTL_MS, now: () => now });
+
+    await expect(
+      inspectWorkspaceFreshness("/repo", "/repo/wt-1", {
+        signal,
+        refreshRepository,
+        runGit,
+        trackingCache,
+      }),
+    ).resolves.toEqual({ kind: "behind", remoteRef: "origin/main", behindBy: 1 });
+    expect(fetchCalls).toBe(1);
+    expect(symbolicRefCalls).toBe(1);
+
+    // Advance upstream on main and switch upstream branch within the poll TTL.
+    remoteHeads.set("origin/main", 2);
+    currentBranch = "release";
+
+    // A regular poll within TTL reuses both caches and still sees the old state.
+    await expect(
+      inspectWorkspaceFreshness("/repo", "/repo/wt-1", {
+        signal,
+        refreshRepository,
+        runGit,
+        trackingCache,
+      }),
+    ).resolves.toEqual({ kind: "behind", remoteRef: "origin/main", behindBy: 1 });
+    expect(fetchCalls).toBe(1);
+    expect(symbolicRefCalls).toBe(1);
+
+    // Explicit recheck bypasses both caches without fast-forwarding.
+    await expect(
+      inspectWorkspaceFreshness("/repo", "/repo/wt-1", {
+        signal,
+        refreshRepository,
+        runGit,
+        trackingCache,
+        recheck: true,
+      }),
+    ).resolves.toEqual({ kind: "behind", remoteRef: "origin/release", behindBy: 3 });
+    expect(fetchCalls).toBe(2);
+    expect(symbolicRefCalls).toBe(2);
+    expect(mergeCalls).toBe(0);
+
+    // New upstream commit on the current upstream is also picked up on explicit recheck.
+    remoteHeads.set("origin/release", 4);
+    await expect(
+      inspectWorkspaceFreshness("/repo", "/repo/wt-1", {
+        signal,
+        refreshRepository,
+        runGit,
+        trackingCache,
+        recheck: true,
+      }),
+    ).resolves.toEqual({ kind: "behind", remoteRef: "origin/release", behindBy: 4 });
+    expect(fetchCalls).toBe(3);
+    expect(mergeCalls).toBe(0);
+  });
+
+  test("explicit recheck retries after a cached poll failure within TTL without fast-forwarding", async () => {
+    const now = 5_000;
+    let fetchCalls = 0;
+    let shouldFailFetch = true;
+    let mergeCalls = 0;
+
+    const runGit = async (_cwd: string, args: readonly string[]) => {
+      const [command] = args;
+      if (command === "symbolic-ref") return "main";
+      if (command === "config" && args[2] === "branch.main.remote") return "origin";
+      if (command === "config" && args[2] === "branch.main.merge") return "refs/heads/main";
+      if (command === "fetch") {
+        fetchCalls += 1;
+        if (shouldFailFetch) throw new Error("network unavailable");
+        return "";
+      }
+      if (command === "rev-list") return "2";
+      if (command === "merge") {
+        mergeCalls += 1;
+        return "";
+      }
+      throw new Error(`Unexpected git command: ${args.join(" ")}`);
+    };
+
+    const signal = new AbortController().signal;
+    const refreshRepository = createRepositoryRefreshCoordinator(runGit, { now: () => now });
+    const trackingCache = createSourceTrackingCache({ ttlMs: POLL_CACHE_TTL_MS, now: () => now });
+
+    await expect(
+      inspectWorkspaceFreshness("/repo", "/repo/wt-1", {
+        signal,
+        refreshRepository,
+        runGit,
+        trackingCache,
+      }),
+    ).resolves.toEqual({ kind: "unavailable" });
+    expect(fetchCalls).toBe(1);
+
+    // Normal poll inside TTL reuses cached failure.
+    shouldFailFetch = false;
+    await expect(
+      inspectWorkspaceFreshness("/repo", "/repo/wt-1", {
+        signal,
+        refreshRepository,
+        runGit,
+        trackingCache,
+      }),
+    ).resolves.toEqual({ kind: "unavailable" });
+    expect(fetchCalls).toBe(1);
+
+    // Explicit recheck bypasses cached failure, recovers, and updates the cache.
+    await expect(
+      inspectWorkspaceFreshness("/repo", "/repo/wt-1", {
+        signal,
+        refreshRepository,
+        runGit,
+        trackingCache,
+        recheck: true,
+      }),
+    ).resolves.toEqual({ kind: "behind", remoteRef: "origin/main", behindBy: 2 });
+    expect(fetchCalls).toBe(2);
+    expect(mergeCalls).toBe(0);
+
+    await expect(
+      inspectWorkspaceFreshness("/repo", "/repo/wt-1", {
+        signal,
+        refreshRepository,
+        runGit,
+        trackingCache,
+      }),
+    ).resolves.toEqual({ kind: "behind", remoteRef: "origin/main", behindBy: 2 });
+    expect(fetchCalls).toBe(2);
+  });
+
+  test("server plugin stop followed by a fresh contribution handles freshness checks normally", async () => {
+    const { root, source } = await createStaleRepository();
+    const worktree = join(root, "wt-1");
+    git(source, "worktree", "add", "-b", "feature/recheck", worktree, "main");
+
+    let firstHandler:
+      | ((input: {
+          projectRootPath: string;
+          workspaceDirectory: string;
+          recheck?: boolean;
+        }) => Promise<unknown>)
+      | undefined;
+    let secondHandler: typeof firstHandler;
+
+    const cleanup1 = contributeServer({
+      handle(contract: unknown, handler: unknown) {
+        if (contract === workspaceFreshness) firstHandler = handler as typeof firstHandler;
+      },
+      before() {},
+    } as unknown as PluginServerContext);
+    cleanup1();
+
+    const cleanup2 = contributeServer({
+      handle(contract: unknown, handler: unknown) {
+        if (contract === workspaceFreshness) secondHandler = handler as typeof secondHandler;
+      },
+      before() {},
+    } as unknown as PluginServerContext);
+
+    await expect(
+      firstHandler?.({ projectRootPath: source, workspaceDirectory: worktree }),
+    ).rejects.toThrow();
+    await expect(
+      secondHandler?.({ projectRootPath: source, workspaceDirectory: worktree, recheck: true }),
+    ).resolves.toEqual({ kind: "behind", remoteRef: "origin/main", behindBy: 1 });
+
+    cleanup2();
   });
 });

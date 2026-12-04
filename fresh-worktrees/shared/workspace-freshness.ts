@@ -6,6 +6,7 @@ export const workspaceFreshness = defineRpc({
   input: z.object({
     projectRootPath: z.string().min(1),
     workspaceDirectory: z.string().min(1),
+    recheck: z.boolean().optional(),
   }),
   output: z.discriminatedUnion("kind", [
     z.object({

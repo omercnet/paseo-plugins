@@ -184,7 +184,8 @@ export function createRepositoryRefreshCoordinator(
       }
     }
 
-    const targetKey = `${cwd}\0${remote}\0${localBranch ?? ""}\0${upstream ?? ""}`;
+    const fetchMode = maxAgeMs !== undefined && maxAgeMs > 0 ? "cached" : "fresh";
+    const targetKey = `${cwd}\0${remote}\0${localBranch ?? ""}\0${upstream ?? ""}\0${fetchMode}`;
     const signalRefreshes = inFlight.get(signal) ?? new Map();
     inFlight.set(signal, signalRefreshes);
     const existingRefresh = signalRefreshes.get(targetKey);
