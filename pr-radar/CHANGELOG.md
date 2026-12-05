@@ -6,6 +6,14 @@
 
 * Migrate PR Radar to Paseo 0.8 runtime entries.
 
+## [3.5.3](https://github.com/omercnet/paseo-plugins/compare/pr-radar-v3.5.2...pr-radar-v3.5.3) (2026-12-05)
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.19.0-beta.1 ([#733](https://github.com/omercnet/paseo-plugins/issues/733)) ([f5b80f2](https://github.com/omercnet/paseo-plugins/commit/f5b80f220951b49f2429bd51e2fd80d74d91c536))
+* **pr-radar:** support Windows daemon hosts ([#726](https://github.com/omercnet/paseo-plugins/issues/726)) ([@jamesc-bayze](https://github.com/jamesc-bayze)) ([c5b9292](https://github.com/omercnet/paseo-plugins/commit/c5b92922b9f6064a36bfadc45fbd32571ee1f402))
+
 ## [3.5.2](https://github.com/omercnet/paseo-plugins/compare/pr-radar-v3.5.1...pr-radar-v3.5.2) (2026-12-01)
 
 
