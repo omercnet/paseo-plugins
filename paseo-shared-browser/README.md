@@ -162,7 +162,22 @@ Agents can read and act on the page without screenshots:
   entries and network requests (method, URL, status, timing; never headers or bodies). `kind`
   filters (`errors` returns only failures); `sinceId` with the returned `latestId` reads only
   new entries. Capture starts when the tab is first attached, so requests made by a page that
-  loaded earlier are not recorded. Each tab keeps its last 1,000 entries.
+  loaded earlier are not recorded. Each tab keeps its last 1,000 entries. `requestId` reads one
+  request.
+- `includeBodies` on `shared_browser_logs` adds the request and response bodies of finished
+  network requests. A text body up to the **Inline body limit** setting (50,000 bytes by default,
+  at most 1,000,000; 1,000,000 bytes per call in total) is returned in the result. A larger body,
+  and every binary body, is written to a file instead: the entry carries `requestBodyFile` or
+  `responseBodyFile` (an absolute path) and the size in bytes, and the agent reads the file with
+  its own tools. Files live under `plugin-data/shared-browser/bodies/` in the Paseo home, readable
+  only by the Paseo user, with no size limit beyond what the browser still holds for a request.
+  They are deleted when the workspace's browser session ends (or its tab closes), and any left by
+  a crashed supervisor are removed when the next one starts. A body the browser no longer holds is
+  reported as `bodyUnavailable`. Settings, under Shared Browser, has **Allow network body
+  capture** (off by default); until it is on, `includeBodies` does not exist on agents' tools.
+  The limit is set there too and agents cannot change it. Bodies can contain credentials and
+  personal data from any page in the shared browser, so enable it only when you want an agent to
+  see them. Changes apply to adapters started afterwards.
 - `shared_browser_click_ref` and `shared_browser_fill_ref` act on a snapshot ref. The ref is
   re-verified against the live element (role and name) and scrolled into view, then the click or
   text goes through the same trusted native input path as coordinate input. A stale ref or a

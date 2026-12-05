@@ -39,13 +39,18 @@ import {
 import { resolveBrowserRuntimeRoot } from "./server/runtime-path";
 import { listAllWorkspaces } from "./server/workspace-list";
 import {
+  type AgentAccess,
   accessFromState,
   agentAccessSettings,
   agentGetsBrowser,
   agentGetsBrowserAtOpen,
   DEFAULT_AGENT_ACCESS,
 } from "./shared/agent-access";
-import { EVALUATE_ENV } from "./shared/agent-inspect";
+import {
+  EVALUATE_ENV,
+  NETWORK_BODIES_ENV,
+  NETWORK_BODY_INLINE_BYTES_ENV,
+} from "./shared/agent-inspect";
 import {
   acquireControlRpc,
   applyDevicePresetRpc,
@@ -124,7 +129,7 @@ interface OptionalOpenFields {
 }
 
 /** The stdio server entry that runs the browser adapter for one ticket. */
-function browserMcpServer(ticket: string, evaluate: boolean) {
+function browserMcpServer(ticket: string, access: AgentAccess) {
   return {
     type: "stdio" as const,
     command: process.execPath,
@@ -132,7 +137,9 @@ function browserMcpServer(ticket: string, evaluate: boolean) {
     env: {
       PASEO_HOME: paseoHome(),
       [TICKET_ENV]: ticket,
-      [EVALUATE_ENV]: evaluate ? "1" : "0",
+      [EVALUATE_ENV]: access.evaluate ? "1" : "0",
+      [NETWORK_BODIES_ENV]: access.networkBodies ? "1" : "0",
+      [NETWORK_BODY_INLINE_BYTES_ENV]: String(access.networkBodyInlineBytes),
       ELECTRON_RUN_AS_NODE: "1",
     },
   };
@@ -222,7 +229,7 @@ export default function contribute(server: PluginServerContext) {
         ...request.config,
         mcpServers: {
           ...request.config.mcpServers,
-          [MCP_SERVER_ID]: browserMcpServer(ticket, access.evaluate),
+          [MCP_SERVER_ID]: browserMcpServer(ticket, access),
         },
       },
     };
@@ -291,7 +298,10 @@ export default function contribute(server: PluginServerContext) {
     }
     return {
       ...request,
-      mcpServers: { ...mcpServers, [MCP_SERVER_ID]: browserMcpServer(ticket, access.evaluate) },
+      mcpServers: {
+        ...mcpServers,
+        [MCP_SERVER_ID]: browserMcpServer(ticket, access),
+      },
     } as PluginSessionOpenRequest;
   };
 

@@ -802,9 +802,15 @@ export class AgentBrowserRuntime {
     return this.inspector.snapshot(await this.requirePage(), options);
   }
 
-  /** Buffered console, exception and network activity. Reads no page state. */
-  logs(query: LogsInput): LogsResult {
-    return this.inspector.logs(query);
+  /** Buffered console, exception and network activity; bodies are read from the page only on request. */
+  async logs(query: LogsInput, bodyDirectory: string): Promise<LogsResult> {
+    const result = this.inspector.logs(query);
+    return query.includeBodies
+      ? this.inspector.withBodies(await this.requirePage(), result, {
+          inlineBytes: query.bodyInlineBytes,
+          directory: bodyDirectory,
+        })
+      : result;
   }
 
   /** Confirm a snapshot ref still names its element and return a clickable viewport point. */

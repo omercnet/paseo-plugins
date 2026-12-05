@@ -5,14 +5,14 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { build } from "esbuild";
 import { expect, it, vi } from "vitest";
-import { EVALUATE_ENV } from "../shared/agent-inspect";
+import { EVALUATE_ENV, NETWORK_BODIES_ENV } from "../shared/agent-inspect";
 import { withInspectBrowser } from "./agent-inspect-fixture";
 
 vi.setConfig({ testTimeout: 60_000 });
 
 async function withAdapter(
   browser: { home: string; ticket: string },
-  evaluate: "0" | "1",
+  flags: { evaluate: "0" | "1"; networkBodies: "0" | "1" },
   run: (client: Client) => Promise<void>,
 ) {
   const outdir = await mkdtemp(join(tmpdir(), "shared-browser-mcp-bundle-"));
@@ -33,7 +33,8 @@ async function withAdapter(
       env: {
         PASEO_HOME: browser.home,
         PASEO_SHARED_BROWSER_TICKET: browser.ticket,
-        [EVALUATE_ENV]: evaluate,
+        [EVALUATE_ENV]: flags.evaluate,
+        [NETWORK_BODIES_ENV]: flags.networkBodies,
       },
     });
     const client = new Client({ name: "inspect-smoke", version: "0.0.0" });
@@ -48,10 +49,13 @@ async function withAdapter(
   }
 }
 
-it("exposes the inspection tools over MCP and hides evaluate when disabled", () =>
+it("exposes the inspection tools over MCP and hides evaluate and body capture when disabled", () =>
   withInspectBrowser(async (browser) => {
-    await withAdapter(browser, "0", async (client) => {
-      const names = (await client.listTools()).tools.map((tool) => tool.name);
+    await withAdapter(browser, { evaluate: "0", networkBodies: "0" }, async (client) => {
+      const { tools } = await client.listTools();
+      const names = tools.map((tool) => tool.name);
+      const logsTool = tools.find((tool) => tool.name === "shared_browser_logs");
+      expect(Object.keys(logsTool?.inputSchema.properties ?? {})).not.toContain("includeBodies");
       expect(names).toEqual(
         expect.arrayContaining([
           "shared_browser_snapshot",
@@ -62,9 +66,14 @@ it("exposes the inspection tools over MCP and hides evaluate when disabled", () 
       );
       expect(names).not.toContain("shared_browser_evaluate");
     });
-    await withAdapter(browser, "1", async (client) => {
-      const names = (await client.listTools()).tools.map((tool) => tool.name);
+    await withAdapter(browser, { evaluate: "1", networkBodies: "1" }, async (client) => {
+      const { tools } = await client.listTools();
+      const names = tools.map((tool) => tool.name);
       expect(names).toContain("shared_browser_evaluate");
+      const logsTool = tools.find((tool) => tool.name === "shared_browser_logs");
+      const logsProperties = Object.keys(logsTool?.inputSchema.properties ?? {});
+      expect(logsProperties).toContain("includeBodies");
+      expect(logsProperties).not.toContain("bodyInlineBytes");
 
       await vi.waitFor(async () => {
         const status = await client.callTool({ name: "shared_browser_status", arguments: {} });

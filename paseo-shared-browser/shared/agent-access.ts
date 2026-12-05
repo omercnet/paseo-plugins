@@ -13,6 +13,7 @@
  */
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
+import { DEFAULT_BODY_INLINE_BYTES, MAX_BODY_INLINE_BYTES } from "./agent-inspect";
 
 export const AGENT_ACCESS_MODES = ["all", "listed"] as const;
 export type AgentAccessMode = (typeof AGENT_ACCESS_MODES)[number];
@@ -29,6 +30,15 @@ export const agentAccessSchema = z.object({
   labels: entries,
   /** Whether agents get shared_browser_evaluate (arbitrary page script). Applies to adapters started after a change. */
   evaluate: z.boolean().default(true),
+  /** Whether agents can read request and response bodies through shared_browser_logs. Applies to adapters started after a change. */
+  networkBodies: z.boolean().default(false),
+  /** Bodies larger than this many bytes are saved to a file the agent is pointed at. Applies to adapters started after a change. */
+  networkBodyInlineBytes: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_BODY_INLINE_BYTES)
+    .default(DEFAULT_BODY_INLINE_BYTES),
 });
 
 export type AgentAccess = z.output<typeof agentAccessSchema>;
@@ -48,6 +58,8 @@ export const DEFAULT_AGENT_ACCESS: AgentAccess = {
   projects: [],
   labels: [],
   evaluate: true,
+  networkBodies: false,
+  networkBodyInlineBytes: DEFAULT_BODY_INLINE_BYTES,
 };
 
 export function accessFromState(
@@ -241,4 +253,18 @@ export function parseEntries(text: string): { entries: string[]; error: string |
     };
   }
   return { entries, error: null };
+}
+
+/** The byte limit typed in the settings screen: whole bytes from 0 to the shared maximum. */
+export function parseBodyInlineBytes(
+  text: string,
+): { bytes: number; error: null } | { bytes: null; error: string } {
+  const typed = text.trim();
+  const bytes = Number(typed);
+  if (!/^\d+$/.test(typed) || bytes > MAX_BODY_INLINE_BYTES)
+    return {
+      bytes: null,
+      error: `Enter a whole number of bytes from 0 to ${MAX_BODY_INLINE_BYTES}.`,
+    };
+  return { bytes, error: null };
 }

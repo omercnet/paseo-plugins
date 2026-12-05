@@ -9,6 +9,8 @@ import {
   evaluateInputSchema,
   fillRefInputSchema,
   logsInputSchema,
+  NETWORK_BODIES_ENV,
+  NETWORK_BODY_INLINE_BYTES_ENV,
   snapshotInputSchema,
 } from "../shared/agent-inspect";
 import { browserTabIdSchema } from "../shared/browser";
@@ -298,15 +300,30 @@ async function main(): Promise<void> {
     },
   );
 
+  const bodiesAllowed = process.env[NETWORK_BODIES_ENV] === "1";
+  const bodyInlineBytes = logsInputSchema.shape.bodyInlineBytes.parse(
+    process.env[NETWORK_BODY_INLINE_BYTES_ENV] === undefined
+      ? undefined
+      : Number(process.env[NETWORK_BODY_INLINE_BYTES_ENV]),
+  );
+  const logsDescription =
+    "Read buffered page activity: console messages, uncaught exceptions, browser log entries and network requests (method, url, status, timing). kind=errors returns only failures. Use sinceId with the returned latestId to read only new entries, and requestId (from a network entry) to read one request. Network entries show their state at read time.";
   server.registerTool(
     "shared_browser_logs",
     {
-      description:
-        "Read buffered page activity: console messages, uncaught exceptions, browser log entries and network requests (method, url, status, timing; no headers or bodies). kind=errors returns only failures. Use sinceId with the returned latestId to read only new entries. Network entries show their state at read time.",
-      inputSchema: logsInputSchema,
+      description: bodiesAllowed
+        ? `${logsDescription} includeBodies=true adds the request and response bodies of finished network entries. A body of at most ${bodyInlineBytes} bytes is returned as requestBody/responseBody text. A larger body, and any binary body, is saved to a file instead: the entry then has requestBodyFile/responseBodyFile (an absolute path) and the body size in requestBodyBytes/responseBodyBytes, and you read the file with your file tools. The files are deleted when the browser session ends. Bodies can hold credentials and personal data, so narrow with requestId or urlContains first.`
+        : `${logsDescription} No headers or bodies.`,
+      inputSchema: bodiesAllowed
+        ? logsInputSchema.omit({ bodyInlineBytes: true })
+        : logsInputSchema.omit({ includeBodies: true, bodyInlineBytes: true }),
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    async (input) => textResult((await requestWith("logs", input)).result ?? null),
+    async (input) =>
+      textResult(
+        (await requestWith("logs", bodiesAllowed ? { ...input, bodyInlineBytes } : input)).result ??
+          null,
+      ),
   );
 
   server.registerTool(

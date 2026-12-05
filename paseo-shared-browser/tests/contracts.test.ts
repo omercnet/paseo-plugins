@@ -527,6 +527,8 @@ describe("agent access", () => {
         projects: [],
         labels: [],
         evaluate: true,
+        networkBodies: false,
+        networkBodyInlineBytes: 50_000,
       },
     }));
     const transformed = await hook({ request: request("anything") });
@@ -946,6 +948,8 @@ describe("agent access by provider, workspace and project at session open", () =
         projects: [],
         labels: [],
         evaluate: true,
+        networkBodies: false,
+        networkBodyInlineBytes: 50_000,
       },
     }));
     const request = open();

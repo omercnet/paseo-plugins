@@ -10,6 +10,7 @@ import {
   isAbsoluteDirectory,
   labelMatches,
   normalizeDirectory,
+  parseBodyInlineBytes,
   parseEntries,
   type WorkspaceRef,
   workspacesForDirectory,
@@ -31,6 +32,8 @@ const listed = (over: Partial<AgentAccess>): AgentAccess => ({
   projects: [],
   labels: [],
   evaluate: true,
+  networkBodies: false,
+  networkBodyInlineBytes: 50_000,
   ...over,
 });
 
@@ -199,6 +202,14 @@ describe("the setting", () => {
     const many = Array.from({ length: 201 }, (_, i) => `w${i}`).join(",");
     expect(parseEntries(many).error).toMatch(/200 entries/);
     expect(parseEntries(many.replace(",w200", "")).error).toBeNull();
+  });
+
+  it("accepts a typed inline body limit from 0 to 1,000,000 bytes and rejects anything else", () => {
+    expect(parseBodyInlineBytes(" 50000 ")).toEqual({ bytes: 50_000, error: null });
+    expect(parseBodyInlineBytes("0").bytes).toBe(0);
+    expect(parseBodyInlineBytes("1000000").bytes).toBe(1_000_000);
+    for (const typed of ["", "1000001", "-1", "1.5", "5kb"])
+      expect(parseBodyInlineBytes(typed).error).toMatch(/whole number of bytes/);
   });
 });
 

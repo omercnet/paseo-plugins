@@ -7,6 +7,14 @@ import { z } from "zod";
 /** "0" removes the evaluate tool from an agent's browser adapter; anything else keeps it. */
 export const EVALUATE_ENV = "PASEO_SHARED_BROWSER_EVALUATE";
 
+/** "1" lets the logs tool return request and response bodies; anything else removes that option. */
+export const NETWORK_BODIES_ENV = "PASEO_SHARED_BROWSER_NETWORK_BODIES";
+
+/** The byte size above which a body goes to a file instead of the tool result. Set by the user, fixed per adapter. */
+export const NETWORK_BODY_INLINE_BYTES_ENV = "PASEO_SHARED_BROWSER_NETWORK_BODY_INLINE_BYTES";
+export const DEFAULT_BODY_INLINE_BYTES = 50_000;
+export const MAX_BODY_INLINE_BYTES = 1_000_000;
+
 export const SNAPSHOT_DEFAULT_MAX_CHARS = 30_000;
 export const SNAPSHOT_MAX_CHARS = 100_000;
 export const LOGS_DEFAULT_LIMIT = 100;
@@ -32,6 +40,14 @@ export const logsInputSchema = z.object({
   sinceId: z.number().int().nonnegative().default(0),
   limit: z.number().int().min(1).max(LOGS_MAX_LIMIT).default(LOGS_DEFAULT_LIMIT),
   urlContains: z.string().min(1).max(200).optional(),
+  requestId: z.string().min(1).max(100).optional(),
+  includeBodies: z.boolean().default(false),
+  bodyInlineBytes: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_BODY_INLINE_BYTES)
+    .default(DEFAULT_BODY_INLINE_BYTES),
 });
 export type LogsInput = z.output<typeof logsInputSchema>;
 

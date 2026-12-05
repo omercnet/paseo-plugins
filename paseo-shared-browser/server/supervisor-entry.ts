@@ -1,7 +1,8 @@
-import { createRuntimeOwner } from "./runtime-owner";
+import { createRuntimeOwner, removeSavedBodies } from "./runtime-owner";
 import { runStandaloneSupervisor } from "./supervisor";
 
-void createRuntimeOwner()
+void removeSavedBodies()
+  .then(() => createRuntimeOwner())
   .then(runStandaloneSupervisor)
   .catch((error: unknown) => {
     console.error(error);

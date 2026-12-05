@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import type { JsonValue } from "../server/runtime-protocol";
 import { withInspectBrowser } from "./agent-inspect-fixture";
@@ -52,6 +53,34 @@ it("snapshots, logs, evaluates and acts on refs through the real supervisor", ()
     expect((consoleOnly.entries as Obj[]).some((e) => e.text === "fixture loaded {ok: true}")).toBe(
       true,
     );
+
+    await vi.waitFor(async () => {
+      const withBodies = obj(
+        obj(
+          await agent.request("logs", {
+            kind: "network",
+            urlContains: "/missing",
+            includeBodies: true,
+          }),
+        ).result,
+      );
+      expect(withBodies.entries).toMatchObject([{ status: 404, responseBody: "nope" }]);
+    });
+
+    const spilled = obj(
+      obj(
+        await agent.request("logs", {
+          kind: "network",
+          urlContains: "/missing",
+          includeBodies: true,
+          bodyInlineBytes: 0,
+        }),
+      ).result,
+    );
+    const [entry] = spilled.entries as Obj[];
+    expect(entry).toMatchObject({ status: 404, responseBodyBytes: 4 });
+    expect(entry).not.toHaveProperty("responseBody");
+    expect(await readFile(String(entry?.responseBodyFile), "utf8")).toBe("nope");
 
     await agent.request("fill-ref", { ref: nameRef, text: "Ada" });
     await agent.request("click-ref", { ref: saveRef });

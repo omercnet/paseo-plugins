@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -58,6 +59,17 @@ interface RuntimeOwnerOptions {
 
 function paseoHome(): string {
   return process.env.PASEO_HOME ?? join(homedir(), ".paseo");
+}
+
+/**
+ * Bodies saved for agents belong to a live browser session. A supervisor starting up has no
+ * sessions yet, so whatever is here outlived the supervisor that wrote it.
+ */
+export async function removeSavedBodies(): Promise<void> {
+  await rm(join(paseoHome(), "plugin-data", "shared-browser", "bodies"), {
+    recursive: true,
+    force: true,
+  });
 }
 
 /** Retain omission for legacy/native held-key inference; reject malformed explicit masks. */
@@ -122,6 +134,7 @@ export async function createRuntimeOwner(
   const home = paseoHome();
   const root = join(home, "plugin-data", "shared-browser");
   const runtimeRoot = resolveBrowserRuntimeRoot(home);
+  const bodiesRoot = join(root, "bodies");
   const ipcDirectory =
     process.platform === "win32"
       ? join(root, "ipc")
@@ -262,6 +275,7 @@ export async function createRuntimeOwner(
         owned.tabs.delete(targetId);
         if (!gone) throw new CdpUnknownOutcomeError("Browser tab close could not be confirmed");
         owned.tabOrder = owned.tabOrder.filter((id) => id !== targetId);
+        await rm(join(bodiesRoot, owned.runtimeId, targetId), { recursive: true, force: true });
         return null;
       }
       const targetId = typeof data.targetId === "string" ? data.targetId : null;
@@ -330,7 +344,12 @@ export async function createRuntimeOwner(
         case "inspect.snapshot":
           return toJson(await runtime.snapshot(snapshotInputSchema.parse(data)));
         case "inspect.logs":
-          return toJson(runtime.logs(logsInputSchema.parse(data)));
+          return toJson(
+            await runtime.logs(
+              logsInputSchema.parse(data),
+              join(bodiesRoot, owned.runtimeId, targetId ?? owned.rootTargetId),
+            ),
+          );
         case "inspect.resolve":
           return toJson(await runtime.resolveRef(elementRefSchema.parse(data.ref)));
         case "inspect.focus":
@@ -476,7 +495,10 @@ export async function createRuntimeOwner(
         );
         await owned.runtime.shutdown();
       } finally {
-        await owned.display?.stop();
+        await Promise.all([
+          rm(join(bodiesRoot, owned.runtimeId), { recursive: true, force: true }),
+          owned.display?.stop(),
+        ]);
       }
     },
   };

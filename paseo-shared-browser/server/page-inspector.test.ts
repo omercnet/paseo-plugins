@@ -1,5 +1,8 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { logsInputSchema, snapshotInputSchema } from "../shared/agent-inspect";
 import type { CdpSession } from "./cdp";
 import { PageInspector, RefError } from "./page-inspector";
@@ -219,6 +222,133 @@ describe("PageInspector.logs", () => {
     const inspector = new PageInspector();
     await inspector.bind(fake.page);
     expect(inspector.logs(logsInputSchema.parse({})).captureError).toMatch(/denied/);
+  });
+});
+
+describe("PageInspector.withBodies", () => {
+  function finished(
+    emit: (event: string, payload: unknown) => boolean,
+    requestId: string,
+    method: string,
+    status: number,
+  ) {
+    emit("Network.requestWillBeSent", {
+      requestId,
+      timestamp: 1,
+      request: { url: `http://x/${requestId}`, method },
+    });
+    emit("Network.responseReceived", { requestId, response: { status, mimeType: "text/plain" } });
+    emit("Network.loadingFinished", { requestId, timestamp: 2 });
+  }
+
+  let directory: string;
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "page-inspector-bodies-"));
+  });
+  afterEach(() => rm(directory, { recursive: true, force: true }));
+
+  it("returns small text bodies in place and saves larger and binary ones to files", async () => {
+    const bodies: Record<string, { body: string; base64Encoded: boolean } | Error> = {
+      text: { body: "hello", base64Encoded: false },
+      large: { body: "twenty bytes of text", base64Encoded: false },
+      image: { body: "AAAA", base64Encoded: true },
+      encodedText: { body: "bm9wZQ==", base64Encoded: true },
+      evicted: new Error("No resource with given identifier found"),
+    };
+    const { page, emit } = fakePage({
+      "Network.getResponseBody": ({ requestId }) => {
+        const found = bodies[String(requestId)];
+        if (found instanceof Error) throw found;
+        return found;
+      },
+      "Network.getRequestPostData": ({ requestId }) => {
+        if (requestId === "text") return { postData: "a=1" };
+        if (requestId === "large") return { postData: "payload that is over ten bytes" };
+        throw new Error("No post data available for the request");
+      },
+    });
+    const inspector = new PageInspector();
+    await inspector.bind(page);
+    finished(emit, "text", "POST", 200);
+    finished(emit, "large", "POST", 200);
+    finished(emit, "image", "GET", 200);
+    finished(emit, "encodedText", "GET", 200);
+    finished(emit, "evicted", "GET", 200);
+    finished(emit, "moved", "GET", 307);
+    emit("Network.requestWillBeSent", {
+      requestId: "inflight",
+      timestamp: 3,
+      request: { url: "http://x/inflight", method: "GET" },
+    });
+
+    const { entries } = await inspector.withBodies(
+      page,
+      inspector.logs(logsInputSchema.parse({})),
+      {
+        inlineBytes: 10,
+        directory,
+      },
+    );
+    const byId = Object.fromEntries(entries.map((entry) => [entry.requestId, entry]));
+    expect(byId.text).toMatchObject({ requestBody: "a=1", responseBody: "hello" });
+
+    const large = byId.large;
+    expect(large?.responseBody).toBeUndefined();
+    expect(large).toMatchObject({
+      requestBodyFile: join(directory, "large.request"),
+      requestBodyBytes: 30,
+      responseBodyFile: join(directory, "large.response"),
+      responseBodyBytes: 20,
+    });
+    expect(await readFile(join(directory, "large.response"), "utf8")).toBe("twenty bytes of text");
+    expect(await readFile(join(directory, "large.request"), "utf8")).toBe(
+      "payload that is over ten bytes",
+    );
+
+    expect(byId.image?.responseBodyBytes).toBe(3);
+    expect(await readFile(String(byId.image?.responseBodyFile))).toEqual(Buffer.alloc(3));
+    expect(byId.encodedText?.responseBody).toBe("nope");
+    expect(byId.evicted?.bodyUnavailable).toMatch(/No resource/);
+    expect(byId.moved).not.toHaveProperty("bodyUnavailable");
+    expect(byId.inflight).not.toHaveProperty("responseBody");
+  });
+
+  it("saves every body once the per-call inline budget is spent", async () => {
+    const { page, emit } = fakePage({
+      "Network.getResponseBody": () => ({ body: "x".repeat(400_000), base64Encoded: false }),
+    });
+    const inspector = new PageInspector();
+    await inspector.bind(page);
+    for (let index = 0; index < 4; index++) finished(emit, `r${index}`, "GET", 200);
+
+    const { entries } = await inspector.withBodies(
+      page,
+      inspector.logs(logsInputSchema.parse({})),
+      {
+        inlineBytes: 1_000_000,
+        directory,
+      },
+    );
+    expect(entries.map((entry) => entry.responseBody?.length)).toEqual([
+      400_000,
+      400_000,
+      undefined,
+      undefined,
+    ]);
+    expect(entries[3]).toMatchObject({
+      responseBodyFile: join(directory, "r3.response"),
+      responseBodyBytes: 400_000,
+    });
+  });
+
+  it("reads one request by id", async () => {
+    const { page, emit } = fakePage();
+    const inspector = new PageInspector();
+    await inspector.bind(page);
+    finished(emit, "a", "GET", 200);
+    finished(emit, "b", "GET", 200);
+    const only = inspector.logs(logsInputSchema.parse({ requestId: "b" }));
+    expect(only.entries.map((entry) => entry.requestId)).toEqual(["b"]);
   });
 });
 

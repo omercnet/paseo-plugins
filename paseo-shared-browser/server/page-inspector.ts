@@ -4,6 +4,8 @@
  * viewport coordinates, and bounded JS evaluation. Everything goes through the tab's CDP
  * session; nothing here grants authority (the policy layer owns leases and freshness).
  */
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   EVALUATE_RESULT_MAX_CHARS,
   type EvaluateInput,
@@ -18,8 +20,9 @@ const MAX_URL_CHARS = 500;
 const MAX_NAME_CHARS = 200;
 const MAX_VALUE_CHARS = 200;
 const MAX_TREE_DEPTH = 120;
-const NETWORK_BUFFER_BYTES = 1_000_000;
-const NETWORK_RESOURCE_BYTES = 100_000;
+const NETWORK_BUFFER_BYTES = 50_000_000;
+const NETWORK_RESOURCE_BYTES = 10_000_000;
+const BODIES_INLINE_TOTAL_BYTES = 1_000_000;
 const SKIPPED_CONSOLE_TYPES = new Set([
   "clear",
   "startGroup",
@@ -104,6 +107,15 @@ export interface PageLogEntry {
   durationMs?: number;
   fromCache?: boolean;
   pending?: boolean;
+  requestBody?: string;
+  responseBody?: string;
+  /** Absolute path of a body saved to a file because it was over the inline limit or binary. */
+  requestBodyFile?: string;
+  responseBodyFile?: string;
+  requestBodyBytes?: number;
+  responseBodyBytes?: number;
+  /** Why a body could not be read (for example, the browser no longer holds it). */
+  bodyUnavailable?: string;
 }
 
 export interface LogsResult {
@@ -370,6 +382,7 @@ export class PageInspector {
     const wanted = this.entries.filter((entry) => {
       if (entry.id <= query.sinceId) return false;
       if (query.urlContains && !(entry.url ?? "").includes(query.urlContains)) return false;
+      if (query.requestId && entry.requestId !== query.requestId) return false;
       if (query.kind === "all") return true;
       if (query.kind === "console")
         return entry.kind === "console" || entry.kind === "exception" || entry.kind === "log";
@@ -382,6 +395,28 @@ export class PageInspector {
       dropped: this.dropped,
       ...(this.captureError ? { captureError: this.captureError } : {}),
     };
+  }
+
+  /**
+   * Attach request and response bodies to finished network entries. A text body within
+   * `inlineBytes` (and the per-call inline budget) is returned in place; anything larger, and
+   * every binary body, is written under `directory` and the entry carries its path instead.
+   */
+  async withBodies(
+    page: CdpSession,
+    result: LogsResult,
+    options: BodyOptions,
+  ): Promise<LogsResult> {
+    const budget = { bytes: BODIES_INLINE_TOTAL_BYTES };
+    const entries: PageLogEntry[] = [];
+    for (const entry of result.entries) {
+      entries.push(
+        hasReadableBody(entry)
+          ? { ...entry, ...(await readBodies(page, entry, options, budget)) }
+          : entry,
+      );
+    }
+    return { ...result, entries };
   }
 
   async snapshot(page: CdpSession, options: SnapshotInput): Promise<SnapshotResult> {
@@ -625,6 +660,86 @@ function isErrorEntry(entry: PageLogEntry): boolean {
   if (entry.kind === "log") return entry.level === "error";
   if (entry.kind === "network") return Boolean(entry.failed) || (entry.status ?? 0) >= 400;
   return false;
+}
+
+/** Redirect hops share their request id with the final response and have no body of their own. */
+function hasReadableBody(entry: PageLogEntry): boolean {
+  if (entry.kind !== "network" || !entry.requestId || entry.pending || entry.failed) return false;
+  const status = entry.status ?? 0;
+  return status < 300 || status >= 400;
+}
+
+export interface BodyOptions {
+  inlineBytes: number;
+  directory: string;
+}
+
+type BodyFields = Pick<
+  PageLogEntry,
+  | "requestBody"
+  | "responseBody"
+  | "requestBodyFile"
+  | "responseBodyFile"
+  | "requestBodyBytes"
+  | "responseBodyBytes"
+  | "bodyUnavailable"
+>;
+
+async function readBodies(
+  page: CdpSession,
+  entry: PageLogEntry,
+  options: BodyOptions,
+  budget: { bytes: number },
+): Promise<BodyFields> {
+  const requestId = String(entry.requestId);
+  const fields: BodyFields = {};
+  const place = async (side: "request" | "response", content: string | Buffer) => {
+    const bytes = typeof content === "string" ? Buffer.byteLength(content) : content.length;
+    if (typeof content === "string" && bytes <= Math.min(options.inlineBytes, budget.bytes)) {
+      budget.bytes -= bytes;
+      fields[`${side}Body`] = content;
+      return;
+    }
+    const path = join(options.directory, `${requestId.replace(/[^\w.-]/g, "_")}.${side}`);
+    await mkdir(options.directory, { recursive: true, mode: 0o700 });
+    await writeFile(path, content, { mode: 0o600 });
+    fields[`${side}BodyFile`] = path;
+    fields[`${side}BodyBytes`] = bytes;
+  };
+  try {
+    if (entry.method !== "GET" && entry.method !== "HEAD") {
+      // CDP rejects when a request carried no payload, which is the normal case here.
+      const postData = await page
+        .send<{ postData: string }>("Network.getRequestPostData", { requestId })
+        .then(
+          (reply) => reply.postData,
+          () => null,
+        );
+      if (postData !== null) await place("request", postData);
+    }
+    const { body, base64Encoded } = await page.send<{ body: string; base64Encoded: boolean }>(
+      "Network.getResponseBody",
+      { requestId },
+    );
+    if (!base64Encoded) await place("response", body);
+    else {
+      const bytes = Buffer.from(body, "base64");
+      await place("response", decodeUtf8Text(bytes) ?? bytes);
+    }
+  } catch (error) {
+    fields.bodyUnavailable = describe(error);
+  }
+  return fields;
+}
+
+/** Chromium reports a response without a text Content-Type as base64 even when it is text. */
+function decodeUtf8Text(bytes: Uint8Array): string | null {
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return text.includes("\0") ? null : text;
+  } catch {
+    return null;
+  }
 }
 
 function describe(error: unknown): string {
