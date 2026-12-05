@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   type AgentBrowserOperation,
   type BridgeLease,
@@ -31,6 +32,17 @@ export interface SupervisorClientOptions {
   bridgeId: string;
   paths?: SupervisorPaths;
   takeover?: boolean;
+  /** Starts a supervisor when none is reachable, on the first connect and after the supervisor has died. */
+  launch?: () => Promise<void>;
+}
+
+const LAUNCH_CONNECT_ATTEMPTS = 50;
+const LAUNCH_CONNECT_INTERVAL_MS = 100;
+
+/** No supervisor is listening: the endpoint file or its socket is gone, or nothing accepts on it. */
+function isSupervisorMissing(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "ENOENT" || code === "ECONNREFUSED";
 }
 
 export class SupervisorClient {
@@ -44,6 +56,7 @@ export class SupervisorClient {
   private heartbeatInFlight: Promise<void> | null = null;
   private receiveBuffer = "";
   private readonly takeover: boolean;
+  private readonly launch: (() => Promise<void>) | undefined;
   private reconnecting: Promise<BridgeLease> | null = null;
   private lease: BridgeLease | null = null;
   private closed = false;
@@ -52,13 +65,14 @@ export class SupervisorClient {
     this.bridgeId = options.bridgeId;
     this.paths = options.paths ?? resolveSupervisorPaths();
     this.takeover = options.takeover === true;
+    this.launch = options.launch;
   }
 
   async connect(): Promise<BridgeLease> {
     if (this.socket && !this.socket.destroyed && this.lease) return this.lease;
     if (!this.reconnecting) {
       this.closed = false;
-      this.reconnecting = this.connectOnce();
+      this.reconnecting = this.connectLaunching();
     }
     try {
       return await this.reconnecting;
@@ -71,6 +85,25 @@ export class SupervisorClient {
     } finally {
       this.reconnecting = null;
     }
+  }
+
+  private async connectLaunching(): Promise<BridgeLease> {
+    try {
+      return await this.connectOnce();
+    } catch (error) {
+      if (!this.launch || !isSupervisorMissing(error)) throw error;
+    }
+    await this.launch();
+    let lastError: unknown;
+    for (let attempt = 0; attempt < LAUNCH_CONNECT_ATTEMPTS; attempt += 1) {
+      await sleep(LAUNCH_CONNECT_INTERVAL_MS);
+      try {
+        return await this.connectOnce();
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError;
   }
 
   private async connectOnce(): Promise<BridgeLease> {
