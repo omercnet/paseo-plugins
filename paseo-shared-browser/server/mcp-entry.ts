@@ -3,9 +3,17 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import {
+  clickRefInputSchema,
+  EVALUATE_ENV,
+  evaluateInputSchema,
+  fillRefInputSchema,
+  logsInputSchema,
+  snapshotInputSchema,
+} from "../shared/agent-inspect";
 import { browserTabIdSchema } from "../shared/browser";
 import { MAX_AGENT_VIEWPORT as MAX_VIEWPORT, MIN_VIEWPORT } from "../shared/viewport-limits";
-import type { JsonValue } from "./runtime-protocol";
+import type { AgentBrowserOperation, JsonValue } from "./runtime-protocol";
 import { resolveSupervisorPaths } from "./supervisor";
 import { AgentSupervisorClient } from "./supervisor-client";
 
@@ -116,7 +124,7 @@ async function main(): Promise<void> {
       const frame = data.frame;
       const content: Array<
         { type: "text"; text: string } | { type: "image"; data: string; mimeType: string }
-      > = [{ type: "text", text: JSON.stringify(data.state, null, 2) }];
+      > = [{ type: "text", text: JSON.stringify(data.state ?? null, null, 2) }];
       if (frame && typeof frame === "object" && !Array.isArray(frame)) {
         const image = frame as Record<string, JsonValue>;
         if (typeof image.dataBase64 === "string" && typeof image.mimeType === "string")
@@ -266,6 +274,90 @@ async function main(): Promise<void> {
         }),
       ),
   );
+
+  const requestWith = async (operation: AgentBrowserOperation, input: object) =>
+    asObject(await client.request(operation, input as unknown as JsonValue));
+
+  server.registerTool(
+    "shared_browser_snapshot",
+    {
+      description:
+        "Read the page as an accessibility tree (roles, names, values, states) without a screenshot. Interactive elements carry [ref=eN] handles for click_ref and fill_ref. Refs stay valid until the document navigates. Pass ref to scope to a subtree, interactiveOnly for a compact action list. Cross-origin iframes are not included.",
+      inputSchema: snapshotInputSchema,
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (input) => {
+      const data = await requestWith("snapshot", input);
+      const snapshot = asObject(data.result ?? null);
+      return {
+        content: [
+          { type: "text" as const, text: JSON.stringify(data.state ?? null, null, 2) },
+          { type: "text" as const, text: String(snapshot.text ?? "") },
+        ],
+      };
+    },
+  );
+
+  server.registerTool(
+    "shared_browser_logs",
+    {
+      description:
+        "Read buffered page activity: console messages, uncaught exceptions, browser log entries and network requests (method, url, status, timing; no headers or bodies). kind=errors returns only failures. Use sinceId with the returned latestId to read only new entries. Network entries show their state at read time.",
+      inputSchema: logsInputSchema,
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (input) => textResult((await requestWith("logs", input)).result ?? null),
+  );
+
+  server.registerTool(
+    "shared_browser_click_ref",
+    {
+      description:
+        "Click the element with a ref from the latest snapshot. Requires browser control. Fails if the ref is stale or the page navigated; take a new snapshot then.",
+      inputSchema: clickRefInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async (input) => textResult(await requestWith("click-ref", input)),
+  );
+
+  server.registerTool(
+    "shared_browser_fill_ref",
+    {
+      description:
+        "Replace the contents of the text field with a ref from the latest snapshot. Set submit to press Enter afterwards. Requires browser control.",
+      inputSchema: fillRefInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async (input) => textResult(await requestWith("fill-ref", input)),
+  );
+
+  if (process.env[EVALUATE_ENV] !== "0") {
+    server.registerTool(
+      "shared_browser_evaluate",
+      {
+        description:
+          "Evaluate a JavaScript expression in the page's main frame and return the result as text. Awaits promises by default. Can change the page, so it requires browser control and takes a new observation afterwards.",
+        inputSchema: evaluateInputSchema,
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+      },
+      async (input) => {
+        const data = await requestWith("evaluate", input);
+        const evaluated = asObject(data.result ?? null);
+        return {
+          isError: evaluated.ok !== true,
+          content: [
+            { type: "text" as const, text: JSON.stringify(data.state ?? null, null, 2) },
+            {
+              type: "text" as const,
+              text: `${evaluated.ok === true ? "" : "Exception: "}${String(evaluated.text ?? "")}${
+                evaluated.truncated === true ? "\n[result truncated]" : ""
+              }`,
+            },
+          ],
+        };
+      },
+    );
+  }
 
   const transport = new StdioServerTransport();
   process.once("exit", () => client.disconnect());

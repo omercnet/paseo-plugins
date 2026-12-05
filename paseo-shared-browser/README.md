@@ -145,10 +145,34 @@ launch it.
 The injected MCP server exposes `shared_browser_status`, `shared_browser_capture`,
 `shared_browser_acquire_control`, `shared_browser_release_control`,
 `shared_browser_navigate`, `shared_browser_input`, `shared_browser_viewport`,
-`shared_browser_tabs`, `shared_browser_tab_open`, `shared_browser_tab_select`, and
-`shared_browser_tab_close`. It does not
-expose arbitrary CDP commands, JavaScript or page evaluation, browser profile access, or filesystem
-access.
+`shared_browser_tabs`, `shared_browser_tab_open`, `shared_browser_tab_select`,
+`shared_browser_tab_close`, and the page-inspection tools below. It does not
+expose arbitrary CDP commands, browser profile access, or filesystem access.
+
+#### Page inspection tools
+
+Agents can read and act on the page without screenshots:
+
+- `shared_browser_snapshot` returns the accessibility tree (roles, names, values, states, link
+  URLs) as text. Actionable elements and headings carry `[ref=eN]` handles. Refs stay stable across
+  snapshots of the same document, and are dropped when the main document navigates. Options:
+  `ref` scopes to a subtree, `interactiveOnly` lists only actionable elements, `maxChars` bounds
+  the output. Cross-origin iframes are not included.
+- `shared_browser_logs` returns buffered console messages, uncaught exceptions, browser log
+  entries and network requests (method, URL, status, timing; never headers or bodies). `kind`
+  filters (`errors` returns only failures); `sinceId` with the returned `latestId` reads only
+  new entries. Capture starts when the tab is first attached, so requests made by a page that
+  loaded earlier are not recorded. Each tab keeps its last 1,000 entries.
+- `shared_browser_click_ref` and `shared_browser_fill_ref` act on a snapshot ref. The ref is
+  re-verified against the live element (role and name) and scrolled into view, then the click or
+  text goes through the same trusted native input path as coordinate input. A stale ref or a
+  navigation since the last observation is rejected; take a new snapshot. Both require browser
+  control, like `shared_browser_input`, but not a prior capture.
+- `shared_browser_evaluate` runs a JavaScript expression in the page's main frame and returns the
+  result as text (80,000 character cap, 10 second default timeout, promises awaited). It can read
+  or change anything the page can, so it requires browser control and invalidates earlier
+  captures. Settings, under Shared Browser, has **Allow JavaScript evaluation** (on by default);
+  turning it off removes the tool from adapters started afterwards.
 
 Each adapter launch receives an opaque credential bound to its workspace. It cannot use that
 credential to operate another workspace's browser. Agent input follows human-priority control: an

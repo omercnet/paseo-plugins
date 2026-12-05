@@ -27,6 +27,8 @@ export const agentAccessSchema = z.object({
   workspaces: entries,
   projects: entries,
   labels: entries,
+  /** Whether agents get shared_browser_evaluate (arbitrary page script). Applies to adapters started after a change. */
+  evaluate: z.boolean().default(true),
 });
 
 export type AgentAccess = z.output<typeof agentAccessSchema>;
@@ -45,6 +47,7 @@ export const DEFAULT_AGENT_ACCESS: AgentAccess = {
   workspaces: [],
   projects: [],
   labels: [],
+  evaluate: true,
 };
 
 export function accessFromState(

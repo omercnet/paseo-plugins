@@ -21,6 +21,7 @@ import { readJpegFrameDimensions } from "./jpeg-frame";
 
 export { readJpegFrameDimensions as jpegDimensions } from "./jpeg-frame";
 
+import type { EvaluateInput, LogsInput, SnapshotInput } from "../shared/agent-inspect";
 import {
   type BrowserCursor,
   type BrowserGestureKeyEvent,
@@ -47,6 +48,13 @@ import {
   NAVIGATION_METADATA_TIMEOUT_MS,
 } from "./navigation-budget";
 import { waitForNavigationCommit } from "./navigation-commit";
+import {
+  type EvaluateResult,
+  type LogsResult,
+  PageInspector,
+  type ResolvedRef,
+  type SnapshotResult,
+} from "./page-inspector";
 import {
   type ProcessIdentity,
   probeProcess,
@@ -303,6 +311,7 @@ export class AgentBrowserRuntime {
   private heldOwner: CdpSession | null = null;
   private activeTouches = new Map<number, { x: number; y: number; id: number }>();
   private documentGeneration = 0;
+  private readonly inspector = new PageInspector();
   private liveInput: {
     id: string;
     page: CdpSession;
@@ -786,6 +795,29 @@ export class AgentBrowserRuntime {
       if (this.page !== page)
         throw new CdpUnavailableError("Browser page changed during navigation");
     };
+  }
+
+  /** Accessibility snapshot of the attached page. Refs stay valid until the document changes. */
+  async snapshot(options: SnapshotInput): Promise<SnapshotResult> {
+    return this.inspector.snapshot(await this.requirePage(), options);
+  }
+
+  /** Buffered console, exception and network activity. Reads no page state. */
+  logs(query: LogsInput): LogsResult {
+    return this.inspector.logs(query);
+  }
+
+  /** Confirm a snapshot ref still names its element and return a clickable viewport point. */
+  async resolveRef(ref: string): Promise<ResolvedRef> {
+    return this.inspector.resolveRef(await this.requirePage(), ref);
+  }
+
+  async focusRefForFill(ref: string): Promise<void> {
+    await this.inspector.focusForFill(await this.requirePage(), ref);
+  }
+
+  async evaluate(input: EvaluateInput): Promise<EvaluateResult> {
+    return this.inspector.evaluate(await this.requirePage(), input);
   }
 
   async emulate(device: DeviceEmulation): Promise<void> {
@@ -2041,6 +2073,8 @@ export class AgentBrowserRuntime {
         this.invalidateScreencastFrame();
       }
     });
+    // Subscribe before Runtime.enable so buffered console messages are replayed into the inspector.
+    await this.inspector.bind(page);
     await Promise.all([page.send("Page.enable"), page.send("Runtime.enable")]);
     const tree = await page.send<{ frameTree?: { frame: { id: string } } }>("Page.getFrameTree");
     rootFrameId = tree.frameTree?.frame.id ?? rootFrameId;

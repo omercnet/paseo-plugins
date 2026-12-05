@@ -37,6 +37,11 @@ export type AgentBrowserOperation =
   | "navigate"
   | "input"
   | "viewport"
+  | "snapshot"
+  | "logs"
+  | "evaluate"
+  | "click-ref"
+  | "fill-ref"
   | "tabs.list"
   | "tabs.create"
   | "tabs.select"
@@ -297,7 +302,16 @@ function requireAgentOperation(value: unknown): AgentBrowserOperation {
     value === "release-control" ||
     value === "navigate" ||
     value === "input" ||
-    value === "viewport"
+    value === "viewport" ||
+    value === "snapshot" ||
+    value === "logs" ||
+    value === "evaluate" ||
+    value === "click-ref" ||
+    value === "fill-ref" ||
+    value === "tabs.list" ||
+    value === "tabs.create" ||
+    value === "tabs.select" ||
+    value === "tabs.close"
   )
     return value;
   throw new RuntimeProtocolError("INVALID_REQUEST", "Unknown agent browser operation");

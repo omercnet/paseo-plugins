@@ -6,6 +6,7 @@ import {
   type SettingsInputHandle,
   SettingsSection,
   SettingsSelect,
+  SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
 import { Text } from "react-native";
@@ -141,6 +142,13 @@ export function AgentAccessSettings({ theme }: PluginSurfaceProps) {
           error={listErrors.labels}
           onChangeText={() => {}}
           disabled={settings.saving}
+        />
+        <SettingsSwitch
+          label="Allow JavaScript evaluation"
+          hint="Gives agents shared_browser_evaluate, which runs script in the page and can read or change anything the page can. Applies to agents whose browser tool starts after the change."
+          value={values.evaluate}
+          disabled={settings.saving}
+          onValueChange={(evaluate) => save({ ...values, evaluate })}
         />
         <SettingsAction
           label="Save the lists"

@@ -520,7 +520,14 @@ describe("agent access", () => {
   it("injects every agent in the default mode", async () => {
     const hook = captureAgentCreateHook(async () => ({
       status: "ready",
-      values: { mode: "all", providers: [], workspaces: [], projects: [], labels: [] },
+      values: {
+        mode: "all",
+        providers: [],
+        workspaces: [],
+        projects: [],
+        labels: [],
+        evaluate: true,
+      },
     }));
     const transformed = await hook({ request: request("anything") });
     expect(transformed.config.mcpServers).toHaveProperty("shared-browser");
@@ -647,7 +654,14 @@ describe("agent access by label", () => {
       "all mode",
       async () => ({
         status: "ready",
-        values: { mode: "all", providers: [], workspaces: [], projects: [], labels: ["team"] },
+        values: {
+          mode: "all",
+          providers: [],
+          workspaces: [],
+          projects: [],
+          labels: ["team"],
+          evaluate: true,
+        },
       }),
     ],
     ["an invalid setting", async () => ({ status: "invalid", revision: "1", error: "bad" })],
@@ -925,7 +939,14 @@ describe("agent access by provider, workspace and project at session open", () =
   it("does nothing in all mode, and does not read a stale entry as a match", async () => {
     const { open: hook } = captureHooks(async () => ({
       status: "ready",
-      values: { mode: "all", providers: ["codex"], workspaces: ["ws_a"], projects: [], labels: [] },
+      values: {
+        mode: "all",
+        providers: ["codex"],
+        workspaces: ["ws_a"],
+        projects: [],
+        labels: [],
+        evaluate: true,
+      },
     }));
     const request = open();
     await expect(hook({ request })).resolves.toBe(request);

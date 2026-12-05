@@ -1,6 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import {
+  elementRefSchema,
+  evaluateInputSchema,
+  logsInputSchema,
+  snapshotInputSchema,
+} from "../shared/agent-inspect";
 import { browserGestureKeySchema, MAX_BROWSER_TABS } from "../shared/browser";
 import { videoBitrateSchema, videoFrameRateSchema } from "../shared/video-settings";
 import {
@@ -75,6 +81,11 @@ async function orderedTargets(owned: OwnedRuntime): Promise<RuntimeTarget[]> {
   }
   owned.tabOrder = surviving;
   return surviving.map((targetId) => byId.get(targetId)!);
+}
+
+/** Inspection results carry optional fields; the IPC boundary accepts only defined JSON. */
+function toJson(value: object): JsonValue {
+  return JSON.parse(JSON.stringify(value)) as JsonValue;
 }
 
 /** Give each page its own CDP attachment and media state within one Chromium profile. */
@@ -316,6 +327,17 @@ export async function createRuntimeOwner(
         case "video.invalidate":
           runtime.invalidateQueuedVideoFrames();
           return null;
+        case "inspect.snapshot":
+          return toJson(await runtime.snapshot(snapshotInputSchema.parse(data)));
+        case "inspect.logs":
+          return toJson(runtime.logs(logsInputSchema.parse(data)));
+        case "inspect.resolve":
+          return toJson(await runtime.resolveRef(elementRefSchema.parse(data.ref)));
+        case "inspect.focus":
+          await runtime.focusRefForFill(elementRefSchema.parse(data.ref));
+          return null;
+        case "inspect.evaluate":
+          return toJson(await runtime.evaluate(evaluateInputSchema.parse(data)));
         case "frame":
           return (await runtime.frame(
             Number(data.maxBytes),

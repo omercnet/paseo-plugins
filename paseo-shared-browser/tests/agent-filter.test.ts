@@ -30,6 +30,7 @@ const listed = (over: Partial<AgentAccess>): AgentAccess => ({
   workspaces: [],
   projects: [],
   labels: [],
+  evaluate: true,
   ...over,
 });
 

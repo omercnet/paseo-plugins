@@ -45,6 +45,7 @@ import {
   agentGetsBrowserAtOpen,
   DEFAULT_AGENT_ACCESS,
 } from "./shared/agent-access";
+import { EVALUATE_ENV } from "./shared/agent-inspect";
 import {
   acquireControlRpc,
   applyDevicePresetRpc,
@@ -123,12 +124,17 @@ interface OptionalOpenFields {
 }
 
 /** The stdio server entry that runs the browser adapter for one ticket. */
-function browserMcpServer(ticket: string) {
+function browserMcpServer(ticket: string, evaluate: boolean) {
   return {
     type: "stdio" as const,
     command: process.execPath,
     args: [mcpBundlePath()],
-    env: { PASEO_HOME: paseoHome(), [TICKET_ENV]: ticket, ELECTRON_RUN_AS_NODE: "1" },
+    env: {
+      PASEO_HOME: paseoHome(),
+      [TICKET_ENV]: ticket,
+      [EVALUATE_ENV]: evaluate ? "1" : "0",
+      ELECTRON_RUN_AS_NODE: "1",
+    },
   };
 }
 
@@ -202,7 +208,8 @@ export default function contribute(server: PluginServerContext) {
   server.before("agent.create", async ({ request }, context) => {
     if (request.config.internal) return request;
     // Decide before any ticket or supervisor work, so an agent that is not allowed costs nothing.
-    const allowed = await agentGetsBrowser(await readAccess(), request.config, () =>
+    const access = await readAccess();
+    const allowed = await agentGetsBrowser(access, request.config, () =>
       lookupWorkspaces(context.paseo),
     );
     if (!allowed) return request;
@@ -213,7 +220,10 @@ export default function contribute(server: PluginServerContext) {
       env: { ...request.env, [TICKET_ENV]: ticket },
       config: {
         ...request.config,
-        mcpServers: { ...request.config.mcpServers, [MCP_SERVER_ID]: browserMcpServer(ticket) },
+        mcpServers: {
+          ...request.config.mcpServers,
+          [MCP_SERVER_ID]: browserMcpServer(ticket, access.evaluate),
+        },
       },
     };
   });
@@ -253,8 +263,9 @@ export default function contribute(server: PluginServerContext) {
       (await lookupWorkspaces(context?.paseo as PluginHookContext["paseo"])).find(
         (workspace) => workspace.id === workspaceId,
       )?.projectId;
+    const access = await readAccess(true);
     const allowed = await agentGetsBrowserAtOpen(
-      await readAccess(true),
+      access,
       { provider, workspaceId: request.workspaceId, labels, background },
       projectOf,
     );
@@ -280,7 +291,7 @@ export default function contribute(server: PluginServerContext) {
     }
     return {
       ...request,
-      mcpServers: { ...mcpServers, [MCP_SERVER_ID]: browserMcpServer(ticket) },
+      mcpServers: { ...mcpServers, [MCP_SERVER_ID]: browserMcpServer(ticket, access.evaluate) },
     } as PluginSessionOpenRequest;
   };
 

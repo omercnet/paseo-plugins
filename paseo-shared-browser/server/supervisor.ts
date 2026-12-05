@@ -5,6 +5,13 @@ import { createServer, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ZodType } from "zod";
+import {
+  clickRefInputSchema,
+  evaluateInputSchema,
+  fillRefInputSchema,
+  logsInputSchema,
+  snapshotInputSchema,
+} from "../shared/agent-inspect";
 import type { BrowserFrame, BrowserState, BrowserVideoSettings } from "../shared/browser";
 import {
   beginBrowserGestureRpc,
@@ -698,7 +705,9 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
       operation === "status" ||
       operation === "capture" ||
       operation === "acquire-control" ||
-      operation === "tabs.list"
+      operation === "tabs.list" ||
+      operation === "snapshot" ||
+      operation === "logs"
     ) {
       return execute();
     }
@@ -726,6 +735,9 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
     if (operation === "tabs.list") {
       const listed = await this.browserPolicy.listTabs(binding.workspaceId!);
       return { ...listed, selectedTabId: binding.tabId };
+    }
+    if (operation === "snapshot" || operation === "logs") {
+      return (await this.requestAgentInspection(binding, operation, data)) as unknown as JsonValue;
     }
     if (operation === "tabs.select") {
       const tabId = requireText(data, "tabId");
@@ -815,6 +827,7 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
       const selectionRevision = binding.selectionRevision;
       const expected = expectedState(binding);
       let result: { state: BrowserState };
+      let detail: JsonValue | undefined;
       if (operation === "navigate") {
         result = await this.browserPolicy.navigate(
           parseAgentInput(navigateBrowserRpc.input, {
@@ -852,6 +865,27 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
             event: data.event,
           }),
         );
+      } else if (operation === "evaluate") {
+        const evaluated = await this.browserPolicy.evaluate({
+          viewerToken,
+          controlToken,
+          expected,
+          evaluate: parseAgentInput(evaluateInputSchema, data),
+        });
+        result = evaluated;
+        detail = evaluated.result;
+      } else if (operation === "click-ref" || operation === "fill-ref") {
+        const acted = await this.browserPolicy.elementAction({
+          viewerToken,
+          controlToken,
+          expected,
+          action:
+            operation === "click-ref"
+              ? { kind: "click", ...parseAgentInput(clickRefInputSchema, data) }
+              : { kind: "fill", ...parseAgentInput(fillRefInputSchema, data) },
+        });
+        result = acted;
+        detail = acted.result;
       } else {
         throw new RuntimeProtocolError("INVALID_REQUEST", `Unknown agent operation: ${operation}`);
       }
@@ -861,12 +895,46 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
       }
       binding.lastState = result.state;
       binding.lastFrame = null;
-      return result as unknown as JsonValue;
+      return (detail === undefined
+        ? result
+        : { state: result.state, result: detail }) as unknown as JsonValue;
     } catch (error) {
       if (error instanceof RuntimeProtocolError && error.code === "UNKNOWN_OUTCOME")
         this.invalidateAgentObservations(binding.workspaceId!);
       throw error;
     }
+  }
+
+  /** Read-only page inspection. Updates the observed state so later ref actions are fenced against it. */
+  private async requestAgentInspection(
+    binding: AgentBinding,
+    operation: "snapshot" | "logs",
+    input: Record<string, JsonValue>,
+  ): Promise<{ state: BrowserState; result: JsonValue }> {
+    const selectionRevision = binding.selectionRevision;
+    const inspected = (
+      operation === "snapshot"
+        ? ["inspect.snapshot", parseAgentInput(snapshotInputSchema, input)]
+        : ["inspect.logs", parseAgentInput(logsInputSchema, input)]
+    ) as ["inspect.snapshot" | "inspect.logs", JsonValue];
+    const run = async (viewerToken: string) =>
+      this.browserPolicy.inspect(viewerToken, inspected[0], inspected[1]);
+    let result: { state: BrowserState; result: JsonValue };
+    try {
+      result = await run(await this.ensureAgentViewer(binding));
+    } catch (error) {
+      if (!isInvalidViewer(error)) throw error;
+      binding.viewerToken = null;
+      binding.controlToken = null;
+      result = await run(await this.ensureAgentViewer(binding));
+    }
+    this.assertAgentBindingCurrent(binding);
+    if (binding.selectionRevision !== selectionRevision) {
+      throw new RuntimeProtocolError("INVALID_REQUEST", "Agent tab changed during inspection");
+    }
+    binding.lastState = result.state;
+    binding.tabId = result.state.tabId ?? null;
+    return result;
   }
 
   private async requestAgentObservation(
