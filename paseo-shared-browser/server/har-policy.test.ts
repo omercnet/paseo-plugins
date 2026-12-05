@@ -49,7 +49,7 @@ it("applies a HAR stop the user navigates during, where an inspection is rejecte
     await expect(manager.inspect(viewerToken, "inspect.logs", {})).rejects.toThrow(
       /changed during inspection/,
     );
-    await expect(manager.recordHar(viewerToken, "har.stop", {})).resolves.toEqual({
+    await expect(manager.sessionOperation(viewerToken, "har.stop", {})).resolves.toEqual({
       ran: "har.stop",
     });
   } finally {

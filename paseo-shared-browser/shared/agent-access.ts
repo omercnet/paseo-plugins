@@ -32,8 +32,10 @@ export const agentAccessSchema = z.object({
   evaluate: z.boolean().default(true),
   /** Whether agents can read request and response bodies through shared_browser_logs. Applies to adapters started after a change. */
   networkBodies: z.boolean().default(false),
-  /** Whether agents get the HAR start and stop tools. Applies to adapters started after a change. */
+  /** Whether agents get the HAR and trace start and stop tools. Applies to adapters started after a change. */
   harRecording: z.boolean().default(false),
+  /** Whether agents get shared_browser_storage (cookies, localStorage, sessionStorage). Applies to adapters started after a change. */
+  storageAccess: z.boolean().default(false),
   /** Bodies larger than this many bytes are saved to a file the agent is pointed at. Applies to adapters started after a change. */
   networkBodyInlineBytes: z
     .number()
@@ -62,6 +64,7 @@ export const DEFAULT_AGENT_ACCESS: AgentAccess = {
   evaluate: true,
   networkBodies: false,
   harRecording: false,
+  storageAccess: false,
   networkBodyInlineBytes: DEFAULT_BODY_INLINE_BYTES,
 };
 

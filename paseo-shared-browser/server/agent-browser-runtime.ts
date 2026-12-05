@@ -21,7 +21,14 @@ import { readJpegFrameDimensions } from "./jpeg-frame";
 
 export { readJpegFrameDimensions as jpegDimensions } from "./jpeg-frame";
 
-import type { EvaluateInput, LogsInput, SnapshotInput } from "../shared/agent-inspect";
+import type {
+  EvaluateInput,
+  LogsInput,
+  ScreenshotInput,
+  SnapshotInput,
+  StorageInput,
+  WaitForInput,
+} from "../shared/agent-inspect";
 import {
   type BrowserCursor,
   type BrowserGestureKeyEvent,
@@ -52,9 +59,19 @@ import {
   type EvaluateResult,
   type LogsResult,
   PageInspector,
+  type PendingDialog,
   type ResolvedRef,
   type SnapshotResult,
 } from "./page-inspector";
+import {
+  checkWait,
+  readPerformance,
+  readStorage,
+  type ScreenshotResult,
+  saveScreenshot,
+  selectOptions,
+  type WaitCheck,
+} from "./page-tools";
 import {
   type ProcessIdentity,
   probeProcess,
@@ -855,6 +872,45 @@ export class AgentBrowserRuntime {
     const count =
       data && typeof data === "object" && "requestCount" in data ? data.requestCount : null;
     return typeof count === "number" ? count : null;
+  }
+
+  /** Start a Chrome DevTools trace of the session. */
+  async traceStart(): Promise<void> {
+    await this.invoke(["--session", this.session, "--json", "trace", "start"]);
+  }
+
+  /** Stop the trace and save it to `path`. */
+  async traceStop(path: string): Promise<void> {
+    await this.invoke(["--session", this.session, "--json", "trace", "stop", path]);
+  }
+
+  async selectOption(ref: string, values: readonly string[]): Promise<{ selected: string[] }> {
+    const page = await this.requirePage();
+    return selectOptions(page, ref, await this.inspector.elementNode(page, ref), values);
+  }
+
+  async screenshot(input: ScreenshotInput, directory: string): Promise<ScreenshotResult> {
+    return saveScreenshot(await this.requirePage(), this.inspector, input, directory);
+  }
+
+  async storage(input: StorageInput): Promise<object> {
+    return readStorage(await this.requirePage(), input);
+  }
+
+  async performance(): Promise<object> {
+    return readPerformance(await this.requirePage());
+  }
+
+  async checkWait(wait: WaitForInput): Promise<WaitCheck> {
+    return checkWait(await this.requirePage(), this.inspector, wait);
+  }
+
+  dialog(): PendingDialog | null {
+    return this.inspector.pendingDialog();
+  }
+
+  async handleDialog(accept: boolean, promptText?: string): Promise<void> {
+    await this.inspector.handleDialog(await this.requirePage(), accept, promptText);
   }
 
   async emulate(device: DeviceEmulation): Promise<void> {

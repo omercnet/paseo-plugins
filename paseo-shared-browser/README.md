@@ -186,13 +186,40 @@ Agents can read and act on the page without screenshots:
   writes the file under `plugin-data/shared-browser/session-files/` and returns its absolute path
   and request count; the agent reads or copies it with its own tools. `name` sets the file name.
   One recording runs at a time, and the file is deleted when the browser session ends, like saved
-  bodies. Settings, under Shared Browser, has **Allow HAR recording** (off by default); until it is
-  on, the two tools do not exist on agents' tools. Changes apply to adapters started afterwards.
+  bodies. `shared_browser_trace_start` and `shared_browser_trace_stop` do the same for a Chrome
+  DevTools performance trace (a `.json` file for DevTools or Perfetto). Settings, under Shared
+  Browser, has **Allow HAR and trace recording** (off by default); until it is on, the four tools
+  do not exist on agents' tools. Changes apply to adapters started afterwards.
 - `shared_browser_click_ref` and `shared_browser_fill_ref` act on a snapshot ref. The ref is
   re-verified against the live element (role and name) and scrolled into view, then the click or
   text goes through the same trusted native input path as coordinate input. A stale ref or a
   navigation since the last observation is rejected; take a new snapshot. Both require browser
   control, like `shared_browser_input`, but not a prior capture.
+- `shared_browser_hover_ref`, `shared_browser_select_ref`, `shared_browser_press_key` and
+  `shared_browser_scroll` are further browser-control actions. Hover and scroll (over a ref, or
+  the middle of the viewport) use the same native input path as click. `select_ref` chooses
+  `<select>` options by value or visible label and fires the page's input and change events
+  (a native dropdown does not take synthetic clicks). `press_key` presses one of Enter, Tab,
+  Backspace, Delete, Escape, the arrows, Home, End, PageUp, PageDown or Space on the focused
+  element; it takes no modifiers.
+- `shared_browser_wait_for` waits until text appears (`text`), disappears (`textGone`), the URL
+  contains a string (`urlContains`) or the network is idle (`networkIdle`: nothing in flight for
+  500 ms), up to `timeoutMs` (10 s by default, 60 s at most). It reports what was still unmet when
+  it gives up, needs no browser control, and polls in short steps so a human can keep using the
+  browser while it waits.
+- `shared_browser_dialog` reports (`status`), accepts or dismisses a JavaScript dialog (alert,
+  confirm, prompt, beforeunload). A dialog blocks the page, so other tools can stall while one is
+  open; `wait_for` returns early with the dialog. Accepting and dismissing need browser control.
+- `shared_browser_screenshot` saves a PNG of the viewport, the whole page (`fullPage`, up to 16,384
+  pixels per side) or one element (`ref`) under `plugin-data/shared-browser/session-files/` and
+  returns its path; the file is deleted when the browser session ends.
+- `shared_browser_performance` reports navigation timing, paint timings, Largest Contentful Paint,
+  Cumulative Layout Shift, a resource summary and the browser's counters for the tab.
+- `shared_browser_storage` reads the page's cookies (HttpOnly included), localStorage and
+  sessionStorage. Cookies and storage often hold login tokens, so Settings, under Shared
+  Browser, has **Allow cookie and storage access** (off by default); until it is on, the tool does
+  not exist on agents' tools. Values over 4,000 characters are cut and each list stops at 200
+  entries. It reads only; there is no tool to set cookies.
 - `shared_browser_evaluate` runs a JavaScript expression in the page's main frame and returns the
   result as text (80,000 character cap, 10 second default timeout, promises awaited). It can read
   or change anything the page can, so it requires browser control and invalidates earlier

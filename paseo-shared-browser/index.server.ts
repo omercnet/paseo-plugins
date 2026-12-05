@@ -51,6 +51,7 @@ import {
   HAR_RECORDING_ENV,
   NETWORK_BODIES_ENV,
   NETWORK_BODY_INLINE_BYTES_ENV,
+  STORAGE_ACCESS_ENV,
 } from "./shared/agent-inspect";
 import {
   acquireControlRpc,
@@ -141,6 +142,7 @@ function browserMcpServer(ticket: string, access: AgentAccess) {
       [EVALUATE_ENV]: access.evaluate ? "1" : "0",
       [HAR_RECORDING_ENV]: access.harRecording ? "1" : "0",
       [NETWORK_BODIES_ENV]: access.networkBodies ? "1" : "0",
+      [STORAGE_ACCESS_ENV]: access.storageAccess ? "1" : "0",
       [NETWORK_BODY_INLINE_BYTES_ENV]: String(access.networkBodyInlineBytes),
       ELECTRON_RUN_AS_NODE: "1",
     },

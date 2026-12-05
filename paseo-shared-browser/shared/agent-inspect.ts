@@ -93,3 +93,77 @@ export const fillRefInputSchema = z.object({
   submit: z.boolean().default(false),
 });
 export type FillRefInput = z.output<typeof fillRefInputSchema>;
+
+export const hoverRefInputSchema = z.object({ ref: elementRefSchema });
+export type HoverRefInput = z.output<typeof hoverRefInputSchema>;
+
+export const PRESS_KEYS = [
+  "Enter",
+  "Tab",
+  "Backspace",
+  "Delete",
+  "Escape",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+  "Space",
+] as const;
+export const pressKeyInputSchema = z.object({ key: z.enum(PRESS_KEYS) });
+export type PressKeyInput = z.output<typeof pressKeyInputSchema>;
+
+export const SCROLL_MAX_DELTA = 4_000;
+export const scrollInputSchema = z.object({
+  ref: elementRefSchema.optional(),
+  deltaX: z.number().finite().min(-SCROLL_MAX_DELTA).max(SCROLL_MAX_DELTA).default(0),
+  deltaY: z.number().finite().min(-SCROLL_MAX_DELTA).max(SCROLL_MAX_DELTA).default(0),
+});
+export type ScrollInput = z.output<typeof scrollInputSchema>;
+
+export const selectRefInputSchema = z.object({
+  ref: elementRefSchema,
+  values: z.array(z.string().min(1).max(500)).min(1).max(50),
+});
+export type SelectRefInput = z.output<typeof selectRefInputSchema>;
+
+export const WAIT_DEFAULT_TIMEOUT_MS = 10_000;
+export const WAIT_MAX_TIMEOUT_MS = 60_000;
+export const waitForInputSchema = z.object({
+  text: z.string().min(1).max(500).optional(),
+  textGone: z.string().min(1).max(500).optional(),
+  urlContains: z.string().min(1).max(500).optional(),
+  networkIdle: z.boolean().default(false),
+  timeoutMs: z.number().int().min(100).max(WAIT_MAX_TIMEOUT_MS).default(WAIT_DEFAULT_TIMEOUT_MS),
+});
+export type WaitForInput = z.output<typeof waitForInputSchema>;
+
+export const dialogInputSchema = z.object({
+  action: z.enum(["status", "accept", "dismiss"]),
+  promptText: z.string().max(1_000).optional(),
+});
+export type DialogInput = z.output<typeof dialogInputSchema>;
+
+const fileNameSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "Use letters, digits, '.', '_' or '-'");
+
+export const SCREENSHOT_MAX_PIXELS = 16_384;
+export const screenshotInputSchema = z.object({
+  ref: elementRefSchema.optional(),
+  fullPage: z.boolean().default(false),
+  name: fileNameSchema.optional(),
+});
+export type ScreenshotInput = z.output<typeof screenshotInputSchema>;
+
+/** "1" gives the agent the cookie and storage tool; anything else removes it. */
+export const STORAGE_ACCESS_ENV = "PASEO_SHARED_BROWSER_STORAGE_ACCESS";
+export const STORAGE_AREAS = ["all", "cookies", "localStorage", "sessionStorage"] as const;
+export const storageInputSchema = z.object({ area: z.enum(STORAGE_AREAS).default("all") });
+export type StorageInput = z.output<typeof storageInputSchema>;
+
+export const performanceInputSchema = z.object({});
+export type PerformanceInput = z.output<typeof performanceInputSchema>;

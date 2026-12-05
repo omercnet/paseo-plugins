@@ -196,6 +196,14 @@ interface ExceptionDetails {
   exception?: RemoteObject;
 }
 
+/** A JavaScript dialog (alert, confirm, prompt, beforeunload) holding the page until it is answered. */
+export interface PendingDialog {
+  type: string;
+  message: string;
+  defaultPrompt?: string;
+  url: string;
+}
+
 /** A ref the agent cannot act on; the message tells it how to recover. */
 export class RefError extends Error {}
 
@@ -247,6 +255,8 @@ export class PageInspector {
   private captureError: string | undefined;
   private readonly refs = new Map<string, RefEntry>();
   private readonly refByBackendNode = new Map<number, string>();
+  private dialog: PendingDialog | null = null;
+  private lastNetworkActivity = Date.now();
   private nextRef = 1;
 
   /** Subscribe to one CDP session's events and start capture. Safe to call per attachment. */
@@ -293,6 +303,7 @@ export class PageInspector {
         request: { url: string; method: string };
         redirectResponse?: { status: number; mimeType?: string };
       }) => {
+        this.lastNetworkActivity = Date.now();
         const previous = this.inflight.get(event.requestId);
         if (previous && event.redirectResponse) {
           previous.entry.status = event.redirectResponse.status;
@@ -324,6 +335,7 @@ export class PageInspector {
       },
     );
     page.on("Network.loadingFinished", (event: { requestId: string; timestamp: number }) => {
+      this.lastNetworkActivity = Date.now();
       const tracked = this.inflight.get(event.requestId);
       if (!tracked) return;
       tracked.entry.pending = false;
@@ -331,8 +343,25 @@ export class PageInspector {
       this.inflight.delete(event.requestId);
     });
     page.on(
+      "Page.javascriptDialogOpening",
+      (event: { url: string; message: string; type: string; defaultPrompt?: string }) => {
+        this.dialog = {
+          type: event.type,
+          message: clip(event.message, MAX_TEXT_CHARS),
+          ...(event.defaultPrompt
+            ? { defaultPrompt: clip(event.defaultPrompt, MAX_TEXT_CHARS) }
+            : {}),
+          url: clipUrl(event.url),
+        };
+      },
+    );
+    page.on("Page.javascriptDialogClosed", () => {
+      this.dialog = null;
+    });
+    page.on(
       "Network.loadingFailed",
       (event: { requestId: string; timestamp: number; errorText: string; canceled?: boolean }) => {
+        this.lastNetworkActivity = Date.now();
         const tracked = this.inflight.get(event.requestId);
         if (!tracked) return;
         tracked.entry.pending = false;
@@ -592,6 +621,31 @@ export class PageInspector {
     const name = asString(current?.name?.value).trim();
     if (!current || current.ignored || role !== entry.role || name !== entry.name)
       throw new RefError(`Ref ${ref} is stale (the element changed); take a new snapshot`);
+  }
+
+  pendingDialog(): PendingDialog | null {
+    return this.dialog;
+  }
+
+  /** Accept or dismiss the open dialog. CDP rejects when none is showing. */
+  async handleDialog(page: CdpSession, accept: boolean, promptText?: string): Promise<void> {
+    await page.send("Page.handleJavaScriptDialog", {
+      accept,
+      ...(promptText === undefined ? {} : { promptText }),
+    });
+    this.dialog = null;
+  }
+
+  /** No request in flight and none started or finished for `quietMs`. */
+  isNetworkIdle(quietMs: number): boolean {
+    return this.inflight.size === 0 && Date.now() - this.lastNetworkActivity >= quietMs;
+  }
+
+  /** The DOM node a snapshot ref still names; throws a RefError the agent can act on when it does not. */
+  async elementNode(page: CdpSession, ref: string): Promise<number> {
+    const entry = this.requireRef(ref);
+    await this.assertUnchanged(page, ref, entry);
+    return entry.backendNodeId;
   }
 
   /** Run page script once. Never re-executes to recover a serialization failure. */

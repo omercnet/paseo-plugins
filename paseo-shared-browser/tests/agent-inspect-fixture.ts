@@ -21,6 +21,30 @@ export const PAGE = `<!doctype html><html><head><title>Inspect Fixture</title></
   </script>
 </body></html>`;
 
+/** Controls for the agent tools beyond click and fill: select, hover, keys, scroll, waits, dialogs, storage. */
+export const TOOLS_PAGE = `<!doctype html><html><head><title>Tools Fixture</title></head><body>
+  <h1>Tools heading</h1>
+  <select id="color" aria-label="Color">
+    <option value="r">Red</option><option value="g">Green</option><option value="b">Blue</option>
+  </select>
+  <output id="picked"></output>
+  <button id="hover" onmouseover="document.getElementById('tip').textContent = 'tip shown'">Hover me</button>
+  <span id="tip"></span>
+  <input id="name" aria-label="Name" onkeydown="if (event.key === 'Enter') document.getElementById('submitted').textContent = 'submitted ' + this.value">
+  <span id="submitted"></span>
+  <button id="ask" onclick="setTimeout(() => { document.title = 'answered ' + confirm('Proceed?'); }, 400)">Ask</button>
+  <button id="later" onclick="setTimeout(() => { document.getElementById('late').textContent = 'loaded later'; }, 800)">Load</button>
+  <div id="late"></div>
+  <div style="height: 3000px">tall</div>
+  <script>
+    document.getElementById("color").addEventListener("change", (event) => {
+      document.getElementById("picked").textContent = "picked " + event.target.value;
+    });
+    localStorage.setItem("theme", "dark");
+    document.cookie = "visible=1; path=/";
+  </script>
+</body></html>`;
+
 export interface InspectBrowser {
   origin: string;
   saved: string[];
@@ -46,6 +70,10 @@ export async function withInspectBrowser(run: (browser: InspectBrowser) => Promi
     if (url.pathname === "/save") {
       saved.push(url.searchParams.get("name") ?? "");
       response.writeHead(204).end();
+    } else if (url.pathname === "/tools") {
+      response.setHeader("Set-Cookie", "session=secret-token; HttpOnly; Path=/");
+      response.setHeader("Content-Type", "text/html; charset=utf-8");
+      response.end(TOOLS_PAGE);
     } else if (url.pathname === "/missing") {
       response.writeHead(404).end("nope");
     } else {

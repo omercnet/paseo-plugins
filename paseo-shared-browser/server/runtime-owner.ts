@@ -1,14 +1,19 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
+  dialogInputSchema,
   elementRefSchema,
   evaluateInputSchema,
   harStartInputSchema,
   harStopInputSchema,
   logsInputSchema,
+  screenshotInputSchema,
+  selectRefInputSchema,
   snapshotInputSchema,
+  storageInputSchema,
+  waitForInputSchema,
 } from "../shared/agent-inspect";
 import { browserGestureKeySchema, MAX_BROWSER_TABS } from "../shared/browser";
 import { videoBitrateSchema, videoFrameRateSchema } from "../shared/video-settings";
@@ -43,6 +48,8 @@ interface OwnedRuntime {
   displayNotice: string | null;
   /** A HAR recording is running in this browser session. A relaunch makes a new session, so it starts false. */
   harRecording: boolean;
+  /** A Chrome trace is running in this browser session. Starts false for the same reason as harRecording. */
+  traceRecording: boolean;
 }
 interface RuntimeOwnerOptions {
   initialUrl?: string;
@@ -211,6 +218,7 @@ export async function createRuntimeOwner(
           display,
           displayNotice,
           harRecording: false,
+          traceRecording: false,
         };
       } catch (error) {
         let cleanupFailure: unknown = null;
@@ -307,6 +315,23 @@ export async function createRuntimeOwner(
         owned.harRecording = false;
         return { path, requests };
       }
+      if (operation === "trace.start") {
+        if (owned.traceRecording) throw new Error("A trace is already running; stop it first");
+        await owned.runtime.traceStart();
+        owned.traceRecording = true;
+        return { recording: true };
+      }
+      if (operation === "trace.stop") {
+        if (!owned.traceRecording) throw new Error("No trace is running; start one first");
+        const { name } = harStopInputSchema.parse(data);
+        const directory = join(sessionFilesRoot, owned.runtimeId);
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        const fileName = name ?? `trace-${Date.now()}`;
+        const path = join(directory, fileName.endsWith(".json") ? fileName : `${fileName}.json`);
+        await owned.runtime.traceStop(path);
+        owned.traceRecording = false;
+        return { path, bytes: (await stat(path)).size };
+      }
       const targetId = typeof data.targetId === "string" ? data.targetId : null;
       // Keep the launch page on its original CDP session. A second session on
       // the same target can reset emulation and interrupt its video source.
@@ -379,6 +404,32 @@ export async function createRuntimeOwner(
               join(sessionFilesRoot, owned.runtimeId, targetId ?? owned.rootTargetId),
             ),
           );
+        case "inspect.select": {
+          const { ref, values } = selectRefInputSchema.parse(data);
+          return toJson(await runtime.selectOption(ref, values));
+        }
+        case "inspect.screenshot":
+          return toJson(
+            await runtime.screenshot(
+              screenshotInputSchema.parse(data),
+              join(sessionFilesRoot, owned.runtimeId),
+            ),
+          );
+        case "inspect.storage":
+          return toJson(await runtime.storage(storageInputSchema.parse(data)));
+        case "inspect.performance":
+          return toJson(await runtime.performance());
+        case "wait.check":
+          return toJson(await runtime.checkWait(waitForInputSchema.parse(data)));
+        case "dialog.status": {
+          const dialog = runtime.dialog();
+          return dialog ? toJson(dialog) : null;
+        }
+        case "dialog.handle": {
+          const { action, promptText } = dialogInputSchema.parse(data);
+          await runtime.handleDialog(action === "accept", promptText);
+          return null;
+        }
         case "inspect.resolve":
           return toJson(await runtime.resolveRef(elementRefSchema.parse(data.ref)));
         case "inspect.focus":

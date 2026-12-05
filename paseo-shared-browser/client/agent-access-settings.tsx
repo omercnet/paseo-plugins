@@ -168,11 +168,18 @@ export function AgentAccessSettings({ theme }: PluginSurfaceProps) {
           onValueChange={(networkBodies) => save({ ...values, networkBodies })}
         />
         <SettingsSwitch
-          label="Allow HAR recording"
-          hint="Lets agents record the shared browser's network traffic as a HAR file with shared_browser_har_start and shared_browser_har_stop. A HAR holds request and response headers, including cookies and authorization tokens, for every tab. It includes response bodies only while Allow network body capture is also on. The file is deleted when the browser session ends. Applies to agents whose browser tool starts after the change."
+          label="Allow HAR and trace recording"
+          hint="Lets agents record the shared browser as a HAR file (shared_browser_har_start and shared_browser_har_stop) or a Chrome performance trace (shared_browser_trace_start and shared_browser_trace_stop). A HAR holds request and response headers, including cookies and authorization tokens, for every tab, and response bodies only while Allow network body capture is also on. A trace lists the URLs and activity of every tab. The files are deleted when the browser session ends. Applies to agents whose browser tool starts after the change."
           value={values.harRecording}
           disabled={settings.saving}
           onValueChange={(harRecording) => save({ ...values, harRecording })}
+        />
+        <SettingsSwitch
+          label="Allow cookie and storage access"
+          hint="Lets agents read the cookies (including HttpOnly session cookies), localStorage and sessionStorage of the page open in the shared browser with shared_browser_storage. These often hold login tokens. Applies to agents whose browser tool starts after the change."
+          value={values.storageAccess}
+          disabled={settings.saving}
+          onValueChange={(storageAccess) => save({ ...values, storageAccess })}
         />
         <SettingsInput
           ref={bodyBytes}
