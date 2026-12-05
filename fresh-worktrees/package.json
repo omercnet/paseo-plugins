@@ -34,7 +34,7 @@
     "icon.png",
     "OVERVIEW.md"
   ],
-  "version": "4.0.2",
+  "version": "4.0.3",
   "type": "module",
   "packageManager": "bun@1.4.5",
   "engines": {
