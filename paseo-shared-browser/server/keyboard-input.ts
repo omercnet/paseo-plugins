@@ -72,6 +72,11 @@ function nativeKeyText(event: BrowserGestureKeyEvent): string | undefined {
   return undefined;
 }
 
+/** DOM key and code for the key names the agent press_key tool accepts. */
+export function agentKeyIdentity(name: string): { key: string; code: string } {
+  return name === "Space" ? { key: " ", code: "Space" } : { key: name, code: name };
+}
+
 /** Preserve real edge/repeat/text; never synthesize text for modifier shortcuts. */
 export function nativeKeyEvent(event: BrowserGestureKeyEvent): Record<string, unknown> {
   const windowsVirtualKeyCode = virtualKeyCode(event.code);

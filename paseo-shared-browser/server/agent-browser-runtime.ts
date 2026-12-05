@@ -1522,12 +1522,7 @@ export class AgentBrowserRuntime {
     this.assertHeldKeyCapacity(code);
     await this.dispatchInput(
       "Input.dispatchKeyEvent",
-      {
-        type: "keyDown",
-        key,
-        code,
-        text: key.length === 1 ? key : undefined,
-      },
+      nativeKeyEvent({ kind: "key", type: "down", key, code, modifiers: 0, repeat: false }),
       gestureId,
       undefined,
       () => this.heldKeys.set(code, { key, code }),
@@ -1537,7 +1532,11 @@ export class AgentBrowserRuntime {
   /** Release on a current channel; its end cleanup still owns the original
    * page if navigation or attachment loss prevents this ordinary key-up. */
   async keyUp(key: string, code = key, gestureId?: string): Promise<void> {
-    await this.dispatchInput("Input.dispatchKeyEvent", { type: "keyUp", key, code }, gestureId);
+    await this.dispatchInput(
+      "Input.dispatchKeyEvent",
+      nativeKeyEvent({ kind: "key", type: "up", key, code, modifiers: 0, repeat: false }),
+      gestureId,
+    );
     this.heldKeys.delete(code);
   }
 
