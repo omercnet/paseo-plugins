@@ -1174,7 +1174,9 @@ describe("agent shared-browser authorization", () => {
     expect(stateOf(await agentRequest(supervisor, agentTicket, "status")).controller).toBe("none");
     await expect(
       agentRequest(supervisor, agentTicket, "navigate", { action: { kind: "reload" } }),
-    ).rejects.toThrow("lease is invalid or expired");
+    ).rejects.toThrow(
+      /lease is invalid or expired\. The agent's browser control lapses after 30 seconds without a control action.*observing the page.*does not renew it.*shared_browser_acquire_control/,
+    );
   });
 
   it("reselects the same tab and reacquires control after its viewer expires", async () => {

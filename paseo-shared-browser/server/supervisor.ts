@@ -949,8 +949,26 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
     } catch (error) {
       if (error instanceof RuntimeProtocolError && error.code === "UNKNOWN_OUTCOME")
         this.invalidateAgentObservations(binding.workspaceId!);
+      if (isLapsedControl(error)) {
+        binding.viewerToken = null;
+        binding.controlToken = null;
+        throw new RuntimeProtocolError("AUTHENTICATION_FAILED", this.lapseMessage(error));
+      }
       throw error;
     }
+  }
+
+  /**
+   * Say which credential lapsed and after how long, from the same durations the policy enforces.
+   * Observation renews only the viewer; control is renewed only by acquiring it and by control actions.
+   */
+  private lapseMessage(error: Error): string {
+    if (isInvalidViewer(error)) {
+      const seconds = this.browserPolicy.viewerTtlMs / 1000;
+      return `${error.message}. The agent's browser viewer session lapses after ${seconds} seconds without any browser call. Call shared_browser_acquire_control to take control again.`;
+    }
+    const seconds = this.browserPolicy.controlLeaseMs / 1000;
+    return `${error.message}. The agent's browser control lapses after ${seconds} seconds without a control action (navigate, click, fill, evaluate and the like); observing the page with snapshot, capture or screenshot does not renew it. Call shared_browser_acquire_control to take control again.`;
   }
 
   /** Read-only page inspection. Updates the observed state so later ref actions are fenced against it. */
@@ -1517,6 +1535,14 @@ function stateFromPolicyResult(result: unknown): BrowserState {
   if (!result || typeof result !== "object" || !("state" in result))
     throw new RuntimeProtocolError("RUNTIME_FAILURE", "Browser policy returned no state");
   return result.state as BrowserState;
+}
+
+function isLapsedControl(error: unknown): error is Error {
+  return (
+    error instanceof Error &&
+    (isInvalidViewer(error) ||
+      error.message.includes("Browser control lease is invalid or expired"))
+  );
 }
 
 function isInvalidViewer(error: unknown): boolean {
