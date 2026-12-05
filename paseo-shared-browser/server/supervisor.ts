@@ -9,6 +9,8 @@ import {
   clickRefInputSchema,
   evaluateInputSchema,
   fillRefInputSchema,
+  harStartInputSchema,
+  harStopInputSchema,
   logsInputSchema,
   snapshotInputSchema,
 } from "../shared/agent-inspect";
@@ -47,6 +49,13 @@ import {
   type RuntimeResponse,
   type RuntimeResult,
 } from "./runtime-protocol";
+
+const INSPECTION_OPERATIONS = ["snapshot", "logs"] as const;
+type InspectionOperation = (typeof INSPECTION_OPERATIONS)[number];
+
+function isInspectionOperation(operation: string): operation is InspectionOperation {
+  return (INSPECTION_OPERATIONS as readonly string[]).includes(operation);
+}
 
 const DIRECTORY_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -706,8 +715,9 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
       operation === "capture" ||
       operation === "acquire-control" ||
       operation === "tabs.list" ||
-      operation === "snapshot" ||
-      operation === "logs"
+      operation === "har-start" ||
+      operation === "har-stop" ||
+      isInspectionOperation(operation)
     ) {
       return execute();
     }
@@ -736,8 +746,11 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
       const listed = await this.browserPolicy.listTabs(binding.workspaceId!);
       return { ...listed, selectedTabId: binding.tabId };
     }
-    if (operation === "snapshot" || operation === "logs") {
+    if (isInspectionOperation(operation)) {
       return (await this.requestAgentInspection(binding, operation, data)) as unknown as JsonValue;
+    }
+    if (operation === "har-start" || operation === "har-stop") {
+      return (await this.requestAgentHar(binding, operation, data)) as unknown as JsonValue;
     }
     if (operation === "tabs.select") {
       const tabId = requireText(data, "tabId");
@@ -908,7 +921,7 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
   /** Read-only page inspection. Updates the observed state so later ref actions are fenced against it. */
   private async requestAgentInspection(
     binding: AgentBinding,
-    operation: "snapshot" | "logs",
+    operation: InspectionOperation,
     input: Record<string, JsonValue>,
   ): Promise<{ state: BrowserState; result: JsonValue }> {
     const selectionRevision = binding.selectionRevision;
@@ -935,6 +948,35 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
     binding.lastState = result.state;
     binding.tabId = result.state.tabId ?? null;
     return result;
+  }
+
+  /**
+   * HAR start and stop. They observe nothing, so they skip the navigation and tab-selection
+   * fences of an inspection: a user navigating while the agent starts or stops must not turn an
+   * applied start or stop into an error the agent would retry into a refusal.
+   */
+  private async requestAgentHar(
+    binding: AgentBinding,
+    operation: "har-start" | "har-stop",
+    input: Record<string, JsonValue>,
+  ): Promise<{ result: JsonValue }> {
+    // Reject a malformed request here; the runtime owner parses it again to apply the defaults.
+    if (operation === "har-start") parseAgentInput(harStartInputSchema, input);
+    else parseAgentInput(harStopInputSchema, input);
+    const method = operation === "har-start" ? "har.start" : "har.stop";
+    const run = async (viewerToken: string) =>
+      this.browserPolicy.recordHar(viewerToken, method, input);
+    let result: JsonValue;
+    try {
+      result = await run(await this.ensureAgentViewer(binding));
+    } catch (error) {
+      if (!isInvalidViewer(error)) throw error;
+      binding.viewerToken = null;
+      binding.controlToken = null;
+      result = await run(await this.ensureAgentViewer(binding));
+    }
+    this.assertAgentBindingCurrent(binding);
+    return { result };
   }
 
   private async requestAgentObservation(

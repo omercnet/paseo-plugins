@@ -15,6 +15,9 @@ export const NETWORK_BODY_INLINE_BYTES_ENV = "PASEO_SHARED_BROWSER_NETWORK_BODY_
 export const DEFAULT_BODY_INLINE_BYTES = 50_000;
 export const MAX_BODY_INLINE_BYTES = 1_000_000;
 
+/** "1" gives the agent the HAR start and stop tools; anything else removes them. */
+export const HAR_RECORDING_ENV = "PASEO_SHARED_BROWSER_HAR_RECORDING";
+
 export const SNAPSHOT_DEFAULT_MAX_CHARS = 30_000;
 export const SNAPSHOT_MAX_CHARS = 100_000;
 export const LOGS_DEFAULT_LIMIT = 100;
@@ -50,6 +53,20 @@ export const logsInputSchema = z.object({
     .default(DEFAULT_BODY_INLINE_BYTES),
 });
 export type LogsInput = z.output<typeof logsInputSchema>;
+
+/** Whether a HAR embeds response bodies is the user's network body setting, never the agent's. */
+export const harStartInputSchema = z.object({
+  content: z.enum(["none", "text"]).default("none"),
+});
+export type HarStartInput = z.output<typeof harStartInputSchema>;
+
+export const harStopInputSchema = z.object({
+  name: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "Use letters, digits, '.', '_' or '-'")
+    .optional(),
+});
+export type HarStopInput = z.output<typeof harStopInputSchema>;
 
 export const evaluateInputSchema = z.object({
   expression: z.string().min(1).max(EVALUATE_MAX_EXPRESSION_CHARS),

@@ -33,6 +33,7 @@ const listed = (over: Partial<AgentAccess>): AgentAccess => ({
   labels: [],
   evaluate: true,
   networkBodies: false,
+  harRecording: false,
   networkBodyInlineBytes: 50_000,
   ...over,
 });

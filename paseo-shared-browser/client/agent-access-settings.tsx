@@ -167,6 +167,13 @@ export function AgentAccessSettings({ theme }: PluginSurfaceProps) {
           disabled={settings.saving}
           onValueChange={(networkBodies) => save({ ...values, networkBodies })}
         />
+        <SettingsSwitch
+          label="Allow HAR recording"
+          hint="Lets agents record the shared browser's network traffic as a HAR file with shared_browser_har_start and shared_browser_har_stop. A HAR holds request and response headers, including cookies and authorization tokens, for every tab. It includes response bodies only while Allow network body capture is also on. The file is deleted when the browser session ends. Applies to agents whose browser tool starts after the change."
+          value={values.harRecording}
+          disabled={settings.saving}
+          onValueChange={(harRecording) => save({ ...values, harRecording })}
+        />
         <SettingsInput
           ref={bodyBytes}
           label="Inline body limit (bytes)"

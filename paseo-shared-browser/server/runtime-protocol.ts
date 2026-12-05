@@ -39,6 +39,8 @@ export type AgentBrowserOperation =
   | "viewport"
   | "snapshot"
   | "logs"
+  | "har-start"
+  | "har-stop"
   | "evaluate"
   | "click-ref"
   | "fill-ref"
@@ -305,6 +307,8 @@ function requireAgentOperation(value: unknown): AgentBrowserOperation {
     value === "viewport" ||
     value === "snapshot" ||
     value === "logs" ||
+    value === "har-start" ||
+    value === "har-stop" ||
     value === "evaluate" ||
     value === "click-ref" ||
     value === "fill-ref" ||

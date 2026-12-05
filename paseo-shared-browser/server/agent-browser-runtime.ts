@@ -826,6 +826,37 @@ export class AgentBrowserRuntime {
     return this.inspector.evaluate(await this.requirePage(), input);
   }
 
+  /** Start recording the session's network traffic. Response bodies are embedded only for "text". */
+  async harStart(content: "none" | "text"): Promise<void> {
+    await this.invoke([
+      "--session",
+      this.session,
+      "--json",
+      "network",
+      "har",
+      "start",
+      "--content",
+      content,
+    ]);
+  }
+
+  /** Export the recording to `path` and end it. Returns how many requests it holds. */
+  async harStop(path: string): Promise<number | null> {
+    const reply = await this.invoke([
+      "--session",
+      this.session,
+      "--json",
+      "network",
+      "har",
+      "stop",
+      path,
+    ]);
+    const data = reply && typeof reply === "object" && "data" in reply ? reply.data : null;
+    const count =
+      data && typeof data === "object" && "requestCount" in data ? data.requestCount : null;
+    return typeof count === "number" ? count : null;
+  }
+
   async emulate(device: DeviceEmulation): Promise<void> {
     this.assertViewport(device);
     await this.withVideoTransition(async () => {

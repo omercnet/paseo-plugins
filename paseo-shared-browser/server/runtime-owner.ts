@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   elementRefSchema,
   evaluateInputSchema,
+  harStartInputSchema,
+  harStopInputSchema,
   logsInputSchema,
   snapshotInputSchema,
 } from "../shared/agent-inspect";
@@ -39,6 +41,8 @@ interface OwnedRuntime {
   display: PrivateVirtualDisplay | null;
   /** Bounded, secret-free reason an opted-in private display is not in use. */
   displayNotice: string | null;
+  /** A HAR recording is running in this browser session. A relaunch makes a new session, so it starts false. */
+  harRecording: boolean;
 }
 interface RuntimeOwnerOptions {
   initialUrl?: string;
@@ -62,11 +66,12 @@ function paseoHome(): string {
 }
 
 /**
- * Bodies saved for agents belong to a live browser session. A supervisor starting up has no
- * sessions yet, so whatever is here outlived the supervisor that wrote it.
+ * Files saved for agents (response bodies, HAR recordings) belong to a live browser session. A
+ * supervisor starting up has no sessions yet, so whatever is here outlived the supervisor that
+ * wrote it.
  */
-export async function removeSavedBodies(): Promise<void> {
-  await rm(join(paseoHome(), "plugin-data", "shared-browser", "bodies"), {
+export async function removeSessionFiles(): Promise<void> {
+  await rm(join(paseoHome(), "plugin-data", "shared-browser", "session-files"), {
     recursive: true,
     force: true,
   });
@@ -134,7 +139,7 @@ export async function createRuntimeOwner(
   const home = paseoHome();
   const root = join(home, "plugin-data", "shared-browser");
   const runtimeRoot = resolveBrowserRuntimeRoot(home);
-  const bodiesRoot = join(root, "bodies");
+  const sessionFilesRoot = join(root, "session-files");
   const ipcDirectory =
     process.platform === "win32"
       ? join(root, "ipc")
@@ -205,6 +210,7 @@ export async function createRuntimeOwner(
           tabOrder: [identity.targetId],
           display,
           displayNotice,
+          harRecording: false,
         };
       } catch (error) {
         let cleanupFailure: unknown = null;
@@ -275,8 +281,31 @@ export async function createRuntimeOwner(
         owned.tabs.delete(targetId);
         if (!gone) throw new CdpUnknownOutcomeError("Browser tab close could not be confirmed");
         owned.tabOrder = owned.tabOrder.filter((id) => id !== targetId);
-        await rm(join(bodiesRoot, owned.runtimeId, targetId), { recursive: true, force: true });
+        await rm(join(sessionFilesRoot, owned.runtimeId, targetId), {
+          recursive: true,
+          force: true,
+        });
         return null;
+      }
+      // The recording belongs to the browser session, not to a tab, so it never attaches a tab runtime.
+      if (operation === "har.start") {
+        if (owned.harRecording)
+          throw new Error("A HAR recording is already running; stop it first");
+        const { content } = harStartInputSchema.parse(data);
+        await owned.runtime.harStart(content);
+        owned.harRecording = true;
+        return { recording: true, content };
+      }
+      if (operation === "har.stop") {
+        if (!owned.harRecording) throw new Error("No HAR recording is running; start one first");
+        const { name } = harStopInputSchema.parse(data);
+        const directory = join(sessionFilesRoot, owned.runtimeId);
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        const fileName = name ?? `recording-${Date.now()}`;
+        const path = join(directory, fileName.endsWith(".har") ? fileName : `${fileName}.har`);
+        const requests = await owned.runtime.harStop(path);
+        owned.harRecording = false;
+        return { path, requests };
       }
       const targetId = typeof data.targetId === "string" ? data.targetId : null;
       // Keep the launch page on its original CDP session. A second session on
@@ -347,7 +376,7 @@ export async function createRuntimeOwner(
           return toJson(
             await runtime.logs(
               logsInputSchema.parse(data),
-              join(bodiesRoot, owned.runtimeId, targetId ?? owned.rootTargetId),
+              join(sessionFilesRoot, owned.runtimeId, targetId ?? owned.rootTargetId),
             ),
           );
         case "inspect.resolve":
@@ -496,7 +525,7 @@ export async function createRuntimeOwner(
         await owned.runtime.shutdown();
       } finally {
         await Promise.all([
-          rm(join(bodiesRoot, owned.runtimeId), { recursive: true, force: true }),
+          rm(join(sessionFilesRoot, owned.runtimeId), { recursive: true, force: true }),
           owned.display?.stop(),
         ]);
       }

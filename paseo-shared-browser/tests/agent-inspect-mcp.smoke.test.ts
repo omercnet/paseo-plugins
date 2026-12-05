@@ -1,18 +1,18 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { build } from "esbuild";
 import { expect, it, vi } from "vitest";
-import { EVALUATE_ENV, NETWORK_BODIES_ENV } from "../shared/agent-inspect";
+import { EVALUATE_ENV, HAR_RECORDING_ENV, NETWORK_BODIES_ENV } from "../shared/agent-inspect";
 import { withInspectBrowser } from "./agent-inspect-fixture";
 
 vi.setConfig({ testTimeout: 60_000 });
 
 async function withAdapter(
   browser: { home: string; ticket: string },
-  flags: { evaluate: "0" | "1"; networkBodies: "0" | "1" },
+  flags: { evaluate: "0" | "1"; networkBodies: "0" | "1"; har: "0" | "1" },
   run: (client: Client) => Promise<void>,
 ) {
   const outdir = await mkdtemp(join(tmpdir(), "shared-browser-mcp-bundle-"));
@@ -35,6 +35,7 @@ async function withAdapter(
         PASEO_SHARED_BROWSER_TICKET: browser.ticket,
         [EVALUATE_ENV]: flags.evaluate,
         [NETWORK_BODIES_ENV]: flags.networkBodies,
+        [HAR_RECORDING_ENV]: flags.har,
       },
     });
     const client = new Client({ name: "inspect-smoke", version: "0.0.0" });
@@ -49,9 +50,9 @@ async function withAdapter(
   }
 }
 
-it("exposes the inspection tools over MCP and hides evaluate and body capture when disabled", () =>
+it("exposes the inspection tools over MCP and hides evaluate, body capture and HAR when disabled", () =>
   withInspectBrowser(async (browser) => {
-    await withAdapter(browser, { evaluate: "0", networkBodies: "0" }, async (client) => {
+    await withAdapter(browser, { evaluate: "0", networkBodies: "0", har: "0" }, async (client) => {
       const { tools } = await client.listTools();
       const names = tools.map((tool) => tool.name);
       const logsTool = tools.find((tool) => tool.name === "shared_browser_logs");
@@ -65,8 +66,10 @@ it("exposes the inspection tools over MCP and hides evaluate and body capture wh
         ]),
       );
       expect(names).not.toContain("shared_browser_evaluate");
+      expect(names).not.toContain("shared_browser_har_start");
+      expect(names).not.toContain("shared_browser_har_stop");
     });
-    await withAdapter(browser, { evaluate: "1", networkBodies: "1" }, async (client) => {
+    await withAdapter(browser, { evaluate: "1", networkBodies: "1", har: "1" }, async (client) => {
       const { tools } = await client.listTools();
       const names = tools.map((tool) => tool.name);
       expect(names).toContain("shared_browser_evaluate");
@@ -101,5 +104,17 @@ it("exposes the inspection tools over MCP and hides evaluate and body capture wh
         arguments: { kind: "errors", limit: 5 },
       });
       expect(JSON.stringify(logs.content)).toContain("latestId");
+
+      const started = await client.callTool({ name: "shared_browser_har_start", arguments: {} });
+      expect(started.isError).toBeFalsy();
+      const stopped = await client.callTool({
+        name: "shared_browser_har_stop",
+        arguments: { name: "mcp-flow" },
+      });
+      expect(stopped.isError).toBeFalsy();
+      const { path, requests } = JSON.parse((stopped.content as { text: string }[])[0]?.text ?? "");
+      expect(path).toMatch(/session-files\/[^/]+\/mcp-flow\.har$/);
+      expect(typeof requests).toBe("number");
+      expect(JSON.parse(await readFile(path, "utf8")).log.entries).toBeInstanceOf(Array);
     });
   }));

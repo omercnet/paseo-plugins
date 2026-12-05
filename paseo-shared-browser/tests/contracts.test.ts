@@ -528,6 +528,7 @@ describe("agent access", () => {
         labels: [],
         evaluate: true,
         networkBodies: false,
+        harRecording: false,
         networkBodyInlineBytes: 50_000,
       },
     }));
@@ -949,6 +950,7 @@ describe("agent access by provider, workspace and project at session open", () =
         labels: [],
         evaluate: true,
         networkBodies: false,
+        harRecording: false,
         networkBodyInlineBytes: 50_000,
       },
     }));

@@ -48,6 +48,7 @@ import {
 } from "./shared/agent-access";
 import {
   EVALUATE_ENV,
+  HAR_RECORDING_ENV,
   NETWORK_BODIES_ENV,
   NETWORK_BODY_INLINE_BYTES_ENV,
 } from "./shared/agent-inspect";
@@ -138,6 +139,7 @@ function browserMcpServer(ticket: string, access: AgentAccess) {
       PASEO_HOME: paseoHome(),
       [TICKET_ENV]: ticket,
       [EVALUATE_ENV]: access.evaluate ? "1" : "0",
+      [HAR_RECORDING_ENV]: access.harRecording ? "1" : "0",
       [NETWORK_BODIES_ENV]: access.networkBodies ? "1" : "0",
       [NETWORK_BODY_INLINE_BYTES_ENV]: String(access.networkBodyInlineBytes),
       ELECTRON_RUN_AS_NODE: "1",

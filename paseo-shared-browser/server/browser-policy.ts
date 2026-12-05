@@ -720,6 +720,24 @@ export class SessionManager {
     });
   }
 
+  /**
+   * Start or stop the session's HAR recording. Neither observes the page, so unlike `inspect`
+   * the request is not failed when the user navigates meanwhile: its side effect has happened by
+   * then and a retry would be refused.
+   */
+  async recordHar(
+    viewerToken: string,
+    operation: "har.start" | "har.stop",
+    input: JsonValue,
+  ): Promise<JsonValue> {
+    const session = this.requireViewer(viewerToken);
+    return this.serialize(session, async () => {
+      this.pruneExpired(session);
+      this.heartbeatViewer(session, viewerToken);
+      return this.request(session, operation, input);
+    });
+  }
+
   /** Run page script under the control lease. Any page mutation revokes captured frames. */
   async evaluate(
     input: MutationAuthority & { evaluate: EvaluateInput },

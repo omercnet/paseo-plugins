@@ -169,8 +169,9 @@ Agents can read and act on the page without screenshots:
   at most 1,000,000; 1,000,000 bytes per call in total) is returned in the result. A larger body,
   and every binary body, is written to a file instead: the entry carries `requestBodyFile` or
   `responseBodyFile` (an absolute path) and the size in bytes, and the agent reads the file with
-  its own tools. Files live under `plugin-data/shared-browser/bodies/` in the Paseo home, readable
-  only by the Paseo user, with no size limit beyond what the browser still holds for a request.
+  its own tools. Files live under `plugin-data/shared-browser/session-files/` in the Paseo home,
+  readable only by the Paseo user, with no size limit beyond what the browser still holds for a
+  request.
   They are deleted when the workspace's browser session ends (or its tab closes), and any left by
   a crashed supervisor are removed when the next one starts. A body the browser no longer holds is
   reported as `bodyUnavailable`. Settings, under Shared Browser, has **Allow network body
@@ -178,6 +179,15 @@ Agents can read and act on the page without screenshots:
   The limit is set there too and agents cannot change it. Bodies can contain credentials and
   personal data from any page in the shared browser, so enable it only when you want an agent to
   see them. Changes apply to adapters started afterwards.
+- `shared_browser_har_start` and `shared_browser_har_stop` record the browser's network traffic as
+  a HAR file, for a flow the user walks through themselves. Recording covers every tab of the
+  workspace's browser and holds request and response headers, including cookies and tokens;
+  response bodies are embedded as text only while **Allow network body capture** is on. Stop
+  writes the file under `plugin-data/shared-browser/session-files/` and returns its absolute path
+  and request count; the agent reads or copies it with its own tools. `name` sets the file name.
+  One recording runs at a time, and the file is deleted when the browser session ends, like saved
+  bodies. Settings, under Shared Browser, has **Allow HAR recording** (off by default); until it is
+  on, the two tools do not exist on agents' tools. Changes apply to adapters started afterwards.
 - `shared_browser_click_ref` and `shared_browser_fill_ref` act on a snapshot ref. The ref is
   re-verified against the live element (role and name) and scrolled into view, then the click or
   text goes through the same trusted native input path as coordinate input. A stale ref or a

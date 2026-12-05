@@ -8,6 +8,9 @@ import {
   EVALUATE_ENV,
   evaluateInputSchema,
   fillRefInputSchema,
+  HAR_RECORDING_ENV,
+  harStartInputSchema,
+  harStopInputSchema,
   logsInputSchema,
   NETWORK_BODIES_ENV,
   NETWORK_BODY_INLINE_BYTES_ENV,
@@ -325,6 +328,35 @@ async function main(): Promise<void> {
           null,
       ),
   );
+
+  if (process.env[HAR_RECORDING_ENV] === "1") {
+    server.registerTool(
+      "shared_browser_har_start",
+      {
+        description: `Start recording the shared browser's network traffic, across all tabs, as a HAR file. Use it when the user is about to walk through a flow themselves, then call shared_browser_har_stop when they are done. ${
+          bodiesAllowed ? "Text response bodies are embedded." : "Response bodies are not embedded."
+        } The HAR holds request and response headers, including cookies and tokens, so treat the file as sensitive. Only one recording runs at a time.`,
+        inputSchema: harStartInputSchema.omit({ content: true }),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+      },
+      async () =>
+        textResult(
+          (await requestWith("har-start", { content: bodiesAllowed ? "text" : "none" })).result ??
+            null,
+        ),
+    );
+
+    server.registerTool(
+      "shared_browser_har_stop",
+      {
+        description:
+          "Stop the HAR recording and save it to a file. Returns the file's absolute path and how many requests it holds; read or copy the file with your file tools. The file is deleted when the browser session ends, so copy it if it should outlive the session. name sets the file name (letters, digits, '.', '_' and '-', without the .har extension).",
+        inputSchema: harStopInputSchema,
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+      },
+      async (input) => textResult((await requestWith("har-stop", input)).result ?? null),
+    );
+  }
 
   server.registerTool(
     "shared_browser_click_ref",
