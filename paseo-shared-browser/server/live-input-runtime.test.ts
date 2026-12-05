@@ -85,7 +85,7 @@ describe("runtime-owned live input", () => {
       state.calls
         .filter((entry) => entry.method === "Input.dispatchKeyEvent")
         .map((entry) => entry.params.type),
-    ).toEqual(["keyDown", "keyUp"]);
+    ).toEqual(["rawKeyDown", "keyUp"]);
     expect(replacementCalls).toEqual([]);
   });
 
@@ -711,6 +711,24 @@ it("applies the same held-key bound to discrete native key-down commands", async
   await state.runtime.keyUp("Unidentified", "Unknown0");
   await state.runtime.keyDown("Unidentified", "UnknownReplacement");
   expect(state.calls.some((call) => call.params.code === "UnknownExtra")).toBe(false);
+});
+
+it("discrete Enter and Space carry text so forms submit and buttons activate", async () => {
+  const state = fixture();
+  await state.runtime.keyDown("Enter", "Enter");
+  await state.runtime.keyUp("Enter", "Enter");
+  await state.runtime.keyDown(" ", "Space");
+  await state.runtime.keyUp(" ", "Space");
+  expect(
+    state.calls
+      .filter((call) => call.method === "Input.dispatchKeyEvent")
+      .map((call) => call.params),
+  ).toMatchObject([
+    { type: "keyDown", key: "Enter", text: "\r", windowsVirtualKeyCode: 13 },
+    { type: "keyUp", code: "Enter", windowsVirtualKeyCode: 13 },
+    { type: "keyDown", key: " ", text: " ", windowsVirtualKeyCode: 32 },
+    { type: "keyUp", code: "Space", windowsVirtualKeyCode: 32 },
+  ]);
 });
 
 it("runtime-owner validates and forwards encoder controls without changing legacy omission", async () => {

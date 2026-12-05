@@ -24,6 +24,7 @@ import {
   type RuntimeTarget,
 } from "./agent-browser-runtime";
 import { CdpUnknownOutcomeError } from "./cdp";
+import { agentKeyIdentity } from "./keyboard-input";
 import { resolveBrowserRuntimeRoot } from "./runtime-path";
 import type { JsonValue } from "./runtime-protocol";
 import type { RuntimeOwner } from "./supervisor";
@@ -556,12 +557,16 @@ export async function createRuntimeOwner(
         case "text.insert":
           await runtime.insertText(String(data.text), gestureId);
           return null;
-        case "key.down":
-          await runtime.keyDown(String(data.key), String(data.key), gestureId);
+        case "key.down": {
+          const { key, code } = agentKeyIdentity(String(data.key));
+          await runtime.keyDown(key, code, gestureId);
           return null;
-        case "key.up":
-          await runtime.keyUp(String(data.key), String(data.key), gestureId);
+        }
+        case "key.up": {
+          const { key, code } = agentKeyIdentity(String(data.key));
+          await runtime.keyUp(key, code, gestureId);
           return null;
+        }
         default:
           throw new Error(`Unknown browser runtime operation: ${operation}`);
       }
