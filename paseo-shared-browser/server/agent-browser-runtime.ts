@@ -21,6 +21,14 @@ import { readJpegFrameDimensions } from "./jpeg-frame";
 
 export { readJpegFrameDimensions as jpegDimensions } from "./jpeg-frame";
 
+import type {
+  EvaluateInput,
+  LogsInput,
+  ScreenshotInput,
+  SnapshotInput,
+  StorageInput,
+  WaitForInput,
+} from "../shared/agent-inspect";
 import {
   type BrowserCursor,
   type BrowserGestureKeyEvent,
@@ -47,6 +55,23 @@ import {
   NAVIGATION_METADATA_TIMEOUT_MS,
 } from "./navigation-budget";
 import { waitForNavigationCommit } from "./navigation-commit";
+import {
+  type EvaluateResult,
+  type LogsResult,
+  PageInspector,
+  type PendingDialog,
+  type ResolvedRef,
+  type SnapshotResult,
+} from "./page-inspector";
+import {
+  checkWait,
+  readPerformance,
+  readStorage,
+  type ScreenshotResult,
+  saveScreenshot,
+  selectOptions,
+  type WaitCheck,
+} from "./page-tools";
 import {
   type ProcessIdentity,
   probeProcess,
@@ -303,6 +328,7 @@ export class AgentBrowserRuntime {
   private heldOwner: CdpSession | null = null;
   private activeTouches = new Map<number, { x: number; y: number; id: number }>();
   private documentGeneration = 0;
+  private readonly inspector = new PageInspector();
   private liveInput: {
     id: string;
     page: CdpSession;
@@ -786,6 +812,105 @@ export class AgentBrowserRuntime {
       if (this.page !== page)
         throw new CdpUnavailableError("Browser page changed during navigation");
     };
+  }
+
+  /** Accessibility snapshot of the attached page. Refs stay valid until the document changes. */
+  async snapshot(options: SnapshotInput): Promise<SnapshotResult> {
+    return this.inspector.snapshot(await this.requirePage(), options);
+  }
+
+  /** Buffered console, exception and network activity; bodies are read from the page only on request. */
+  async logs(query: LogsInput, bodyDirectory: string): Promise<LogsResult> {
+    const result = this.inspector.logs(query);
+    return query.includeBodies
+      ? this.inspector.withBodies(await this.requirePage(), result, {
+          inlineBytes: query.bodyInlineBytes,
+          directory: bodyDirectory,
+        })
+      : result;
+  }
+
+  /** Confirm a snapshot ref still names its element and return a clickable viewport point. */
+  async resolveRef(ref: string): Promise<ResolvedRef> {
+    return this.inspector.resolveRef(await this.requirePage(), ref);
+  }
+
+  async focusRefForFill(ref: string): Promise<void> {
+    await this.inspector.focusForFill(await this.requirePage(), ref);
+  }
+
+  async evaluate(input: EvaluateInput): Promise<EvaluateResult> {
+    return this.inspector.evaluate(await this.requirePage(), input);
+  }
+
+  /** Start recording the session's network traffic. Response bodies are embedded only for "text". */
+  async harStart(content: "none" | "text"): Promise<void> {
+    await this.invoke([
+      "--session",
+      this.session,
+      "--json",
+      "network",
+      "har",
+      "start",
+      "--content",
+      content,
+    ]);
+  }
+
+  /** Export the recording to `path` and end it. Returns how many requests it holds. */
+  async harStop(path: string): Promise<number | null> {
+    const reply = await this.invoke([
+      "--session",
+      this.session,
+      "--json",
+      "network",
+      "har",
+      "stop",
+      path,
+    ]);
+    const data = reply && typeof reply === "object" && "data" in reply ? reply.data : null;
+    const count =
+      data && typeof data === "object" && "requestCount" in data ? data.requestCount : null;
+    return typeof count === "number" ? count : null;
+  }
+
+  /** Start a Chrome DevTools trace of the session. */
+  async traceStart(): Promise<void> {
+    await this.invoke(["--session", this.session, "--json", "trace", "start"]);
+  }
+
+  /** Stop the trace and save it to `path`. */
+  async traceStop(path: string): Promise<void> {
+    await this.invoke(["--session", this.session, "--json", "trace", "stop", path]);
+  }
+
+  async selectOption(ref: string, values: readonly string[]): Promise<{ selected: string[] }> {
+    const page = await this.requirePage();
+    return selectOptions(page, ref, await this.inspector.elementNode(page, ref), values);
+  }
+
+  async screenshot(input: ScreenshotInput, directory: string): Promise<ScreenshotResult> {
+    return saveScreenshot(await this.requirePage(), this.inspector, input, directory);
+  }
+
+  async storage(input: StorageInput): Promise<object> {
+    return readStorage(await this.requirePage(), input);
+  }
+
+  async performance(): Promise<object> {
+    return readPerformance(await this.requirePage());
+  }
+
+  async checkWait(wait: WaitForInput): Promise<WaitCheck> {
+    return checkWait(await this.requirePage(), this.inspector, wait);
+  }
+
+  dialog(): PendingDialog | null {
+    return this.inspector.pendingDialog();
+  }
+
+  async handleDialog(accept: boolean, promptText?: string): Promise<void> {
+    await this.inspector.handleDialog(await this.requirePage(), accept, promptText);
   }
 
   async emulate(device: DeviceEmulation): Promise<void> {
@@ -1522,12 +1647,7 @@ export class AgentBrowserRuntime {
     this.assertHeldKeyCapacity(code);
     await this.dispatchInput(
       "Input.dispatchKeyEvent",
-      {
-        type: "keyDown",
-        key,
-        code,
-        text: key.length === 1 ? key : undefined,
-      },
+      nativeKeyEvent({ kind: "key", type: "down", key, code, modifiers: 0, repeat: false }),
       gestureId,
       undefined,
       () => this.heldKeys.set(code, { key, code }),
@@ -1537,7 +1657,11 @@ export class AgentBrowserRuntime {
   /** Release on a current channel; its end cleanup still owns the original
    * page if navigation or attachment loss prevents this ordinary key-up. */
   async keyUp(key: string, code = key, gestureId?: string): Promise<void> {
-    await this.dispatchInput("Input.dispatchKeyEvent", { type: "keyUp", key, code }, gestureId);
+    await this.dispatchInput(
+      "Input.dispatchKeyEvent",
+      nativeKeyEvent({ kind: "key", type: "up", key, code, modifiers: 0, repeat: false }),
+      gestureId,
+    );
     this.heldKeys.delete(code);
   }
 
@@ -2041,6 +2165,8 @@ export class AgentBrowserRuntime {
         this.invalidateScreencastFrame();
       }
     });
+    // Subscribe before Runtime.enable so buffered console messages are replayed into the inspector.
+    await this.inspector.bind(page);
     await Promise.all([page.send("Page.enable"), page.send("Runtime.enable")]);
     const tree = await page.send<{ frameTree?: { frame: { id: string } } }>("Page.getFrameTree");
     rootFrameId = tree.frameTree?.frame.id ?? rootFrameId;

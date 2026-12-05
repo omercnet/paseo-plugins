@@ -4,7 +4,26 @@ import { chmod, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { ZodType } from "zod";
+import {
+  clickRefInputSchema,
+  dialogInputSchema,
+  evaluateInputSchema,
+  fillRefInputSchema,
+  harStartInputSchema,
+  harStopInputSchema,
+  hoverRefInputSchema,
+  logsInputSchema,
+  performanceInputSchema,
+  pressKeyInputSchema,
+  screenshotInputSchema,
+  scrollInputSchema,
+  selectRefInputSchema,
+  snapshotInputSchema,
+  storageInputSchema,
+  waitForInputSchema,
+} from "../shared/agent-inspect";
 import type { BrowserFrame, BrowserState, BrowserVideoSettings } from "../shared/browser";
 import {
   beginBrowserGestureRpc,
@@ -40,6 +59,42 @@ import {
   type RuntimeResponse,
   type RuntimeResult,
 } from "./runtime-protocol";
+
+const INSPECTION_OPERATIONS = ["snapshot", "logs", "screenshot", "storage", "performance"] as const;
+const SESSION_OPERATIONS = [
+  "har-start",
+  "har-stop",
+  "trace-start",
+  "trace-stop",
+  "dialog",
+  "wait-for",
+] as const;
+const ELEMENT_ACTION_OPERATIONS = [
+  "click-ref",
+  "fill-ref",
+  "hover-ref",
+  "press-key",
+  "scroll",
+  "select-ref",
+] as const;
+type InspectionOperation = (typeof INSPECTION_OPERATIONS)[number];
+type SessionOperation = (typeof SESSION_OPERATIONS)[number];
+type ElementActionOperation = (typeof ELEMENT_ACTION_OPERATIONS)[number];
+
+const RECORDING_METHODS = {
+  "har-start": "har.start",
+  "har-stop": "har.stop",
+  "trace-start": "trace.start",
+  "trace-stop": "trace.stop",
+} as const;
+const WAIT_POLL_MS = 250;
+
+function isOneOf<Operation extends string>(
+  operations: readonly Operation[],
+  operation: string,
+): operation is Operation {
+  return (operations as readonly string[]).includes(operation);
+}
 
 const DIRECTORY_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -698,7 +753,9 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
       operation === "status" ||
       operation === "capture" ||
       operation === "acquire-control" ||
-      operation === "tabs.list"
+      operation === "tabs.list" ||
+      isOneOf(SESSION_OPERATIONS, operation) ||
+      isOneOf(INSPECTION_OPERATIONS, operation)
     ) {
       return execute();
     }
@@ -726,6 +783,12 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
     if (operation === "tabs.list") {
       const listed = await this.browserPolicy.listTabs(binding.workspaceId!);
       return { ...listed, selectedTabId: binding.tabId };
+    }
+    if (isOneOf(INSPECTION_OPERATIONS, operation)) {
+      return (await this.requestAgentInspection(binding, operation, data)) as unknown as JsonValue;
+    }
+    if (isOneOf(SESSION_OPERATIONS, operation)) {
+      return (await this.requestAgentSession(binding, operation, data)) as unknown as JsonValue;
     }
     if (operation === "tabs.select") {
       const tabId = requireText(data, "tabId");
@@ -815,6 +878,7 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
       const selectionRevision = binding.selectionRevision;
       const expected = expectedState(binding);
       let result: { state: BrowserState };
+      let detail: JsonValue | undefined;
       if (operation === "navigate") {
         result = await this.browserPolicy.navigate(
           parseAgentInput(navigateBrowserRpc.input, {
@@ -852,6 +916,24 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
             event: data.event,
           }),
         );
+      } else if (operation === "evaluate") {
+        const evaluated = await this.browserPolicy.evaluate({
+          viewerToken,
+          controlToken,
+          expected,
+          evaluate: parseAgentInput(evaluateInputSchema, data),
+        });
+        result = evaluated;
+        detail = evaluated.result;
+      } else if (isOneOf(ELEMENT_ACTION_OPERATIONS, operation)) {
+        const acted = await this.browserPolicy.elementAction({
+          viewerToken,
+          controlToken,
+          expected,
+          action: parseElementAction(operation, data),
+        });
+        result = acted;
+        detail = acted.result;
       } else {
         throw new RuntimeProtocolError("INVALID_REQUEST", `Unknown agent operation: ${operation}`);
       }
@@ -861,11 +943,159 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
       }
       binding.lastState = result.state;
       binding.lastFrame = null;
-      return result as unknown as JsonValue;
+      return (detail === undefined
+        ? result
+        : { state: result.state, result: detail }) as unknown as JsonValue;
     } catch (error) {
       if (error instanceof RuntimeProtocolError && error.code === "UNKNOWN_OUTCOME")
         this.invalidateAgentObservations(binding.workspaceId!);
+      if (isLapsedControl(error)) {
+        binding.viewerToken = null;
+        binding.controlToken = null;
+        throw new RuntimeProtocolError("AUTHENTICATION_FAILED", this.lapseMessage(error));
+      }
       throw error;
+    }
+  }
+
+  /**
+   * Say which credential lapsed and after how long, from the same durations the policy enforces.
+   * Observation renews only the viewer; control is renewed only by acquiring it and by control actions.
+   */
+  private lapseMessage(error: Error): string {
+    if (isInvalidViewer(error)) {
+      const seconds = this.browserPolicy.viewerTtlMs / 1000;
+      return `${error.message}. The agent's browser viewer session lapses after ${seconds} seconds without any browser call. Call shared_browser_acquire_control to take control again.`;
+    }
+    const seconds = this.browserPolicy.controlLeaseMs / 1000;
+    return `${error.message}. The agent's browser control lapses after ${seconds} seconds without a control action (navigate, click, fill, evaluate and the like); observing the page with snapshot, capture or screenshot does not renew it. Call shared_browser_acquire_control to take control again.`;
+  }
+
+  /** Read-only page inspection. Updates the observed state so later ref actions are fenced against it. */
+  private async requestAgentInspection(
+    binding: AgentBinding,
+    operation: InspectionOperation,
+    input: Record<string, JsonValue>,
+  ): Promise<{ state: BrowserState; result: JsonValue }> {
+    const selectionRevision = binding.selectionRevision;
+    const inspected = (
+      operation === "snapshot"
+        ? ["inspect.snapshot", parseAgentInput(snapshotInputSchema, input)]
+        : operation === "logs"
+          ? ["inspect.logs", parseAgentInput(logsInputSchema, input)]
+          : operation === "screenshot"
+            ? ["inspect.screenshot", parseAgentInput(screenshotInputSchema, input)]
+            : operation === "storage"
+              ? ["inspect.storage", parseAgentInput(storageInputSchema, input)]
+              : ["inspect.performance", parseAgentInput(performanceInputSchema, input)]
+    ) as [Parameters<SessionManager["inspect"]>[1], JsonValue];
+    const run = async (viewerToken: string) =>
+      this.browserPolicy.inspect(viewerToken, inspected[0], inspected[1]);
+    let result: { state: BrowserState; result: JsonValue };
+    try {
+      result = await run(await this.ensureAgentViewer(binding));
+    } catch (error) {
+      if (!isInvalidViewer(error)) throw error;
+      binding.viewerToken = null;
+      binding.controlToken = null;
+      result = await run(await this.ensureAgentViewer(binding));
+    }
+    this.assertAgentBindingCurrent(binding);
+    if (binding.selectionRevision !== selectionRevision) {
+      throw new RuntimeProtocolError("INVALID_REQUEST", "Agent tab changed during inspection");
+    }
+    binding.lastState = result.state;
+    binding.tabId = result.state.tabId ?? null;
+    return result;
+  }
+
+  /** Run a viewer-bound request, re-attaching once if the agent's viewer expired, and fail if the binding was revoked. */
+  private async withAgentViewer<Result>(
+    binding: AgentBinding,
+    run: (viewerToken: string) => Promise<Result>,
+  ): Promise<Result> {
+    let result: Result;
+    try {
+      result = await run(await this.ensureAgentViewer(binding));
+    } catch (error) {
+      if (!isInvalidViewer(error)) throw error;
+      binding.viewerToken = null;
+      binding.controlToken = null;
+      result = await run(await this.ensureAgentViewer(binding));
+    }
+    this.assertAgentBindingCurrent(binding);
+    return result;
+  }
+
+  /**
+   * Recording, dialog and wait operations. They observe nothing, so they skip the navigation and
+   * tab-selection fences of an inspection: a user navigating while the agent starts or stops must
+   * not turn an applied start or stop into an error the agent would retry into a refusal.
+   */
+  private async requestAgentSession(
+    binding: AgentBinding,
+    operation: SessionOperation,
+    input: Record<string, JsonValue>,
+  ): Promise<{ result: JsonValue }> {
+    if (operation === "wait-for") return { result: await this.waitForCondition(binding, input) };
+    if (operation === "dialog") {
+      const { action } = parseAgentInput(dialogInputSchema, input);
+      if (action === "status") {
+        return {
+          result: await this.withAgentViewer(binding, (viewerToken) =>
+            this.browserPolicy.sessionOperation(viewerToken, "dialog.status", {}),
+          ),
+        };
+      }
+      const controlToken = binding.controlToken;
+      if (!controlToken)
+        throw new RuntimeProtocolError(
+          "AUTHENTICATION_FAILED",
+          "Agent does not hold browser control",
+        );
+      return {
+        result: await this.withAgentViewer(binding, (viewerToken) =>
+          this.browserPolicy.answerDialog(viewerToken, controlToken, input),
+        ),
+      };
+    }
+    // Reject a malformed request here; the runtime owner parses it again to apply the defaults.
+    if (operation === "har-start") parseAgentInput(harStartInputSchema, input);
+    else if (operation === "har-stop" || operation === "trace-stop")
+      parseAgentInput(harStopInputSchema, input);
+    return {
+      result: await this.withAgentViewer(binding, (viewerToken) =>
+        this.browserPolicy.sessionOperation(viewerToken, RECORDING_METHODS[operation], input),
+      ),
+    };
+  }
+
+  /** Poll until every condition holds, the agent's timeout passes, or a dialog blocks the page. */
+  private async waitForCondition(
+    binding: AgentBinding,
+    input: Record<string, JsonValue>,
+  ): Promise<JsonValue> {
+    const wait = parseAgentInput(waitForInputSchema, input);
+    if (
+      wait.text === undefined &&
+      wait.textGone === undefined &&
+      wait.urlContains === undefined &&
+      !wait.networkIdle
+    )
+      throw new RuntimeProtocolError("INVALID_REQUEST", "Give at least one condition to wait for");
+    const started = Date.now();
+    for (;;) {
+      const checked = asObject(
+        await this.withAgentViewer(binding, (viewerToken) =>
+          this.browserPolicy.sessionOperation(viewerToken, "wait.check", input),
+        ),
+      );
+      const waitedMs = Date.now() - started;
+      if (checked.matched === true) return { matched: true, waitedMs };
+      const blocked = checked.dialog !== undefined;
+      if (blocked || waitedMs >= wait.timeoutMs)
+        return { matched: false, timedOut: !blocked, waitedMs, ...checked };
+      await sleep(WAIT_POLL_MS);
     }
   }
 
@@ -1242,6 +1472,26 @@ function parseAgentInput<Value>(schema: ZodType<Value>, value: unknown): Value {
   return parsed.data;
 }
 
+function parseElementAction(
+  operation: ElementActionOperation,
+  data: Record<string, JsonValue>,
+): Parameters<SessionManager["elementAction"]>[0]["action"] {
+  switch (operation) {
+    case "click-ref":
+      return { kind: "click", ...parseAgentInput(clickRefInputSchema, data) };
+    case "fill-ref":
+      return { kind: "fill", ...parseAgentInput(fillRefInputSchema, data) };
+    case "hover-ref":
+      return { kind: "hover", ...parseAgentInput(hoverRefInputSchema, data) };
+    case "press-key":
+      return { kind: "key", ...parseAgentInput(pressKeyInputSchema, data) };
+    case "scroll":
+      return { kind: "scroll", ...parseAgentInput(scrollInputSchema, data) };
+    case "select-ref":
+      return { kind: "select", ...parseAgentInput(selectRefInputSchema, data) };
+  }
+}
+
 function asObject(value: JsonValue): Record<string, JsonValue> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new RuntimeProtocolError("INVALID_REQUEST", "Browser input must be an object");
@@ -1285,6 +1535,14 @@ function stateFromPolicyResult(result: unknown): BrowserState {
   if (!result || typeof result !== "object" || !("state" in result))
     throw new RuntimeProtocolError("RUNTIME_FAILURE", "Browser policy returned no state");
   return result.state as BrowserState;
+}
+
+function isLapsedControl(error: unknown): error is Error {
+  return (
+    error instanceof Error &&
+    (isInvalidViewer(error) ||
+      error.message.includes("Browser control lease is invalid or expired"))
+  );
 }
 
 function isInvalidViewer(error: unknown): boolean {

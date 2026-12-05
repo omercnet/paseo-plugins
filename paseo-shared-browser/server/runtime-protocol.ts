@@ -37,6 +37,24 @@ export type AgentBrowserOperation =
   | "navigate"
   | "input"
   | "viewport"
+  | "snapshot"
+  | "logs"
+  | "har-start"
+  | "har-stop"
+  | "select-ref"
+  | "hover-ref"
+  | "press-key"
+  | "scroll"
+  | "wait-for"
+  | "dialog"
+  | "screenshot"
+  | "storage"
+  | "performance"
+  | "trace-start"
+  | "trace-stop"
+  | "evaluate"
+  | "click-ref"
+  | "fill-ref"
   | "tabs.list"
   | "tabs.create"
   | "tabs.select"
@@ -297,7 +315,29 @@ function requireAgentOperation(value: unknown): AgentBrowserOperation {
     value === "release-control" ||
     value === "navigate" ||
     value === "input" ||
-    value === "viewport"
+    value === "viewport" ||
+    value === "snapshot" ||
+    value === "logs" ||
+    value === "har-start" ||
+    value === "har-stop" ||
+    value === "select-ref" ||
+    value === "hover-ref" ||
+    value === "press-key" ||
+    value === "scroll" ||
+    value === "wait-for" ||
+    value === "dialog" ||
+    value === "screenshot" ||
+    value === "storage" ||
+    value === "performance" ||
+    value === "trace-start" ||
+    value === "trace-stop" ||
+    value === "evaluate" ||
+    value === "click-ref" ||
+    value === "fill-ref" ||
+    value === "tabs.list" ||
+    value === "tabs.create" ||
+    value === "tabs.select" ||
+    value === "tabs.close"
   )
     return value;
   throw new RuntimeProtocolError("INVALID_REQUEST", "Unknown agent browser operation");

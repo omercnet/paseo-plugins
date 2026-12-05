@@ -6,22 +6,29 @@ import {
   type SettingsInputHandle,
   SettingsSection,
   SettingsSelect,
+  SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
 import { Text } from "react-native";
-import { type AgentAccessMode, agentAccessSettings, parseEntries } from "../shared/agent-access";
+import {
+  type AgentAccessMode,
+  agentAccessSettings,
+  parseBodyInlineBytes,
+  parseEntries,
+} from "../shared/agent-access";
 
 const MODE_OPTIONS: readonly { label: string; value: AgentAccessMode }[] = [
   { label: "Every new agent", value: "all" },
   { label: "Only the agents listed below", value: "listed" },
 ];
 
-type ListName = "providers" | "workspaces" | "projects" | "labels";
-const NO_ERRORS: Record<ListName, string | null> = {
+type FieldName = "providers" | "workspaces" | "projects" | "labels" | "bodyBytes";
+const NO_ERRORS: Record<FieldName, string | null> = {
   providers: null,
   workspaces: null,
   projects: null,
   labels: null,
+  bodyBytes: null,
 };
 
 /** Settings screen: which new agents get the browser tool. */
@@ -31,10 +38,11 @@ export function AgentAccessSettings({ theme }: PluginSurfaceProps) {
   const workspaces = useRef<SettingsInputHandle>(null);
   const projects = useRef<SettingsInputHandle>(null);
   const labels = useRef<SettingsInputHandle>(null);
+  const bodyBytes = useRef<SettingsInputHandle>(null);
   // Errors belong to the revision they were found on; a newer revision (another client saved) clears them.
   const [found, setFound] = useState<{
     revision: string | null;
-    errors: Record<ListName, string | null>;
+    errors: Record<FieldName, string | null>;
   }>({ revision: null, errors: NO_ERRORS });
   const muted = { color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 19 };
 
@@ -66,28 +74,31 @@ export function AgentAccessSettings({ theme }: PluginSurfaceProps) {
   const { values } = settings;
   const listErrors = found.revision === settings.revision ? found.errors : NO_ERRORS;
   const save = (next: typeof values) => void settings.save(next, settings.revision);
-  // The lists as typed, parsed the same way for Save and for a mode change, so unsaved text is never
-  // lost to the revision remount. A list that does not parse shows its error and nothing is saved.
-  const typedLists = () => {
+  // The typed fields, parsed the same way for Save and for a mode change, so unsaved text is never
+  // lost to the revision remount. A field that does not parse shows its error and nothing is saved.
+  const typedFields = () => {
     const parsed = {
       providers: parseEntries(providers.current?.getText() ?? ""),
       workspaces: parseEntries(workspaces.current?.getText() ?? ""),
       projects: parseEntries(projects.current?.getText() ?? ""),
       labels: parseEntries(labels.current?.getText() ?? ""),
+      bodyBytes: parseBodyInlineBytes(bodyBytes.current?.getText() ?? ""),
     };
     const errors = {
       providers: parsed.providers.error,
       workspaces: parsed.workspaces.error,
       projects: parsed.projects.error,
       labels: parsed.labels.error,
+      bodyBytes: parsed.bodyBytes.error,
     };
     setFound({ revision: settings.revision, errors });
-    if (errors.providers || errors.workspaces || errors.projects || errors.labels) return null;
+    if (parsed.bodyBytes.bytes === null || Object.values(errors).some(Boolean)) return null;
     return {
       providers: parsed.providers.entries,
       workspaces: parsed.workspaces.entries,
       projects: parsed.projects.entries,
       labels: parsed.labels.entries,
+      networkBodyInlineBytes: parsed.bodyBytes.bytes,
     };
   };
   return (
@@ -102,7 +113,7 @@ export function AgentAccessSettings({ theme }: PluginSurfaceProps) {
           options={MODE_OPTIONS}
           disabled={settings.saving}
           onValueChange={(mode) => {
-            const lists = typedLists();
+            const lists = typedFields();
             if (lists) save({ ...values, ...lists, mode });
           }}
         />
@@ -142,12 +153,49 @@ export function AgentAccessSettings({ theme }: PluginSurfaceProps) {
           onChangeText={() => {}}
           disabled={settings.saving}
         />
+        <SettingsSwitch
+          label="Allow JavaScript evaluation"
+          hint="Gives agents shared_browser_evaluate, which runs script in the page and can read or change anything the page can. Applies to agents whose browser tool starts after the change."
+          value={values.evaluate}
+          disabled={settings.saving}
+          onValueChange={(evaluate) => save({ ...values, evaluate })}
+        />
+        <SettingsSwitch
+          label="Allow network body capture"
+          hint="Lets agents read full request and response bodies through shared_browser_logs. Bodies can contain credentials, tokens and personal data from any page in the shared browser. Applies to agents whose browser tool starts after the change."
+          value={values.networkBodies}
+          disabled={settings.saving}
+          onValueChange={(networkBodies) => save({ ...values, networkBodies })}
+        />
+        <SettingsSwitch
+          label="Allow HAR and trace recording"
+          hint="Lets agents record the shared browser as a HAR file (shared_browser_har_start and shared_browser_har_stop) or a Chrome performance trace (shared_browser_trace_start and shared_browser_trace_stop). A HAR holds request and response headers, including cookies and authorization tokens, for every tab, and response bodies only while Allow network body capture is also on. A trace lists the URLs and activity of every tab. The files are deleted when the browser session ends. Applies to agents whose browser tool starts after the change."
+          value={values.harRecording}
+          disabled={settings.saving}
+          onValueChange={(harRecording) => save({ ...values, harRecording })}
+        />
+        <SettingsSwitch
+          label="Allow cookie and storage access"
+          hint="Lets agents read the cookies (including HttpOnly session cookies), localStorage and sessionStorage of the page open in the shared browser with shared_browser_storage. These often hold login tokens. Applies to agents whose browser tool starts after the change."
+          value={values.storageAccess}
+          disabled={settings.saving}
+          onValueChange={(storageAccess) => save({ ...values, storageAccess })}
+        />
+        <SettingsInput
+          ref={bodyBytes}
+          label="Inline body limit (bytes)"
+          hint="A request or response body larger than this is saved to a file instead of being returned to the agent, which is given the file's path. Binary bodies always go to a file. 0 saves every body to a file. The files are deleted when the browser session ends."
+          initialValue={String(values.networkBodyInlineBytes)}
+          error={listErrors.bodyBytes}
+          onChangeText={() => {}}
+          disabled={settings.saving}
+        />
         <SettingsAction
-          label="Save the lists"
+          label="Save the lists and limit"
           actionLabel="Save"
           disabled={settings.saving}
           onPress={() => {
-            const lists = typedLists();
+            const lists = typedFields();
             if (lists) save({ ...values, ...lists });
           }}
         />

@@ -1,6 +1,20 @@
 import { createHash, randomUUID } from "node:crypto";
+import { mkdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import {
+  dialogInputSchema,
+  elementRefSchema,
+  evaluateInputSchema,
+  harStartInputSchema,
+  harStopInputSchema,
+  logsInputSchema,
+  screenshotInputSchema,
+  selectRefInputSchema,
+  snapshotInputSchema,
+  storageInputSchema,
+  waitForInputSchema,
+} from "../shared/agent-inspect";
 import { browserGestureKeySchema, MAX_BROWSER_TABS } from "../shared/browser";
 import { videoBitrateSchema, videoFrameRateSchema } from "../shared/video-settings";
 import {
@@ -10,6 +24,7 @@ import {
   type RuntimeTarget,
 } from "./agent-browser-runtime";
 import { CdpUnknownOutcomeError } from "./cdp";
+import { agentKeyIdentity } from "./keyboard-input";
 import { resolveBrowserRuntimeRoot } from "./runtime-path";
 import type { JsonValue } from "./runtime-protocol";
 import type { RuntimeOwner } from "./supervisor";
@@ -32,6 +47,10 @@ interface OwnedRuntime {
   display: PrivateVirtualDisplay | null;
   /** Bounded, secret-free reason an opted-in private display is not in use. */
   displayNotice: string | null;
+  /** A HAR recording is running in this browser session. A relaunch makes a new session, so it starts false. */
+  harRecording: boolean;
+  /** A Chrome trace is running in this browser session. Starts false for the same reason as harRecording. */
+  traceRecording: boolean;
 }
 interface RuntimeOwnerOptions {
   initialUrl?: string;
@@ -52,6 +71,18 @@ interface RuntimeOwnerOptions {
 
 function paseoHome(): string {
   return process.env.PASEO_HOME ?? join(homedir(), ".paseo");
+}
+
+/**
+ * Files saved for agents (response bodies, HAR recordings) belong to a live browser session. A
+ * supervisor starting up has no sessions yet, so whatever is here outlived the supervisor that
+ * wrote it.
+ */
+export async function removeSessionFiles(): Promise<void> {
+  await rm(join(paseoHome(), "plugin-data", "shared-browser", "session-files"), {
+    recursive: true,
+    force: true,
+  });
 }
 
 /** Retain omission for legacy/native held-key inference; reject malformed explicit masks. */
@@ -75,6 +106,11 @@ async function orderedTargets(owned: OwnedRuntime): Promise<RuntimeTarget[]> {
   }
   owned.tabOrder = surviving;
   return surviving.map((targetId) => byId.get(targetId)!);
+}
+
+/** Inspection results carry optional fields; the IPC boundary accepts only defined JSON. */
+function toJson(value: object): JsonValue {
+  return JSON.parse(JSON.stringify(value)) as JsonValue;
 }
 
 /** Give each page its own CDP attachment and media state within one Chromium profile. */
@@ -111,6 +147,7 @@ export async function createRuntimeOwner(
   const home = paseoHome();
   const root = join(home, "plugin-data", "shared-browser");
   const runtimeRoot = resolveBrowserRuntimeRoot(home);
+  const sessionFilesRoot = join(root, "session-files");
   const ipcDirectory =
     process.platform === "win32"
       ? join(root, "ipc")
@@ -181,6 +218,8 @@ export async function createRuntimeOwner(
           tabOrder: [identity.targetId],
           display,
           displayNotice,
+          harRecording: false,
+          traceRecording: false,
         };
       } catch (error) {
         let cleanupFailure: unknown = null;
@@ -251,7 +290,48 @@ export async function createRuntimeOwner(
         owned.tabs.delete(targetId);
         if (!gone) throw new CdpUnknownOutcomeError("Browser tab close could not be confirmed");
         owned.tabOrder = owned.tabOrder.filter((id) => id !== targetId);
+        await rm(join(sessionFilesRoot, owned.runtimeId, targetId), {
+          recursive: true,
+          force: true,
+        });
         return null;
+      }
+      // The recording belongs to the browser session, not to a tab, so it never attaches a tab runtime.
+      if (operation === "har.start") {
+        if (owned.harRecording)
+          throw new Error("A HAR recording is already running; stop it first");
+        const { content } = harStartInputSchema.parse(data);
+        await owned.runtime.harStart(content);
+        owned.harRecording = true;
+        return { recording: true, content };
+      }
+      if (operation === "har.stop") {
+        if (!owned.harRecording) throw new Error("No HAR recording is running; start one first");
+        const { name } = harStopInputSchema.parse(data);
+        const directory = join(sessionFilesRoot, owned.runtimeId);
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        const fileName = name ?? `recording-${Date.now()}`;
+        const path = join(directory, fileName.endsWith(".har") ? fileName : `${fileName}.har`);
+        const requests = await owned.runtime.harStop(path);
+        owned.harRecording = false;
+        return { path, requests };
+      }
+      if (operation === "trace.start") {
+        if (owned.traceRecording) throw new Error("A trace is already running; stop it first");
+        await owned.runtime.traceStart();
+        owned.traceRecording = true;
+        return { recording: true };
+      }
+      if (operation === "trace.stop") {
+        if (!owned.traceRecording) throw new Error("No trace is running; start one first");
+        const { name } = harStopInputSchema.parse(data);
+        const directory = join(sessionFilesRoot, owned.runtimeId);
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        const fileName = name ?? `trace-${Date.now()}`;
+        const path = join(directory, fileName.endsWith(".json") ? fileName : `${fileName}.json`);
+        await owned.runtime.traceStop(path);
+        owned.traceRecording = false;
+        return { path, bytes: (await stat(path)).size };
       }
       const targetId = typeof data.targetId === "string" ? data.targetId : null;
       // Keep the launch page on its original CDP session. A second session on
@@ -316,6 +396,48 @@ export async function createRuntimeOwner(
         case "video.invalidate":
           runtime.invalidateQueuedVideoFrames();
           return null;
+        case "inspect.snapshot":
+          return toJson(await runtime.snapshot(snapshotInputSchema.parse(data)));
+        case "inspect.logs":
+          return toJson(
+            await runtime.logs(
+              logsInputSchema.parse(data),
+              join(sessionFilesRoot, owned.runtimeId, targetId ?? owned.rootTargetId),
+            ),
+          );
+        case "inspect.select": {
+          const { ref, values } = selectRefInputSchema.parse(data);
+          return toJson(await runtime.selectOption(ref, values));
+        }
+        case "inspect.screenshot":
+          return toJson(
+            await runtime.screenshot(
+              screenshotInputSchema.parse(data),
+              join(sessionFilesRoot, owned.runtimeId),
+            ),
+          );
+        case "inspect.storage":
+          return toJson(await runtime.storage(storageInputSchema.parse(data)));
+        case "inspect.performance":
+          return toJson(await runtime.performance());
+        case "wait.check":
+          return toJson(await runtime.checkWait(waitForInputSchema.parse(data)));
+        case "dialog.status": {
+          const dialog = runtime.dialog();
+          return dialog ? toJson(dialog) : null;
+        }
+        case "dialog.handle": {
+          const { action, promptText } = dialogInputSchema.parse(data);
+          await runtime.handleDialog(action === "accept", promptText);
+          return null;
+        }
+        case "inspect.resolve":
+          return toJson(await runtime.resolveRef(elementRefSchema.parse(data.ref)));
+        case "inspect.focus":
+          await runtime.focusRefForFill(elementRefSchema.parse(data.ref));
+          return null;
+        case "inspect.evaluate":
+          return toJson(await runtime.evaluate(evaluateInputSchema.parse(data)));
         case "frame":
           return (await runtime.frame(
             Number(data.maxBytes),
@@ -435,12 +557,16 @@ export async function createRuntimeOwner(
         case "text.insert":
           await runtime.insertText(String(data.text), gestureId);
           return null;
-        case "key.down":
-          await runtime.keyDown(String(data.key), String(data.key), gestureId);
+        case "key.down": {
+          const { key, code } = agentKeyIdentity(String(data.key));
+          await runtime.keyDown(key, code, gestureId);
           return null;
-        case "key.up":
-          await runtime.keyUp(String(data.key), String(data.key), gestureId);
+        }
+        case "key.up": {
+          const { key, code } = agentKeyIdentity(String(data.key));
+          await runtime.keyUp(key, code, gestureId);
           return null;
+        }
         default:
           throw new Error(`Unknown browser runtime operation: ${operation}`);
       }
@@ -454,7 +580,10 @@ export async function createRuntimeOwner(
         );
         await owned.runtime.shutdown();
       } finally {
-        await owned.display?.stop();
+        await Promise.all([
+          rm(join(sessionFilesRoot, owned.runtimeId), { recursive: true, force: true }),
+          owned.display?.stop(),
+        ]);
       }
     },
   };

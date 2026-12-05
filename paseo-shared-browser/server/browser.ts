@@ -275,25 +275,13 @@ async function getProductionManager(): Promise<RemoteBrowserManager> {
   if (productionManager) return productionManager;
   productionStart ??= (async () => {
     const manager = new RemoteBrowserManager(
-      new SupervisorClient({ bridgeId: randomUUID(), paths: resolveSupervisorPaths(paseoHome()) }),
+      new SupervisorClient({
+        bridgeId: randomUUID(),
+        paths: resolveSupervisorPaths(paseoHome()),
+        launch: launchSupervisor,
+      }),
     );
-    try {
-      await manager.connect();
-    } catch {
-      await launchSupervisor();
-      let lastError: unknown;
-      for (let attempt = 0; attempt < 50; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        try {
-          await manager.connect();
-          lastError = undefined;
-          break;
-        } catch (error) {
-          lastError = error;
-        }
-      }
-      if (lastError) throw lastError;
-    }
+    await manager.connect();
     if (productionStopped) {
       manager.disconnect();
       throw new Error("Shared Browser plugin is stopping");

@@ -1,6 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
+import type {
+  ClickRefInput,
+  EvaluateInput,
+  FillRefInput,
+  HoverRefInput,
+  PressKeyInput,
+  ScrollInput,
+  SelectRefInput,
+} from "../shared/agent-inspect";
 import {
   type applyDevicePresetRpc,
   type BrowserFrame,
@@ -69,6 +78,7 @@ type UpdateGestureReply = Omit<RpcOutput<typeof updateBrowserGestureRpc>, "state
 };
 type EndGestureInput = RpcInput<typeof endBrowserGestureRpc>;
 type KeepAliveGestureInput = RpcInput<typeof keepAliveBrowserGestureRpc>;
+type MutationAuthority = Pick<SendInput, "viewerToken" | "controlToken" | "expected">;
 
 const VIEWER_TTL_MS = 45_000;
 const CONTROL_LEASE_MS = 30_000;
@@ -225,8 +235,8 @@ export class SessionManager {
   private readonly now: () => number;
   private readonly monotonicNow: () => number;
   private readonly issueToken: () => string;
-  private readonly viewerTtlMs: number;
-  private readonly controlLeaseMs: number;
+  readonly viewerTtlMs: number;
+  readonly controlLeaseMs: number;
   private readonly frameCacheMs: number;
   private readonly maxSessions: number;
   private readonly sessions = new Map<string, BrowserSession>();
@@ -691,6 +701,232 @@ export class SessionManager {
       this.rememberFrame(session, frame, undefined, observedAt);
       return { state, frame: knownFrameId === frame.frameId ? null : frame };
     });
+  }
+
+  /**
+   * Read-only inspection (snapshot, logs) of the viewer's tab. The returned state is the
+   * freshness fence later ref actions are checked against, so a document change during
+   * the read rejects it instead of pairing refs with a different page.
+   */
+  async inspect(
+    viewerToken: string,
+    operation:
+      | "inspect.snapshot"
+      | "inspect.logs"
+      | "inspect.screenshot"
+      | "inspect.storage"
+      | "inspect.performance",
+    input: JsonValue,
+  ): Promise<{ state: BrowserState; result: JsonValue }> {
+    const session = this.requireViewer(viewerToken);
+    return this.serialize(session, async () => {
+      this.pruneExpired(session);
+      this.heartbeatViewer(session, viewerToken);
+      const before = await this.snapshotState(session, viewerToken);
+      if (before.error) throw this.metadataFailure(session, before.error);
+      const result = await this.request(session, operation, input);
+      const state = await this.snapshotState(session, viewerToken);
+      if (state.error) throw this.metadataFailure(session, state.error);
+      if (state.navigationGeneration !== before.navigationGeneration)
+        throw new Error("Browser changed during inspection; request it again");
+      return { state, result };
+    });
+  }
+
+  /**
+   * Operations that act on the browser session rather than observe the page: HAR and trace
+   * recording, dialog status and wait polling. Unlike `inspect` the request is not failed when the
+   * user navigates meanwhile: a start or stop has already happened by then and a retry would be
+   * refused, and a wait expects the page to change.
+   */
+  async sessionOperation(
+    viewerToken: string,
+    operation:
+      | "har.start"
+      | "har.stop"
+      | "trace.start"
+      | "trace.stop"
+      | "dialog.status"
+      | "wait.check",
+    input: JsonValue,
+  ): Promise<JsonValue> {
+    const session = this.requireViewer(viewerToken);
+    return this.serialize(session, async () => {
+      this.pruneExpired(session);
+      this.heartbeatViewer(session, viewerToken);
+      return this.request(session, operation, input);
+    });
+  }
+
+  /**
+   * Accept or dismiss the open dialog. It needs the control lease like any page action, but no
+   * metadata fences: while a dialog is open the page cannot answer them.
+   */
+  async answerDialog(
+    viewerToken: string,
+    controlToken: string,
+    input: JsonValue,
+  ): Promise<JsonValue> {
+    const session = this.requireViewer(viewerToken);
+    return this.serialize(session, async () => {
+      this.requireController(session, viewerToken, controlToken);
+      try {
+        return await this.request(session, "dialog.handle", input);
+      } finally {
+        await this.revokeObservationsAfterMutation(session);
+      }
+    });
+  }
+
+  /** Run page script under the control lease. Any page mutation revokes captured frames. */
+  async evaluate(
+    input: MutationAuthority & { evaluate: EvaluateInput },
+  ): Promise<{ state: BrowserState; result: JsonValue }> {
+    const session = this.requireViewer(input.viewerToken);
+    return this.serialize(session, async () => {
+      this.requireMutationAccess(session, input);
+      await this.cancelGesture(session);
+      let result: JsonValue;
+      try {
+        result = await this.request(session, "inspect.evaluate", input.evaluate);
+      } finally {
+        await this.revokeObservationsAfterMutation(session);
+      }
+      this.renewController(session, input.viewerToken);
+      return { state: await this.snapshotState(session, input.viewerToken), result };
+    });
+  }
+
+  /**
+   * Act on an element addressed by a snapshot ref (click, fill, hover, select, scroll to it) or
+   * press a key on the focused one. The ref is re-verified against the live accessibility node
+   * and resolved to a viewport point; the action then runs through the same pinned native
+   * channel as coordinate input. Freshness comes from the observed state generations rather
+   * than a captured frame.
+   */
+  async elementAction(
+    input: MutationAuthority & {
+      action:
+        | ({ kind: "click" } & ClickRefInput)
+        | ({ kind: "fill" } & FillRefInput)
+        | ({ kind: "hover" } & HoverRefInput)
+        | ({ kind: "key" } & PressKeyInput)
+        | ({ kind: "scroll" } & ScrollInput)
+        | ({ kind: "select" } & SelectRefInput);
+    },
+  ): Promise<{ state: BrowserState; result: JsonValue }> {
+    const session = this.requireViewer(input.viewerToken);
+    return this.serialize(session, async () => {
+      this.requireMutationAccess(session, input);
+      const assertTargetCurrent = this.discreteInputGuard(session, input);
+      let result: JsonValue = null;
+      const displayedPoint = (x: number, y: number) => ({
+        x,
+        y,
+        width: session.viewport.width,
+        height: session.viewport.height,
+      });
+      try {
+        await this.cancelGesture(session);
+        await assertTargetCurrent();
+        const { action } = input;
+        if (action.kind === "click") {
+          const resolved = await this.request(session, "inspect.resolve", { ref: action.ref });
+          const point = asRecord(resolved);
+          await this.dispatchDiscreteInput(
+            session,
+            {
+              kind: "click",
+              point: {
+                x: Number(point.x),
+                y: Number(point.y),
+                width: session.viewport.width,
+                height: session.viewport.height,
+              },
+              button: action.button,
+              clickCount: action.clickCount,
+            },
+            assertTargetCurrent,
+          );
+          result = { ref: action.ref, role: point.role ?? null, name: point.name ?? null };
+        } else if (action.kind === "fill") {
+          await this.request(session, "inspect.focus", { ref: action.ref });
+          await this.dispatchDiscreteInput(
+            session,
+            action.text.length > 0
+              ? { kind: "type", text: action.text }
+              : { kind: "key", key: "Backspace" },
+            assertTargetCurrent,
+          );
+          if (action.submit)
+            await this.dispatchDiscreteInput(
+              session,
+              { kind: "key", key: "Enter" },
+              assertTargetCurrent,
+            );
+          result = { ref: action.ref };
+        } else if (action.kind === "hover") {
+          const point = asRecord(
+            await this.request(session, "inspect.resolve", { ref: action.ref }),
+          );
+          await this.dispatchDiscreteInput(
+            session,
+            { kind: "move", point: displayedPoint(Number(point.x), Number(point.y)) },
+            assertTargetCurrent,
+          );
+          result = { ref: action.ref, role: point.role ?? null, name: point.name ?? null };
+        } else if (action.kind === "key") {
+          await this.dispatchDiscreteInput(
+            session,
+            { kind: "key", key: action.key },
+            assertTargetCurrent,
+          );
+          result = { key: action.key };
+        } else if (action.kind === "scroll") {
+          if (action.deltaX === 0 && action.deltaY === 0)
+            throw new Error("Scroll by a nonzero amount");
+          const target = action.ref
+            ? asRecord(await this.request(session, "inspect.resolve", { ref: action.ref }))
+            : null;
+          await this.dispatchDiscreteInput(
+            session,
+            {
+              kind: "scroll",
+              point: target
+                ? displayedPoint(Number(target.x), Number(target.y))
+                : displayedPoint(session.viewport.width / 2, session.viewport.height / 2),
+              deltaX: action.deltaX,
+              deltaY: action.deltaY,
+            },
+            assertTargetCurrent,
+          );
+          result = {
+            ...(action.ref ? { ref: action.ref } : {}),
+            deltaX: action.deltaX,
+            deltaY: action.deltaY,
+          };
+        } else {
+          const chosen = asRecord(
+            await this.request(session, "inspect.select", {
+              ref: action.ref,
+              values: action.values,
+            }),
+          );
+          result = { ref: action.ref, selected: chosen.selected ?? [] };
+        }
+      } finally {
+        await this.revokeObservationsAfterMutation(session);
+      }
+      this.renewController(session, input.viewerToken);
+      return { state: await this.snapshotState(session, input.viewerToken), result };
+    });
+  }
+
+  /** Revoke observation authority even if auxiliary video cleanup fails; it never masks the outcome. */
+  private async revokeObservationsAfterMutation(session: BrowserSession): Promise<void> {
+    const hadVideo = session.videoReceipts.size > 0 || session.videoReads.size > 0;
+    this.invalidateFrames(session);
+    if (hadVideo) await this.request(session, "video.invalidate", null).catch(() => undefined);
   }
 
   /** Change physical density without navigating, switching input mode, or resizing CSS layout. */
@@ -1901,7 +2137,10 @@ export class SessionManager {
    * latency cannot expire it after publication; control, native document and
    * every attachment/display fence still revoke it. No continuation is exposed.
    */
-  private discreteInputGuard(session: BrowserSession, input: SendInput): () => Promise<void> {
+  private discreteInputGuard(
+    session: BrowserSession,
+    input: Pick<SendInput, "viewerToken" | "controlToken">,
+  ): () => Promise<void> {
     const context = {
       viewerToken: input.viewerToken,
       controlToken: input.controlToken,

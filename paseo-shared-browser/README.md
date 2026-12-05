@@ -145,10 +145,86 @@ launch it.
 The injected MCP server exposes `shared_browser_status`, `shared_browser_capture`,
 `shared_browser_acquire_control`, `shared_browser_release_control`,
 `shared_browser_navigate`, `shared_browser_input`, `shared_browser_viewport`,
-`shared_browser_tabs`, `shared_browser_tab_open`, `shared_browser_tab_select`, and
-`shared_browser_tab_close`. It does not
-expose arbitrary CDP commands, JavaScript or page evaluation, browser profile access, or filesystem
-access.
+`shared_browser_tabs`, `shared_browser_tab_open`, `shared_browser_tab_select`,
+`shared_browser_tab_close`, and the page-inspection tools below. It does not
+expose arbitrary CDP commands, browser profile access, or filesystem access.
+
+#### Page inspection tools
+
+Agents can read and act on the page without screenshots:
+
+- `shared_browser_snapshot` returns the accessibility tree (roles, names, values, states, link
+  URLs) as text. Actionable elements and headings carry `[ref=eN]` handles. Refs stay stable across
+  snapshots of the same document, and are dropped when the main document navigates. Options:
+  `ref` scopes to a subtree, `interactiveOnly` lists only actionable elements, `maxChars` bounds
+  the output. Cross-origin iframes are not included.
+- `shared_browser_logs` returns buffered console messages, uncaught exceptions, browser log
+  entries and network requests (method, URL, status, timing; never headers or bodies). `kind`
+  filters (`errors` returns only failures); `sinceId` with the returned `latestId` reads only
+  new entries. Capture starts when the tab is first attached, so requests made by a page that
+  loaded earlier are not recorded. Each tab keeps its last 1,000 entries. `requestId` reads one
+  request.
+- `includeBodies` on `shared_browser_logs` adds the request and response bodies of finished
+  network requests. A text body up to the **Inline body limit** setting (50,000 bytes by default,
+  at most 1,000,000; 1,000,000 bytes per call in total) is returned in the result. A larger body,
+  and every binary body, is written to a file instead: the entry carries `requestBodyFile` or
+  `responseBodyFile` (an absolute path) and the size in bytes, and the agent reads the file with
+  its own tools. Files live under `plugin-data/shared-browser/session-files/` in the Paseo home,
+  readable only by the Paseo user, with no size limit beyond what the browser still holds for a
+  request.
+  They are deleted when the workspace's browser session ends (or its tab closes), and any left by
+  a crashed supervisor are removed when the next one starts. A body the browser no longer holds is
+  reported as `bodyUnavailable`. Settings, under Shared Browser, has **Allow network body
+  capture** (off by default); until it is on, `includeBodies` does not exist on agents' tools.
+  The limit is set there too and agents cannot change it. Bodies can contain credentials and
+  personal data from any page in the shared browser, so enable it only when you want an agent to
+  see them. Changes apply to adapters started afterwards.
+- `shared_browser_har_start` and `shared_browser_har_stop` record the browser's network traffic as
+  a HAR file, for a flow the user walks through themselves. Recording covers every tab of the
+  workspace's browser and holds request and response headers, including cookies and tokens;
+  response bodies are embedded as text only while **Allow network body capture** is on. Stop
+  writes the file under `plugin-data/shared-browser/session-files/` and returns its absolute path
+  and request count; the agent reads or copies it with its own tools. `name` sets the file name.
+  One recording runs at a time, and the file is deleted when the browser session ends, like saved
+  bodies. `shared_browser_trace_start` and `shared_browser_trace_stop` do the same for a Chrome
+  DevTools performance trace (a `.json` file for DevTools or Perfetto). Settings, under Shared
+  Browser, has **Allow HAR and trace recording** (off by default); until it is on, the four tools
+  do not exist on agents' tools. Changes apply to adapters started afterwards.
+- `shared_browser_click_ref` and `shared_browser_fill_ref` act on a snapshot ref. The ref is
+  re-verified against the live element (role and name) and scrolled into view, then the click or
+  text goes through the same trusted native input path as coordinate input. A stale ref or a
+  navigation since the last observation is rejected; take a new snapshot. Both require browser
+  control, like `shared_browser_input`, but not a prior capture.
+- `shared_browser_hover_ref`, `shared_browser_select_ref`, `shared_browser_press_key` and
+  `shared_browser_scroll` are further browser-control actions. Hover and scroll (over a ref, or
+  the middle of the viewport) use the same native input path as click. `select_ref` chooses
+  `<select>` options by value or visible label and fires the page's input and change events
+  (a native dropdown does not take synthetic clicks). `press_key` presses one of Enter, Tab,
+  Backspace, Delete, Escape, the arrows, Home, End, PageUp, PageDown or Space on the focused
+  element; it takes no modifiers.
+- `shared_browser_wait_for` waits until text appears (`text`), disappears (`textGone`), the URL
+  contains a string (`urlContains`) or the network is idle (`networkIdle`: nothing in flight for
+  500 ms), up to `timeoutMs` (10 s by default, 60 s at most). It reports what was still unmet when
+  it gives up, needs no browser control, and polls in short steps so a human can keep using the
+  browser while it waits.
+- `shared_browser_dialog` reports (`status`), accepts or dismisses a JavaScript dialog (alert,
+  confirm, prompt, beforeunload). A dialog blocks the page, so other tools can stall while one is
+  open; `wait_for` returns early with the dialog. Accepting and dismissing need browser control.
+- `shared_browser_screenshot` saves a PNG of the viewport, the whole page (`fullPage`, up to 16,384
+  pixels per side) or one element (`ref`) under `plugin-data/shared-browser/session-files/` and
+  returns its path; the file is deleted when the browser session ends.
+- `shared_browser_performance` reports navigation timing, paint timings, Largest Contentful Paint,
+  Cumulative Layout Shift, a resource summary and the browser's counters for the tab.
+- `shared_browser_storage` reads the page's cookies (HttpOnly included), localStorage and
+  sessionStorage. Cookies and storage often hold login tokens, so Settings, under Shared
+  Browser, has **Allow cookie and storage access** (off by default); until it is on, the tool does
+  not exist on agents' tools. Values over 4,000 characters are cut and each list stops at 200
+  entries. It reads only; there is no tool to set cookies.
+- `shared_browser_evaluate` runs a JavaScript expression in the page's main frame and returns the
+  result as text (80,000 character cap, 10 second default timeout, promises awaited). It can read
+  or change anything the page can, so it requires browser control and invalidates earlier
+  captures. Settings, under Shared Browser, has **Allow JavaScript evaluation** (on by default);
+  turning it off removes the tool from adapters started afterwards.
 
 Each adapter launch receives an opaque credential bound to its workspace. It cannot use that
 credential to operate another workspace's browser. Agent input follows human-priority control: an
