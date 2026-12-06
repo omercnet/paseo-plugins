@@ -8,13 +8,13 @@
       "name": "@omercnet/paseo-context-mode",
       "version": "4.0.10",
       "dependencies": {
-        "context-mode": "2.2.5"
+        "context-mode": "2.2.6"
       }
     },
     "node_modules/context-mode": {
-      "version": "2.2.5",
-      "resolved": "https://registry.npmjs.org/context-mode/-/context-mode-2.2.5.tgz",
-      "integrity": "sha512-xVwboBldb41xNLHO2WGv2xg/ipco8+xFroRRxEJhu2aGXbHErkdLGVdKyc0jqI6iQbbWKsCMhEcJRIvzWKmbDw==",
+      "version": "2.2.6",
+      "resolved": "https://registry.npmjs.org/context-mode/-/context-mode-2.2.6.tgz",
+      "integrity": "sha512-AGjbCBbHZvdj4Io2A8vR0or1Jf+z/L+XFcf1Xjiq2hlxb/bWcvQAH1BmFyogcME1lrZsUIuQDdEQ/GreZwF8AQ==",
       "license": "Elastic-2.0",
       "bin": {
         "context-mode": "cli.mjs"
