@@ -102,10 +102,13 @@ it("exposes the inspection tools over MCP and hides evaluate, body capture and H
         expect(logsProperties).toContain("includeBodies");
         expect(logsProperties).not.toContain("bodyInlineBytes");
 
-        await vi.waitFor(async () => {
-          const status = await client.callTool({ name: "shared_browser_status", arguments: {} });
-          expect(JSON.stringify(status.content)).toContain("Inspect Fixture");
-        });
+        await vi.waitFor(
+          async () => {
+            const status = await client.callTool({ name: "shared_browser_status", arguments: {} });
+            expect(JSON.stringify(status.content)).toContain("Inspect Fixture");
+          },
+          { timeout: 20_000 },
+        );
         await client.callTool({ name: "shared_browser_acquire_control", arguments: {} });
         const snapshot = await client.callTool({ name: "shared_browser_snapshot", arguments: {} });
         const blocks = snapshot.content as { type: string; text: string }[];

@@ -18,7 +18,11 @@ beforeEach(async () => {
   await mkdir(root, { recursive: true });
   paths = {
     root,
-    socket: join(root, "s.sock"),
+    // Windows cannot listen on a socket file in a temp directory; use a named pipe like the real supervisor.
+    socket:
+      process.platform === "win32"
+        ? String.raw`\\.\pipe\paseo-shared-browser-test-${process.pid}`
+        : join(root, "s.sock"),
     token: join(root, "runtime.token"),
     endpoint: join(root, "runtime.json"),
     lock: join(root, "startup.lock"),
