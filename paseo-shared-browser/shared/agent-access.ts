@@ -29,7 +29,7 @@ export const agentAccessSchema = z.object({
   projects: entries,
   labels: entries,
   /** Whether agents get shared_browser_evaluate (arbitrary page script). Applies to adapters started after a change. */
-  evaluate: z.boolean().default(true),
+  evaluate: z.boolean().default(false),
   /** Whether agents can read request and response bodies through shared_browser_logs. Applies to adapters started after a change. */
   networkBodies: z.boolean().default(false),
   /** Whether agents get the HAR and trace start and stop tools. Applies to adapters started after a change. */
@@ -61,7 +61,7 @@ export const DEFAULT_AGENT_ACCESS: AgentAccess = {
   workspaces: [],
   projects: [],
   labels: [],
-  evaluate: true,
+  evaluate: false,
   networkBodies: false,
   harRecording: false,
   storageAccess: false,

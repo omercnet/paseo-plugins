@@ -223,8 +223,9 @@ Agents can read and act on the page without screenshots:
 - `shared_browser_evaluate` runs a JavaScript expression in the page's main frame and returns the
   result as text (80,000 character cap, 10 second default timeout, promises awaited). It can read
   or change anything the page can, so it requires browser control and invalidates earlier
-  captures. Settings, under Shared Browser, has **Allow JavaScript evaluation** (on by default);
-  turning it off removes the tool from adapters started afterwards.
+  captures. Settings, under Shared Browser, has **Allow JavaScript evaluation** (off by default,
+  because page script can read the same cookies and storage that **Allow cookie and storage
+  access** guards); until it is on, the tool does not exist on agents' tools.
 
 Each adapter launch receives an opaque credential bound to its workspace. It cannot use that
 credential to operate another workspace's browser. Agent input follows human-priority control: an

@@ -973,16 +973,7 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
     ) as [Parameters<SessionManager["inspect"]>[1], JsonValue];
     const run = async (viewerToken: string) =>
       this.browserPolicy.inspect(viewerToken, inspected[0], inspected[1]);
-    let result: { state: BrowserState; result: JsonValue };
-    try {
-      result = await run(await this.ensureAgentViewer(binding));
-    } catch (error) {
-      if (!isInvalidViewer(error)) throw error;
-      binding.viewerToken = null;
-      binding.controlToken = null;
-      result = await run(await this.ensureAgentViewer(binding));
-    }
-    this.assertAgentBindingCurrent(binding);
+    const result = await this.withAgentViewer(binding, run);
     if (binding.selectionRevision !== selectionRevision) {
       throw new RuntimeProtocolError("INVALID_REQUEST", "Agent tab changed during inspection");
     }
@@ -991,18 +982,24 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
     return result;
   }
 
-  /** Run a viewer-bound request, re-attaching once if the agent's viewer expired, and fail if the binding was revoked. */
+  /**
+   * Run a viewer-bound request, re-attaching once if the agent's viewer expired, and fail if the binding was revoked.
+   * Only the viewer that failed is dropped: a concurrent request may already have published a newer one.
+   */
   private async withAgentViewer<Result>(
     binding: AgentBinding,
     run: (viewerToken: string) => Promise<Result>,
   ): Promise<Result> {
+    const viewerToken = await this.ensureAgentViewer(binding);
     let result: Result;
     try {
-      result = await run(await this.ensureAgentViewer(binding));
+      result = await run(viewerToken);
     } catch (error) {
       if (!isInvalidViewer(error)) throw error;
-      binding.viewerToken = null;
-      binding.controlToken = null;
+      if (binding.viewerToken === viewerToken) {
+        binding.viewerToken = null;
+        binding.controlToken = null;
+      }
       result = await run(await this.ensureAgentViewer(binding));
     }
     this.assertAgentBindingCurrent(binding);
@@ -1029,16 +1026,18 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
           ),
         };
       }
-      const controlToken = binding.controlToken;
-      if (!controlToken)
-        throw new RuntimeProtocolError(
-          "AUTHENTICATION_FAILED",
-          "Agent does not hold browser control",
-        );
       return {
-        result: await this.withAgentViewer(binding, (viewerToken) =>
-          this.browserPolicy.answerDialog(viewerToken, controlToken, input),
-        ),
+        result: await this.withAgentViewer(binding, (viewerToken) => {
+          // A control lease belongs to the viewer that took it. After a viewer lapse it is cleared,
+          // so the retry stops here instead of sending a token the new viewer cannot use.
+          const controlToken = binding.controlToken;
+          if (!controlToken)
+            throw new RuntimeProtocolError(
+              "AUTHENTICATION_FAILED",
+              "Agent does not hold browser control",
+            );
+          return this.browserPolicy.answerDialog(viewerToken, controlToken, input);
+        }),
       };
     }
     // Reject a malformed request here; the runtime owner parses it again to apply the defaults.

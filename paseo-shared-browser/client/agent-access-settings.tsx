@@ -74,6 +74,12 @@ export function AgentAccessSettings({ theme }: PluginSurfaceProps) {
   const { values } = settings;
   const listErrors = found.revision === settings.revision ? found.errors : NO_ERRORS;
   const save = (next: typeof values) => void settings.save(next, settings.revision);
+  // A switch saves together with the typed fields, like the mode selector, so the revision remount
+  // never throws away unsaved text. If a field does not parse, its error shows and nothing is saved.
+  const saveWithFields = (change: Partial<typeof values>) => {
+    const fields = typedFields();
+    if (fields) save({ ...values, ...fields, ...change });
+  };
   // The typed fields, parsed the same way for Save and for a mode change, so unsaved text is never
   // lost to the revision remount. A field that does not parse shows its error and nothing is saved.
   const typedFields = () => {
@@ -158,28 +164,28 @@ export function AgentAccessSettings({ theme }: PluginSurfaceProps) {
           hint="Gives agents shared_browser_evaluate, which runs script in the page and can read or change anything the page can. Applies to agents whose browser tool starts after the change."
           value={values.evaluate}
           disabled={settings.saving}
-          onValueChange={(evaluate) => save({ ...values, evaluate })}
+          onValueChange={(evaluate) => saveWithFields({ evaluate })}
         />
         <SettingsSwitch
           label="Allow network body capture"
           hint="Lets agents read full request and response bodies through shared_browser_logs. Bodies can contain credentials, tokens and personal data from any page in the shared browser. Applies to agents whose browser tool starts after the change."
           value={values.networkBodies}
           disabled={settings.saving}
-          onValueChange={(networkBodies) => save({ ...values, networkBodies })}
+          onValueChange={(networkBodies) => saveWithFields({ networkBodies })}
         />
         <SettingsSwitch
           label="Allow HAR and trace recording"
           hint="Lets agents record the shared browser as a HAR file (shared_browser_har_start and shared_browser_har_stop) or a Chrome performance trace (shared_browser_trace_start and shared_browser_trace_stop). A HAR holds request and response headers, including cookies and authorization tokens, for every tab, and response bodies only while Allow network body capture is also on. A trace lists the URLs and activity of every tab. The files are deleted when the browser session ends. Applies to agents whose browser tool starts after the change."
           value={values.harRecording}
           disabled={settings.saving}
-          onValueChange={(harRecording) => save({ ...values, harRecording })}
+          onValueChange={(harRecording) => saveWithFields({ harRecording })}
         />
         <SettingsSwitch
           label="Allow cookie and storage access"
           hint="Lets agents read the cookies (including HttpOnly session cookies), localStorage and sessionStorage of the page open in the shared browser with shared_browser_storage. These often hold login tokens. Applies to agents whose browser tool starts after the change."
           value={values.storageAccess}
           disabled={settings.saving}
-          onValueChange={(storageAccess) => save({ ...values, storageAccess })}
+          onValueChange={(storageAccess) => saveWithFields({ storageAccess })}
         />
         <SettingsInput
           ref={bodyBytes}
