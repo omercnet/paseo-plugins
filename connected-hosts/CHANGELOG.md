@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/omercnet/paseo-plugins/compare/connected-hosts-v0.2.6...connected-hosts-v0.3.0) (2026-12-06)
+
+
+### Features
+
+* **connected-hosts:** show a host's Paseo version, scopes and connection time ([#736](https://github.com/omercnet/paseo-plugins/issues/736)) ([5dfe4b7](https://github.com/omercnet/paseo-plugins/commit/5dfe4b785e3a724c604af22db742d3d6f90a33c5))
+
 ## [0.2.6](https://github.com/omercnet/paseo-plugins/compare/connected-hosts-v0.2.5...connected-hosts-v0.2.6) (2026-12-01)
 
 

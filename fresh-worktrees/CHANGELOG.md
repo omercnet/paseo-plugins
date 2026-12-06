@@ -8,6 +8,13 @@
 * Warn and skip the local branch update when the source checkout is dirty instead of blocking workspace creation.
 * Show a workspace-header indicator when a worktree is behind the source branch's remote-tracking ref.
 
+## [4.0.3](https://github.com/omercnet/paseo-plugins/compare/fresh-worktrees-v4.0.2...fresh-worktrees-v4.0.3) (2026-12-06)
+
+
+### Bug Fixes
+
+* **fresh-worktrees:** bound workspace freshness concurrency and cache poll fetches ([#741](https://github.com/omercnet/paseo-plugins/issues/741)) ([@vecyang1](https://github.com/vecyang1)) ([13f9a9f](https://github.com/omercnet/paseo-plugins/commit/13f9a9fb8b5d67d36608a11a0411353d48d86469))
+
 ## [4.0.2](https://github.com/omercnet/paseo-plugins/compare/fresh-worktrees-v4.0.1...fresh-worktrees-v4.0.2) (2026-12-01)
 
 
