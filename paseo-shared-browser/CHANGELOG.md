@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.4.0](https://github.com/omercnet/paseo-plugins/compare/shared-browser-v4.3.1...shared-browser-v4.4.0) (2026-12-06)
+
+
+### Features
+
+* **shared-browser:** apply the provider, workspace and project lists at every session open ([#728](https://github.com/omercnet/paseo-plugins/issues/728)) ([@keithpk](https://github.com/keithpk)) ([093bc7f](https://github.com/omercnet/paseo-plugins/commit/093bc7fd3160c5125c85681c63315eec7548eeda))
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.19.0-beta.1 ([#733](https://github.com/omercnet/paseo-plugins/issues/733)) ([f5b80f2](https://github.com/omercnet/paseo-plugins/commit/f5b80f220951b49f2429bd51e2fd80d74d91c536))
+* **deps:** support Paseo 0.19.1 ([#742](https://github.com/omercnet/paseo-plugins/issues/742)) ([17bd541](https://github.com/omercnet/paseo-plugins/commit/17bd541d84a9051bad79c81de25372c4011bc3ef))
+* **shared-browser:** match a label only when background is false ([#730](https://github.com/omercnet/paseo-plugins/issues/730)) ([@keithpk](https://github.com/keithpk)) ([92adec0](https://github.com/omercnet/paseo-plugins/commit/92adec094c7ec84c342e045d7770484b5af5e5b1))
+
 ## [4.3.1](https://github.com/omercnet/paseo-plugins/compare/shared-browser-v4.3.0...shared-browser-v4.3.1) (2026-12-01)
 
 
