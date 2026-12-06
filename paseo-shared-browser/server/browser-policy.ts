@@ -225,8 +225,8 @@ export class SessionManager {
   private readonly now: () => number;
   private readonly monotonicNow: () => number;
   private readonly issueToken: () => string;
-  private readonly viewerTtlMs: number;
-  private readonly controlLeaseMs: number;
+  readonly viewerTtlMs: number;
+  readonly controlLeaseMs: number;
   private readonly frameCacheMs: number;
   private readonly maxSessions: number;
   private readonly sessions = new Map<string, BrowserSession>();

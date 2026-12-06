@@ -85,7 +85,7 @@ describe("runtime-owned live input", () => {
       state.calls
         .filter((entry) => entry.method === "Input.dispatchKeyEvent")
         .map((entry) => entry.params.type),
-    ).toEqual(["keyDown", "keyUp"]);
+    ).toEqual(["rawKeyDown", "keyUp"]);
     expect(replacementCalls).toEqual([]);
   });
 
@@ -713,6 +713,24 @@ it("applies the same held-key bound to discrete native key-down commands", async
   expect(state.calls.some((call) => call.params.code === "UnknownExtra")).toBe(false);
 });
 
+it("discrete Enter and Space carry text so forms submit and buttons activate", async () => {
+  const state = fixture();
+  await state.runtime.keyDown("Enter", "Enter");
+  await state.runtime.keyUp("Enter", "Enter");
+  await state.runtime.keyDown(" ", "Space");
+  await state.runtime.keyUp(" ", "Space");
+  expect(
+    state.calls
+      .filter((call) => call.method === "Input.dispatchKeyEvent")
+      .map((call) => call.params),
+  ).toMatchObject([
+    { type: "keyDown", key: "Enter", text: "\r", windowsVirtualKeyCode: 13 },
+    { type: "keyUp", code: "Enter", windowsVirtualKeyCode: 13 },
+    { type: "keyDown", key: " ", text: " ", windowsVirtualKeyCode: 32 },
+    { type: "keyUp", code: "Space", windowsVirtualKeyCode: 32 },
+  ]);
+});
+
 it("runtime-owner validates and forwards encoder controls without changing legacy omission", async () => {
   const owner = await createRuntimeOwner();
   const runtime = {
@@ -729,4 +747,23 @@ it("runtime-owner validates and forwards encoder controls without changing legac
   await expect(owner.request(owned, "video.read", { bitrate: 1 })).rejects.toThrow();
   await expect(owner.request(owned, "video.read", { fps: 120 })).rejects.toThrow();
   expect(runtime.readVideo).toHaveBeenCalledTimes(2);
+});
+
+it("runtime-owner maps the agent's Space and Enter names to the DOM key and code", async () => {
+  const owner = await createRuntimeOwner();
+  const keyMock = async (_key: string, _code: string, _gestureId?: string) => undefined;
+  const runtime = { keyDown: vi.fn(keyMock), keyUp: vi.fn(keyMock) };
+  const owned = { runtimeId: "owned", runtime } as unknown as Parameters<typeof owner.request>[0];
+  await owner.request(owned, "key.down", { key: "Space" });
+  await owner.request(owned, "key.up", { key: "Space" });
+  await owner.request(owned, "key.down", { key: "Enter" });
+  await owner.request(owned, "key.up", { key: "Enter" });
+  expect(runtime.keyDown.mock.calls.map(([key, code]) => [key, code])).toEqual([
+    [" ", "Space"],
+    ["Enter", "Enter"],
+  ]);
+  expect(runtime.keyUp.mock.calls.map(([key, code]) => [key, code])).toEqual([
+    [" ", "Space"],
+    ["Enter", "Enter"],
+  ]);
 });

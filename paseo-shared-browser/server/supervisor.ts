@@ -750,25 +750,34 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
         state: await this.selectAgentTab(binding, created.tabId),
       } as unknown as JsonValue;
     }
-    if (operation === "tabs.close") {
-      const viewerToken = binding.viewerToken;
-      const controlToken = binding.controlToken;
-      const tabId = binding.tabId;
-      if (!viewerToken || !controlToken || !tabId) {
-        throw new RuntimeProtocolError("AUTHENTICATION_FAILED", "Agent does not control a tab");
-      }
-      await this.browserPolicy.closeTab({ viewerToken, controlToken, tabId });
-      binding.viewerToken = null;
-      binding.tabId = null;
-      binding.controlToken = null;
-      binding.lastState = null;
-      binding.lastFrame = null;
-      const { tabs } = await this.browserPolicy.listTabs(binding.workspaceId!);
-      const next = tabs[0];
-      if (!next) throw new RuntimeProtocolError("RUNTIME_FAILURE", "Browser has no remaining tab");
-      return { state: await this.selectAgentTab(binding, next.id) } as unknown as JsonValue;
-    }
+    // The credentials the running call used. A lapse forgets only these, so a viewer or control
+    // lease that a concurrent request published in the meantime survives.
+    const used: { viewerToken: string | null; controlToken: string | null } = {
+      viewerToken: null,
+      controlToken: null,
+    };
     try {
+      if (operation === "tabs.close") {
+        const viewerToken = binding.viewerToken;
+        const controlToken = binding.controlToken;
+        const tabId = binding.tabId;
+        if (!viewerToken || !controlToken || !tabId) {
+          throw new RuntimeProtocolError("AUTHENTICATION_FAILED", "Agent does not control a tab");
+        }
+        used.viewerToken = viewerToken;
+        used.controlToken = controlToken;
+        await this.browserPolicy.closeTab({ viewerToken, controlToken, tabId });
+        binding.viewerToken = null;
+        binding.tabId = null;
+        binding.controlToken = null;
+        binding.lastState = null;
+        binding.lastFrame = null;
+        const { tabs } = await this.browserPolicy.listTabs(binding.workspaceId!);
+        const next = tabs[0];
+        if (!next)
+          throw new RuntimeProtocolError("RUNTIME_FAILURE", "Browser has no remaining tab");
+        return { state: await this.selectAgentTab(binding, next.id) } as unknown as JsonValue;
+      }
       if (operation === "acquire-control") {
         const selectionRevision = binding.selectionRevision;
         await this.requestAgentObservation(binding, "status", {});
@@ -780,6 +789,7 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
           );
         }
         const viewerToken = binding.viewerToken!;
+        used.viewerToken = viewerToken;
         const result = await this.browserPolicy.acquireControl(viewerToken, false);
         this.assertAgentBindingCurrent(binding);
         if (binding.selectionRevision !== selectionRevision) {
@@ -802,6 +812,8 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
           "AUTHENTICATION_FAILED",
           "Agent does not hold browser control",
         );
+      used.viewerToken = viewerToken;
+      used.controlToken = controlToken;
       if (operation === "release-control") {
         try {
           const result = await this.browserPolicy.releaseControl(viewerToken, controlToken);
@@ -865,8 +877,37 @@ export class RuntimeSupervisor<Runtime extends RuntimeInstance = RuntimeInstance
     } catch (error) {
       if (error instanceof RuntimeProtocolError && error.code === "UNKNOWN_OUTCOME")
         this.invalidateAgentObservations(binding.workspaceId!);
+      if (isLapsedControl(error)) throw this.lapsedCredentials(binding, error, used);
       throw error;
     }
+  }
+
+  /**
+   * Say which credential lapsed and after how long, from the same durations the policy enforces.
+   * Observation renews only the viewer; control is renewed only by acquiring it and by control actions.
+   */
+  private lapseMessage(error: Error): string {
+    if (isInvalidViewer(error)) {
+      const seconds = this.browserPolicy.viewerTtlMs / 1000;
+      return `${error.message}. The agent's browser viewer session lapses after ${seconds} seconds without a status or capture call or a control action; listing tabs does not renew it. Call shared_browser_acquire_control to take control again.`;
+    }
+    const seconds = this.browserPolicy.controlLeaseMs / 1000;
+    return `${error.message}. The agent's browser control lapses after ${seconds} seconds without a control action (navigate, input, viewport and the like); observing the page with status or capture does not renew it. Call shared_browser_acquire_control to take control again.`;
+  }
+
+  /**
+   * Report a lapsed credential and forget only what the failed call used. A lapsed control lease
+   * leaves its viewer valid, so the viewer is kept; a lapsed viewer takes its control lease with it.
+   */
+  private lapsedCredentials(
+    binding: AgentBinding,
+    error: Error,
+    used: { viewerToken: string | null; controlToken: string | null },
+  ): RuntimeProtocolError {
+    if (isInvalidViewer(error) && binding.viewerToken === used.viewerToken)
+      binding.viewerToken = null;
+    if (binding.controlToken === used.controlToken) binding.controlToken = null;
+    return new RuntimeProtocolError("AUTHENTICATION_FAILED", this.lapseMessage(error));
   }
 
   private async requestAgentObservation(
@@ -1285,6 +1326,14 @@ function stateFromPolicyResult(result: unknown): BrowserState {
   if (!result || typeof result !== "object" || !("state" in result))
     throw new RuntimeProtocolError("RUNTIME_FAILURE", "Browser policy returned no state");
   return result.state as BrowserState;
+}
+
+function isLapsedControl(error: unknown): error is Error {
+  return (
+    error instanceof Error &&
+    (isInvalidViewer(error) ||
+      error.message.includes("Browser control lease is invalid or expired"))
+  );
 }
 
 function isInvalidViewer(error: unknown): boolean {

@@ -1174,7 +1174,34 @@ describe("agent shared-browser authorization", () => {
     expect(stateOf(await agentRequest(supervisor, agentTicket, "status")).controller).toBe("none");
     await expect(
       agentRequest(supervisor, agentTicket, "navigate", { action: { kind: "reload" } }),
-    ).rejects.toThrow("lease is invalid or expired");
+    ).rejects.toThrow(
+      /lease is invalid or expired\. The agent's browser control lapses after 30 seconds without a control action.*observing the page.*does not renew it.*shared_browser_acquire_control/,
+    );
+  });
+
+  it("explains a lapsed control lease on tab close and then reports that no tab is controlled", async () => {
+    let now = 1_000;
+    const { owner, supervisor, bridge } = createHarness(() => now);
+    const original = owner.request.bind(owner);
+    owner.request = async (runtime, operation, input) => {
+      if (operation === "identity") return { targetId: "page-one", userAgent: "Fake Chromium" };
+      return original(runtime, operation, input);
+    };
+    const agentTicket = ticket("close-expiry");
+    await issueTicket(supervisor, bridge, agentTicket);
+    await bindTicket(supervisor, bridge, agentTicket, "agent-one", "workspace-one");
+    await agentRequest(supervisor, agentTicket, "status");
+    await agentRequest(supervisor, agentTicket, "acquire-control");
+
+    now = 30_000;
+    supervisor.heartbeat(bridge.bridgeId, bridge.epoch);
+    now = 31_001;
+    await expect(agentRequest(supervisor, agentTicket, "tabs.close")).rejects.toThrow(
+      /control lapses after 30 seconds.*shared_browser_acquire_control/,
+    );
+    await expect(agentRequest(supervisor, agentTicket, "tabs.close")).rejects.toThrow(
+      "Agent does not control a tab",
+    );
   });
 
   it("reselects the same tab and reacquires control after its viewer expires", async () => {
