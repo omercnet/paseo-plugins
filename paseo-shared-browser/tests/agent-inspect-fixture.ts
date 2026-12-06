@@ -59,9 +59,15 @@ export async function withInspectBrowser(run: (browser: InspectBrowser) => Promi
   const runtimeRoot = resolveBrowserRuntimeRoot(preparedHome);
   const binaryPath =
     process.env.PASEO_SHARED_BROWSER_AGENT_BROWSER_BINARY ??
-    join(runtimeRoot, "node_modules", ".bin", "agent-browser");
+    join(
+      runtimeRoot,
+      "node_modules",
+      ".bin",
+      process.platform === "win32" ? "agent-browser.exe" : "agent-browser",
+    );
   const executablePath =
-    process.env.PASEO_SHARED_BROWSER_CHROMIUM_EXECUTABLE ?? join(runtimeRoot, "chromium", "chrome");
+    process.env.PASEO_SHARED_BROWSER_CHROMIUM_EXECUTABLE ??
+    join(runtimeRoot, "chromium", process.platform === "win32" ? "chrome.exe" : "chrome");
   await Promise.all([access(binaryPath), access(executablePath)]);
 
   const saved: string[] = [];
@@ -94,7 +100,11 @@ export async function withInspectBrowser(run: (browser: InspectBrowser) => Promi
   vi.stubEnv("PASEO_SHARED_BROWSER_CHROMIUM_EXECUTABLE", executablePath);
   const paths = resolveSupervisorPaths(home);
   const running = await startSupervisorServer(
-    await createRuntimeOwner({ initialUrl: `${origin}/` }),
+    await createRuntimeOwner({
+      initialUrl: `${origin}/`,
+      // agent-browser's private desktop does not start on Windows Server CI.
+      headed: process.platform === "win32",
+    }),
     paths,
   );
   const admin = new SupervisorClient({ bridgeId: "inspect-smoke", paths });

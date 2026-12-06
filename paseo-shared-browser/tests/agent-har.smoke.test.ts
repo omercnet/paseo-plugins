@@ -32,7 +32,7 @@ it("records a flow across tabs as a HAR and refuses out-of-order start and stop"
     });
 
     const stopped = obj(obj(await agent.request("har-stop", { name: "flow" })).result);
-    expect(stopped.path).toMatch(/session-files\/[^/]+\/flow\.har$/);
+    expect(stopped.path).toMatch(/session-files[\\/][^\\/]+[\\/]flow\.har$/);
     const { log } = JSON.parse(await readFile(String(stopped.path), "utf8")) as {
       log: { entries: { request: { url: string }; response: { content: { text?: string } } }[] };
     };

@@ -142,7 +142,7 @@ it("exposes the inspection tools over MCP and hides evaluate, body capture and H
         const { path, requests } = JSON.parse(
           (stopped.content as { text: string }[])[0]?.text ?? "",
         );
-        expect(path).toMatch(/session-files\/[^/]+\/mcp-flow\.har$/);
+        expect(path).toMatch(/session-files[\\/][^\\/]+[\\/]mcp-flow\.har$/);
         expect(typeof requests).toBe("number");
         expect(JSON.parse(await readFile(path, "utf8")).log.entries).toBeInstanceOf(Array);
       },
