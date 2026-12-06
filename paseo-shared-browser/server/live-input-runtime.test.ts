@@ -748,3 +748,22 @@ it("runtime-owner validates and forwards encoder controls without changing legac
   await expect(owner.request(owned, "video.read", { fps: 120 })).rejects.toThrow();
   expect(runtime.readVideo).toHaveBeenCalledTimes(2);
 });
+
+it("runtime-owner maps the agent's Space and Enter names to the DOM key and code", async () => {
+  const owner = await createRuntimeOwner();
+  const keyMock = async (_key: string, _code: string, _gestureId?: string) => undefined;
+  const runtime = { keyDown: vi.fn(keyMock), keyUp: vi.fn(keyMock) };
+  const owned = { runtimeId: "owned", runtime } as unknown as Parameters<typeof owner.request>[0];
+  await owner.request(owned, "key.down", { key: "Space" });
+  await owner.request(owned, "key.up", { key: "Space" });
+  await owner.request(owned, "key.down", { key: "Enter" });
+  await owner.request(owned, "key.up", { key: "Enter" });
+  expect(runtime.keyDown.mock.calls.map(([key, code]) => [key, code])).toEqual([
+    [" ", "Space"],
+    ["Enter", "Enter"],
+  ]);
+  expect(runtime.keyUp.mock.calls.map(([key, code]) => [key, code])).toEqual([
+    [" ", "Space"],
+    ["Enter", "Enter"],
+  ]);
+});
