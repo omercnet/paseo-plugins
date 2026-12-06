@@ -15,7 +15,7 @@ import {
 
 const temporaryDirectories: string[] = [];
 
-/** Context Mode 2.2.3 `context.db` layout, with schema 6 or 7 selected by the fixture. */
+/** Context Mode 2.2.5 `context.db` layout, with schema 6, 7, or 8 selected by the fixture. */
 const SCHEMA = `
   CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE events (
@@ -35,7 +35,8 @@ const SCHEMA = `
     sandbox_bytes INTEGER NOT NULL DEFAULT 0,
     returned_bytes INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
-    accessed_at INTEGER NOT NULL
+    accessed_at INTEGER NOT NULL,
+    subagent TEXT
   );
   CREATE TABLE sources (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -83,7 +84,7 @@ interface DatabaseFixture {
   events: EventFixture[];
   sources?: SourceFixture[];
   wal?: boolean;
-  userVersion?: 5 | 6 | 7 | 8;
+  userVersion?: 5 | 6 | 7 | 8 | 9;
 }
 
 async function temporaryDataDir(): Promise<string> {
@@ -625,11 +626,48 @@ describe("structured Context Mode analytics", () => {
     expect(result.sources).toHaveLength(1);
   });
 
+  test("reads populated schema 8 databases with a nullable subagent column", async () => {
+    const dataDir = await temporaryDataDir();
+    const database = await openDatabase(dataDir, "1111111111111111", {
+      worktree: "/work/current",
+      userVersion: 8,
+      events: [singleCall("mcp:current", "codex", 100, 10)],
+      sources: [
+        {
+          session: "mcp:current",
+          agent: "codex",
+          kind: "path",
+          label: "docs/guide.md",
+          bytes: 2_048,
+          chunks: 4,
+          at: "2026-09-20T10:00:00.000Z",
+        },
+      ],
+    });
+    expect(database.prepare("SELECT subagent FROM events").get()).toEqual({ subagent: null });
+    database.close();
+
+    const result = await collect(dataDir);
+
+    expect(result.schemaVersion).toBe(2);
+    expect(result.completeness).toBe("complete");
+    expect(result.warnings).toEqual([]);
+    expect(result.totals).toMatchObject({
+      projects: 1,
+      sessions: 1,
+      events: 1,
+      toolCalls: 1,
+      indexedSources: 1,
+      indexedChunks: 4,
+    });
+    expect(result.sources).toHaveLength(1);
+  });
+
   test("rejects unsupported user_versions without reading them", async () => {
     const dataDir = await temporaryDataDir();
     for (const [project, userVersion] of [
       ["1111111111111111", 5],
-      ["2222222222222222", 8],
+      ["2222222222222222", 9],
     ] as const) {
       const database = await openDatabase(dataDir, project, {
         worktree: "/work/unsupported",
@@ -647,12 +685,12 @@ describe("structured Context Mode analytics", () => {
       expect.objectContaining({
         code: "unsupported-schema",
         project: "1111111111111111",
-        message: expect.stringContaining("version 5; expected 6 or 7."),
+        message: expect.stringContaining("version 5; expected 6 or 7 or 8."),
       }),
       expect.objectContaining({
         code: "unsupported-schema",
         project: "2222222222222222",
-        message: expect.stringContaining("version 8; expected 6 or 7."),
+        message: expect.stringContaining("version 9; expected 6 or 7 or 8."),
       }),
     ]);
   });
