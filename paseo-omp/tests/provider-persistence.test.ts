@@ -72,6 +72,7 @@ describe("OMP direct provider", () => {
       cwd: "/repo",
       title: "Persisted session",
       updatedAt: "2026-09-11T00:00:00.000Z",
+      model: "openai-codex/gpt-6.2-sol",
     });
     await connection.send({ type: "sessions", requestId: "list", cwd: "/repo", limit: 10 });
     await events.waitFor((event) => event.type === "sessions" && event.requestId === "list");
@@ -191,9 +192,9 @@ describe("OMP direct provider", () => {
       expect.objectContaining({
         cwd: "/repo",
         resumeSessionId: NATIVE_SESSION_ID,
+        model: "openai-codex/gpt-6.2-sol",
       }),
     );
-    expect(runtime.starts[1]?.model).toBeUndefined();
     expect(runtime.starts[1]?.thinkingOption).toBeUndefined();
     expect(runtime.starts[1]?.systemPrompt).toBeUndefined();
     expect(sessionAt(runtime, 1).historyRequests).toBe(1);
