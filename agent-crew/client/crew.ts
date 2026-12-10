@@ -5,6 +5,57 @@ export type PaseoWorkspace = Awaited<ReturnType<PaseoApi["workspaces"]["list"]>>
 export type AgentEntry = Awaited<ReturnType<PaseoApi["agents"]["list"]>>["entries"][number];
 type AgentSnapshot = AgentEntry["agent"];
 
+export const PAGE_LIMIT = 200;
+export const MAX_PAGES = 10;
+
+export type CrewData = {
+  entries: AgentEntry[];
+  workspaceNames: ReadonlyMap<string, string>;
+  truncated: boolean;
+};
+
+export async function loadAgents(
+  paseo: PaseoApi,
+): Promise<{ entries: AgentEntry[]; truncated: boolean }> {
+  const entries: AgentEntry[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const result = await paseo.agents.list({
+      filter: { includeBackground: true },
+      sort: [{ key: "updated_at", direction: "desc" }],
+      page: { limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) },
+    });
+    entries.push(...result.entries);
+    cursor = result.pageInfo.hasMore ? (result.pageInfo.nextCursor ?? undefined) : undefined;
+    if (!cursor) return { entries, truncated: false };
+  }
+  return { entries, truncated: true };
+}
+
+async function loadWorkspaces(paseo: PaseoApi): Promise<PaseoWorkspace[]> {
+  const workspaces: PaseoWorkspace[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const result = await paseo.workspaces.list({
+      filter: { includeBackground: true },
+      page: { limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) },
+    });
+    workspaces.push(...result.entries);
+    cursor = result.pageInfo.hasMore ? (result.pageInfo.nextCursor ?? undefined) : undefined;
+    if (!cursor) break;
+  }
+  return workspaces;
+}
+
+export async function loadCrewData(paseo: PaseoApi): Promise<CrewData> {
+  const [agents, workspaces] = await Promise.all([loadAgents(paseo), loadWorkspaces(paseo)]);
+  return {
+    entries: agents.entries,
+    truncated: agents.truncated,
+    workspaceNames: new Map(workspaces.map((workspace) => [workspace.id, workspace.name])),
+  };
+}
+
 export function listenToCrewDirectory(paseo: PaseoApi, invalidate: () => void): () => void {
   let closed = false;
   let removeAgentObserver: (() => void) | undefined;
@@ -49,7 +100,9 @@ export function listenToCrewDirectory(paseo: PaseoApi, invalidate: () => void): 
   };
 }
 
-const LEGACY_PARENT_AGENT_ID_LABEL = "paseo.parent-agent-id";
+// agents.list snapshots carry the parent only in this daemon-owned label. The plugin never writes
+// it: detach is a daemon request that clears it server-side.
+const PARENT_AGENT_ID_LABEL = "paseo.parent-agent-id";
 
 export type CrewState = "needs-input" | "failed" | "working" | "ready" | "idle" | "closed";
 
@@ -97,39 +150,41 @@ export interface CrewTreeOptions {
 export function parentAgentId(agent: AgentSnapshot): string | null {
   const firstClass = "parentAgentId" in agent ? agent.parentAgentId : null;
   if (typeof firstClass === "string" && firstClass.trim()) return firstClass.trim();
-  const legacy = agent.labels?.[LEGACY_PARENT_AGENT_ID_LABEL];
-  return typeof legacy === "string" && legacy.trim().length > 0 ? legacy.trim() : null;
+  const label = agent.labels?.[PARENT_AGENT_ID_LABEL];
+  return typeof label === "string" && label.trim().length > 0 ? label.trim() : null;
 }
 
-export function crewState(agent: AgentSnapshot): CrewState {
+/** The fields crewState reads; list snapshots and the app's client-state agents both fit. */
+type StateFields = {
+  status: string;
+  pendingPermissions?: readonly unknown[];
+  attentionReason?: string | null;
+  requiresAttention?: boolean;
+  backgroundWork?: { count: number };
+};
+
+export function crewState(agent: StateFields): CrewState {
   if (agent.status === "error") return "failed";
   if ((agent.pendingPermissions?.length ?? 0) > 0 || agent.attentionReason === "permission") {
     return "needs-input";
   }
   // Paseo's workspace state bucket counts live background work as running.
-  if (isWorking(agent) || backgroundWorkCount(agent) > 0) return "working";
+  if (isWorking(agent) || (agent.backgroundWork?.count ?? 0) > 0) return "working";
   if (agent.requiresAttention || agent.attentionReason === "finished") return "ready";
   if (agent.status === "closed") return "closed";
   return "idle";
 }
 
-export type DeliveryChoice = "steer" | "interrupt";
+export type DeliveryChoice = "steer" | "queue" | "interrupt";
 
 /** Idle agents get a plain send; the choice only applies to a running turn. */
 export function sendOptions(running: boolean, choice: DeliveryChoice) {
   return running ? { activeTurnBehavior: choice } : undefined;
 }
 
-/** True while a turn is running: steer and interrupt apply only then, so background work is excluded. */
-export function isWorking(agent: AgentSnapshot): boolean {
+/** True while a turn runs: the delivery choice applies only then, not to background work. */
+export function isWorking(agent: Pick<StateFields, "status">): boolean {
   return agent.status === "running" || agent.status === "initializing";
-}
-
-/** Paseo 0.16 reports live background work; older hosts and SDK types have no such field. */
-function backgroundWorkCount(agent: AgentSnapshot): number {
-  const work: unknown = "backgroundWork" in agent ? agent.backgroundWork : undefined;
-  if (typeof work !== "object" || work === null || !("count" in work)) return 0;
-  return typeof work.count === "number" ? work.count : 0;
 }
 
 export function agentTitle(entry: AgentEntry): string {
@@ -332,6 +387,56 @@ export function collapseCrewNodes(
     }
   }
   return visible;
+}
+
+/** The subtree under rootAgentId, re-based to depth 0; empty when the root is not in `nodes`. */
+export function focusCrewNodes(nodes: readonly CrewNode[], rootAgentId: string): CrewNode[] {
+  const start = nodes.findIndex((node) => node.entry.agent.id === rootAgentId);
+  const root = nodes[start];
+  if (!root) return [];
+  const focused: CrewNode[] = [];
+  for (const node of nodes.slice(start)) {
+    if (focused.length > 0 && node.depth <= root.depth) break;
+    focused.push({ ...node, depth: node.depth - root.depth });
+  }
+  return focused;
+}
+
+const FINISHED_STATES: Partial<Record<CrewState, true>> = { ready: true, idle: true, closed: true };
+
+/**
+ * Finished subagents to archive in one go. A pick's whole branch must be finished, since archiving
+ * takes same-workspace descendants with it, and nothing under a pick is picked again.
+ */
+export function finishedSubagents(nodes: readonly CrewNode[]): CrewNode[] {
+  const picked: CrewNode[] = [];
+  for (let index = 0; index < nodes.length; index += 1) {
+    const node = nodes[index];
+    if (!node?.member || !parentAgentId(node.entry.agent)) continue;
+    let end = index + 1;
+    while (end < nodes.length && (nodes[end]?.depth ?? 0) > node.depth) end += 1;
+    const finished = nodes
+      .slice(index, end)
+      .every((item) => !item.member || FINISHED_STATES[crewState(item.entry.agent)]);
+    if (!finished) continue;
+    picked.push(node);
+    index = end - 1;
+  }
+  return picked;
+}
+
+const ATTENTION_STATES: Partial<Record<CrewState, true>> = { "needs-input": true, failed: true };
+
+/** The member after currentAgentId, in panel order, that needs input or failed; wraps around. */
+export function nextAttentionAgent(
+  nodes: readonly CrewNode[],
+  currentAgentId: string | null,
+): AgentEntry | null {
+  const waiting = nodes.filter(
+    ({ entry, member }) => member && ATTENTION_STATES[crewState(entry.agent)],
+  );
+  const current = waiting.findIndex(({ entry }) => entry.agent.id === currentAgentId);
+  return waiting[(current + 1) % waiting.length]?.entry ?? null;
 }
 
 export interface ActiveCrew {

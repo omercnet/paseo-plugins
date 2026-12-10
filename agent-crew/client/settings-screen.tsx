@@ -52,27 +52,42 @@ export function AgentCrewSettingsScreen({ onAutoOpenChange, theme }: AgentCrewSe
   }
 
   return (
-    <SettingsSection title="Explorer">
-      <SettingsCard>
-        <SettingsSwitch
-          label="Open Agent Crew automatically"
-          hint="Open the Explorer panel once for each new workspace observed while enabled"
-          value={settings.values.autoOpenExplorer}
-          disabled={settings.saving}
-          onValueChange={async (autoOpenExplorer) => {
-            const saved = await settings.save(
-              { ...settings.values, autoOpenExplorer },
-              settings.revision,
-            );
-            if (saved) onAutoOpenChange(autoOpenExplorer);
-          }}
-        />
-      </SettingsCard>
+    <>
+      <SettingsSection title="Explorer">
+        <SettingsCard>
+          <SettingsSwitch
+            label="Open Agent Crew automatically"
+            hint="Open the Explorer panel once for each new workspace observed while enabled"
+            value={settings.values.autoOpenExplorer}
+            disabled={settings.saving}
+            onValueChange={async (autoOpenExplorer) => {
+              const saved = await settings.save(
+                { ...settings.values, autoOpenExplorer },
+                settings.revision,
+              );
+              if (saved) onAutoOpenChange(autoOpenExplorer);
+            }}
+          />
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title="Notifications">
+        <SettingsCard>
+          <SettingsSwitch
+            label="Notify about subagents"
+            hint="Send a notification when a subagent asks for permission or its turn fails"
+            value={settings.values.notifyCrew}
+            disabled={settings.saving}
+            onValueChange={(notifyCrew) => {
+              void settings.save({ ...settings.values, notifyCrew }, settings.revision);
+            }}
+          />
+        </SettingsCard>
+      </SettingsSection>
       {settings.saveError ? (
         <Text accessibilityRole="alert" style={styles.error}>
           {settings.saveError}
         </Text>
       ) : null}
-    </SettingsSection>
+    </>
   );
 }

@@ -1,7 +1,8 @@
 # Agent Crew
 
 See and control every managed Paseo agent working in a workspace. Agent Crew adds a
-workspace-context Explorer panel plus an `Open Agent Crew` Command Center item.
+workspace-context Explorer panel with an embedded agent chat, Command Center actions with keyboard
+shortcuts, and a crew summary under each parent agent's chat.
 
 It answers "which crews are active here, and which agent needs me now?" while preserving managed
 parent-child relationships across workspace boundaries.
@@ -42,35 +43,76 @@ When enabled in the plugin settings screen, Agent Crew opens the Explorer tab on
   unrelated foreign branches are pruned.
 - Independent agents appear as top-level rows, while collapsible tree rails and descendant counts
   distinguish delegated crews.
-- Provider and model, workspace, last error, state, and activity age for each visible agent.
+- Provider icon and model, workspace, last error, state, and activity age for each visible agent.
 - Counts and filters for Needs input, Failed, Working, Ready, Idle, and Closed.
 - Text search over title, agent ID, provider, model, working directory, workspace, and labels.
 - Live agent and workspace subscriptions, debounced by 500 ms, plus a 30-second backstop refresh.
-- Direct navigation to a selected agent when the host provides agent navigation.
+- The selected agent's live chat beside the tree, or under it when the panel is narrower than
+  720 px. Compact layouts give the chat the whole panel.
 - Explicit Allow and Deny controls for visible pending permission requests.
+- The tab title counts agents that need input or failed, for example `Agent Crew (2 need you)`.
 
 ## Controls
 
 Each row exposes the operations available through the public Paseo SDK:
 
-- **Open** navigates to the selected agent.
+- **Select** shows the agent's chat beside the tree, through Paseo's `AgentChat`. Its message box
+  sends what you type straight to the agent, with no confirmation, as the agent's tab does. Press
+  the row again or the close button to hide it, or the open button to go to the agent's tab.
 - **Expand or collapse** shows or hides a managed branch without changing agent state.
 - **Nudge** sends a follow-up to an idle, waiting, or closed agent. A closed agent resumes its
   session when the message arrives.
-- **Interrupt and redirect** sends a new direction to a running agent. The dialog defaults to
-  **Interrupt**, which stops the active turn before starting that direction. **Prefer steering**
-  asks the provider to deliver the message into the running turn instead; a provider that cannot
-  steer replaces the turn. The choice resets to **Interrupt** each time the dialog opens.
+- **Redirect** sends a new direction to a running agent. The dialog defaults to **Steer**, Paseo's
+  own default since 0.19.1: the message joins the running turn, and a provider that cannot steer
+  holds it until the turn ends. **Queue** waits for the turn to end. **Interrupt** stops the active
+  turn before starting the new direction. The choice resets to **Steer** each time the dialog
+  opens.
 - **Detach** removes a managed child branch from its parent while allowing it to continue
   independently. Root agents and context-only ancestors do not expose this action.
 - **Archive** stops and removes the selected agent. Same-workspace descendants may be archived with
   it; cross-workspace descendants may detach and continue. The confirmation dialog describes that
   behavior before the action runs.
-- **Permission allow / deny** opens one explicit request modal for the selected pending request and
-  answers it with `request.id`; no automatic approval policy runs.
+- **Archive finished** (header, shown with a count when there is something to archive) archives
+  every subagent that is Ready, Idle, or Closed and whose whole branch is too. Root agents and
+  branches with a working, waiting, or failed member stay.
+- **Permission allow / deny** answers the first pending request with `request.id`, from the bar
+  above the selected agent's chat or from the request details modal. No automatic approval policy
+  runs.
+- **Settings** (gear in the header) opens the Agent Crew settings.
 
-Every mutating control uses a confirmation dialog. Successful actions show a toast; SDK errors are
-shown without hiding the failure.
+Every other mutating control uses a confirmation dialog. Successful actions show a toast; SDK
+errors are shown without hiding the failure.
+
+## Focused crews
+
+The panel takes an optional `rootAgentId` param. A tab opened with one shows only that agent and
+its descendants, titled `Crew: <agent>`, and each root gets its own tab. **Show all** in the focus
+bar opens the workspace's unfocused tab. The **Open crew for this agent** action and the chat
+footer open focused tabs.
+
+## Chat footer
+
+Under the chat of every agent that has subagents, Agent Crew shows a one-line summary such as
+`3 subagents · 1 needs input · 2 working` with an **Open crew** button that opens the focused tab
+in the Explorer. It reads Paseo's client state, so it adds no daemon requests.
+
+## Actions and shortcuts
+
+| Action                    | Context   | Default keys  |
+| ------------------------- | --------- | ------------- |
+| Open Agent Crew           | Workspace | `Mod+Shift+Y` |
+| Open crew for this agent  | Agent     | None          |
+| Next agent that needs you | Workspace | `Mod+Alt+Y`   |
+
+Each action also has a Command Center row. **Next agent that needs you** opens the next agent of
+this workspace's crew that needs input or failed, after the agent tab in focus, and wraps around.
+Change the keys in Settings > Shortcuts.
+
+## Notifications
+
+With **Notify about subagents** on in the plugin settings (off by default), the daemon sends a
+notification when a subagent asks for permission or a subagent's turn fails. Tapping it opens the
+agent. Root agents and background helpers are skipped.
 
 ## Active crews sidebar row
 
@@ -86,15 +128,16 @@ the sidebar is mounted.
 ## How it reads state
 
 `usePaseo().agents.list()` and `usePaseo().workspaces.list()` page the selected daemon directory at
-200 entries per page, up to 10 pages. Parent relationships come from the first-class
-`parentAgentId` field when the public SDK exposes it, with a legacy label fallback for older
-snapshots. Background workspaces are included. Background agents are not: Paseo creates them as
-private helpers and hides them from tabs and subagent tracks, so Agent Crew leaves them and their
-descendants out of the tree, the counts, the crew total, and the Active crews indicator, and offers
-no actions on them. The workspace crew contains local agents, their managed descendants, and only
-the foreign ancestor paths needed to explain local membership. Archived agents are omitted,
-malformed parent cycles are bounded, and siblings are ordered by actionable state, creation time,
-then ID.
+200 entries per page, up to 10 pages. List snapshots carry the parent in the daemon-owned
+`paseo.parent-agent-id` label, which Agent Crew reads only; a first-class `parentAgentId` field wins
+when present. Detach is a daemon request that clears that label itself, so the plugin never writes
+reserved `paseo.*` labels. Background workspaces are included. Background agents are not: Paseo
+creates them as private helpers and hides them from tabs and subagent tracks, so Agent Crew leaves
+them and their descendants out of the tree, the counts, the crew total, and the Active crews
+indicator, and offers no actions on them. The workspace crew contains local agents, their managed
+descendants, and only the foreign ancestor paths needed to explain local membership. Archived
+agents are omitted, malformed parent cycles are bounded, and siblings are ordered by actionable
+state, creation time, then ID.
 
 State precedence is:
 
@@ -114,9 +157,9 @@ Failed takes precedence over pending permission state so an errored agent is nev
 agent that can resume normally.
 
 Working covers a running turn and, as in Paseo's own workspace state, an agent whose turn ended while
-its background work (such as a background shell task) is still live. The message dialog offers steer
-or interrupt only for a running turn, since a send to an agent with only background work starts a
-new turn.
+its background work (such as a background shell task) is still live. The message dialog offers
+steer, queue, or interrupt only for a running turn, since a send to an agent with only background
+work starts a new turn.
 
 ## Limits
 
@@ -127,8 +170,8 @@ Agent Crew intentionally stays inside the public Paseo plugin SDK.
 - Workspace-less top-level agents are outside every workspace crew; workspace-less descendants of
   visible members remain in that crew.
 - It does not add heartbeat controls, private cancellation calls, or direct daemon API access.
-- Steering is a preference. Paseo does not report whether a message steered the running turn or
-  replaced it, so the toast only says the message was sent.
+- Paseo does not report whether a steered message joined the running turn or was held for its end,
+  so the toast only says the message was sent.
 - If the daemon contains more than 2,000 agents, the panel warns that its directory snapshot may
   omit agents in this workspace or their descendants.
 
@@ -149,7 +192,7 @@ paseo plugin update agent-crew
 ```
 
 Open a workspace, choose **New tab** in Explorer, then select **Agent Crew**. The **Open Agent Crew**
-Command Center action opens it directly.
+Command Center action and `Mod+Shift+Y` open it directly.
 
 ## Develop
 
@@ -161,7 +204,11 @@ bun run test:coverage
 bun run typecheck
 ```
 
-The manifest requires Paseo `>=0.13.0`. Development pins the 0.19 SDK line through the workspace catalog; nightly compatibility checks run the OMP provider against the beta SDK channel. React 19.1 and React Native 0.81 match the host.
+The manifest requires Paseo `>=0.20.3` for both the daemon (per-agent plugin notifications) and the
+app (`addChatFooterItem`, `AgentChat`, actions and keybindings, panel `params`, `identity`, `minWidth`,
+and `tab.setTitle`). Development pins the 0.20 SDK line through the workspace catalog; nightly
+compatibility checks run the OMP provider against the beta SDK channel. React 19.1 and React Native
+0.81 match the host.
 
 Release Please maintains versions, changelog entries, component tags, and GitHub releases from
 Conventional Commits in the monorepo.

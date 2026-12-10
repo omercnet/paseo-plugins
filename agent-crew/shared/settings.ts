@@ -5,6 +5,7 @@ export const DEFAULT_AUTO_OPEN_EXPLORER = false;
 
 export const agentCrewSettingsSchema = z.object({
   autoOpenExplorer: z.boolean().default(DEFAULT_AUTO_OPEN_EXPLORER),
+  notifyCrew: z.boolean().default(false),
 });
 
 export const agentCrewSettings = defineSettings({

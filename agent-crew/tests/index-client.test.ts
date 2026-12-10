@@ -8,39 +8,53 @@ vi.mock("../client/auto-open", () => ({
 vi.mock("../client/main", () => ({ AgentCrew: () => null }));
 vi.mock("../client/settings-screen", () => ({ AgentCrewSettingsScreen: () => null }));
 vi.mock("../client/sidebar", () => ({ createActiveCrewsItem: () => () => null }));
+vi.mock("../client/chat-footer", () => ({ createCrewFooter: () => () => null }));
 
 describe("client entry", () => {
-  test("registers the Active crews header row and removes it on cleanup", () => {
-    const removeHeaderItem = vi.fn();
-    const addSidebarHeaderItem = vi.fn((_item: { id: string }) => removeHeaderItem);
+  test("registers its contributions and removes them on cleanup", () => {
+    const removed = vi.fn();
+    const actions: Array<{ id: string; run(context: unknown): unknown }> = [];
+    const panels: Array<{ identity(params: { rootAgentId?: string }): string }> = [];
     const settingsScreens: Array<{ Component: (props: never) => unknown }> = [];
-    const commands: Array<{ onSelect(capabilities: unknown): void }> = [];
     const client = {
       addSettingsScreen: (screen: { Component: (props: never) => unknown }) => {
         settingsScreens.push(screen);
-        return () => {};
+        return removed;
       },
-      addWorkspacePanel: () => () => {},
-      addCommandCenterItem: (command: { onSelect(capabilities: unknown): void }) => {
-        commands.push(command);
-        return () => {};
+      addWorkspacePanel: (panel: { identity(params: { rootAgentId?: string }): string }) => {
+        panels.push(panel);
+        return removed;
       },
-      addSidebarHeaderItem,
+      addAction: (action: { id: string; run(context: unknown): unknown }) => {
+        actions.push(action);
+        return removed;
+      },
+      addKeybinding: () => removed,
+      addCommandCenterItem: () => removed,
+      addChatFooterItem: () => removed,
+      addSidebarHeaderItem: () => removed,
     } as unknown as PluginClientContext;
 
     const cleanup = contribute(client);
-    expect(addSidebarHeaderItem).toHaveBeenCalledOnce();
-    expect(addSidebarHeaderItem.mock.calls[0][0]).toMatchObject({
-      id: "active-crews",
-      title: "Active crews",
-    });
+    expect(settingsScreens[0]?.Component({ theme: {}, layout: {} } as never)).toBeTruthy();
+    expect(panels[0]?.identity({})).toBe("");
+    expect(panels[0]?.identity({ rootAgentId: "lead" })).toBe("lead");
 
-    expect(settingsScreens[0].Component({ theme: {}, layout: {} } as never)).toBeTruthy();
-    const openPanel = vi.fn();
-    commands[0].onSelect({ openPanel });
-    expect(openPanel).toHaveBeenCalledWith("crew", { location: "explorer" });
+    const open = vi.fn();
+    actions.find(({ id }) => id === "open")?.run({ workspaceLayout: { open } });
+    actions
+      .find(({ id }) => id === "open.focused")
+      ?.run({
+        agent: { id: "lead" },
+        workspaceLayout: { open },
+      });
+    expect(open.mock.calls).toEqual([
+      [{ panelId: "crew" }, { placement: { type: "explorer" } }],
+      [{ panelId: "crew", params: { rootAgentId: "lead" } }, { placement: { type: "explorer" } }],
+    ]);
 
+    const registered = removed.mock.calls.length;
     cleanup();
-    expect(removeHeaderItem).toHaveBeenCalledOnce();
+    expect(removed.mock.calls.length - registered).toBe(12);
   });
 });

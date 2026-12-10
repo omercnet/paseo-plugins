@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import type { AgentEntry } from "../client/crew";
+import type { AgentEntry, CrewNode } from "../client/crew";
 import {
   activeCrews,
   agentAgeTimestamp,
@@ -8,9 +8,12 @@ import {
   crewCounts,
   crewPopoverNotice,
   crewState,
+  finishedSubagents,
+  focusCrewNodes,
   formatAge,
   isWorking,
   listenToCrewDirectory,
+  nextAttentionAgent,
   sendOptions,
 } from "../client/crew";
 
@@ -439,5 +442,45 @@ describe("crewPopoverNotice", () => {
     expect(crewPopoverNotice({ crewCount: 0, isPending: true, error: null })).toBe("loading");
     expect(crewPopoverNotice({ crewCount: 0, isPending: false, error: null })).toBe("empty");
     expect(crewPopoverNotice({ crewCount: 1, isPending: false, error: null })).toBeNull();
+  });
+});
+
+describe("crew focus and bulk helpers", () => {
+  const ws = { workspaceId: "ws" };
+  const forest = () =>
+    buildCrewForest(
+      [
+        entry("lead", null, ws),
+        entry("done", "lead", { ...ws, requiresAttention: true, attentionReason: "finished" }),
+        entry("done-child", "done", { ...ws, status: "closed" }),
+        entry("busy", "lead", { ...ws, status: "idle" }),
+        entry("busy-child", "busy", { ...ws, status: "running" }),
+        entry("asking", "lead", { ...ws, pendingPermissions: [{}] }),
+        entry("broken", "lead", { ...ws, status: "error" }),
+        entry("other", null, ws),
+      ],
+      "ws",
+    );
+  const ids = (nodes: CrewNode[]) => nodes.map(({ entry: item, depth }) => [item.agent.id, depth]);
+
+  test("focuses one subtree and re-bases its depth", () => {
+    expect(ids(focusCrewNodes(forest(), "busy"))).toEqual([
+      ["busy", 0],
+      ["busy-child", 1],
+    ]);
+    expect(focusCrewNodes(forest(), "missing")).toEqual([]);
+  });
+
+  test("archives only fully finished branches, once per branch", () => {
+    // done takes done-child with it; busy keeps a running child; roots are never picked.
+    expect(finishedSubagents(forest()).map(({ entry: item }) => item.agent.id)).toEqual(["done"]);
+  });
+
+  test("cycles through agents that need input or failed", () => {
+    const nodes = forest();
+    expect(nextAttentionAgent(nodes, null)?.agent.id).toBe("asking");
+    expect(nextAttentionAgent(nodes, "asking")?.agent.id).toBe("broken");
+    expect(nextAttentionAgent(nodes, "broken")?.agent.id).toBe("asking");
+    expect(nextAttentionAgent(focusCrewNodes(nodes, "busy"), null)).toBeNull();
   });
 });
