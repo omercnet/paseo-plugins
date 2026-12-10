@@ -2,7 +2,7 @@ Sandbox runs one project in its own Docker container. The container holds a comp
 
 Open **Sandboxes** in the sidebar, or press Cmd+Shift+X (Ctrl+Shift+X on Windows and Linux; change it in Settings, Shortcuts), enter a project (`owner/repo` on GitHub or an https URL) and press Create. The plugin builds the runtime image the first time, starts the container, clones the project inside it, registers the container as a host and opens the project. If you are still on the Sandboxes screen when it is ready, the app takes you to the project's workspace. Stop keeps the project data. Remove deletes the container and everything stored in it.
 
-CPUs, Memory (such as `4g`) and Processes on the create form cap what the container may use. They are optional and fixed for the life of the sandbox.
+CPUs, Memory (such as `4g`, at least `6m`; swap is capped to the same value) and Processes on the create form cap what the container may use. They are optional and fixed for the life of the sandbox.
 
 Each sandbox has a Details screen with its limits, what the plugin did to it (kept until the plugin restarts) and the last 200 lines of its daemon's output, with saved values masked. Open project goes straight to its workspace.
 
@@ -10,7 +10,7 @@ The plugin only provisions. Each sandbox is saved as an ordinary connected host,
 
 ## Setup
 
-Requires Paseo 0.20 or later, in the daemon and the app, and Docker on the machine that runs the Paseo daemon. The daemon user must be able to run `docker`. The app asks once per host before it runs the plugin's code. The first sandbox builds a runtime image of about 4.3 GB from the official Paseo image plus the Claude Code, Codex, OpenCode and OMP CLIs and `gh` (OMP alone is about 1.2 GB with its bundled models and bun runtime), so it needs network access and a few minutes. A plugin update that changes the image builds it once; each sandbox moves to it on its next Start, keeping its project data.
+Requires Paseo 0.20.3 or later, in the daemon and the app, and Docker on the machine that runs the Paseo daemon. The daemon user must be able to run `docker`. The app asks once per host before it runs the plugin's code. The first sandbox builds a runtime image of about 4.3 GB from the official Paseo image plus the Claude Code, Codex, OpenCode and OMP CLIs and `gh` (OMP alone is about 1.2 GB with its bundled models and bun runtime), so it needs network access and a few minutes. A plugin update that changes the image builds it once; each sandbox moves to it on its next Start, keeping its project data.
 
 Credentials are a one-time setup. Save what your agents need under Settings, Sandbox credentials (the Sandboxes screen links there):
 

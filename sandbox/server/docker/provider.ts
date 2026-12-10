@@ -19,7 +19,8 @@ function volumeName(container: string) {
 function limitArgs({ cpus, memory, pids }: SandboxLimits) {
   return [
     ...(cpus ? ["--cpus", String(cpus)] : []),
-    ...(memory ? ["--memory", memory] : []),
+    // Same swap value as memory: without it Docker allows up to twice the memory through swap.
+    ...(memory ? ["--memory", memory, "--memory-swap", memory] : []),
     ...(pids ? ["--pids-limit", String(pids)] : []),
   ];
 }

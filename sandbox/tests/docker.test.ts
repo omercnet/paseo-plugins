@@ -168,6 +168,12 @@ describe("up", () => {
     expect(argv).not.toContain("--memory");
   });
 
+  test("caps memory and swap at the same value", async () => {
+    await createDockerProvider(docker.cli).up({ ...spec, limits: { memory: "4g" } }, phases);
+    const argv = docker.calls.find((call) => call.args[0] === "run")?.args.join(" ") ?? "";
+    expect(argv).toContain("--memory 4g --memory-swap 4g");
+  });
+
   test("builds the image from stdin only when it is missing", async () => {
     docker.images.clear();
     const seen: string[] = [];

@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RpcInput } from "@getpaseo/plugin";
 import { CREDENTIAL_PRESETS } from "../shared/credentials";
-import type { createSandbox, Sandbox } from "../shared/sandbox";
+import { type createSandbox, newSandboxLimitsSchema, type Sandbox } from "../shared/sandbox";
 import { sandboxEnvironment } from "./credentials";
 import { ENABLE_OMP } from "./daemon-config";
 import type { SandboxHosts } from "./hosts";
@@ -240,6 +240,9 @@ export function createSandboxService(
       const { url } = parseRepository(input.repoUrl);
       const problem = await provider.unavailable();
       if (problem) throw new Error(problem);
+      const parsed = newSandboxLimitsSchema.safeParse(input.limits ?? {});
+      if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Invalid limits");
+      const limits = parsed.data;
       const id = randomUUID().slice(0, 12);
       await store.update((draft) => {
         draft.sandboxes[id] = {
@@ -250,7 +253,7 @@ export function createSandboxService(
           revision: null,
           password: randomBytes(24).toString("base64url"),
           createdAt: new Date().toISOString(),
-          limits: input.limits ?? {},
+          limits,
           workspaceId: null,
         };
       });
