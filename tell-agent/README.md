@@ -22,7 +22,7 @@ remained in the rendered page.
 
 ## Install
 
-Requires Paseo 0.20.0 or later, for both the daemon and the app.
+Requires Paseo 0.20.3 or later, for both the daemon and the app.
 
 Install the npm package:
 
@@ -73,7 +73,7 @@ If the source agent is busy, the instruction steers its running turn, and the ag
 
 Either choice only applies to the source agent. Its forward to the target is a separate send: Paseo steers it into the target's running turn, or queues it until that turn ends when the provider cannot steer. Queued messages are stored on the host and survive a daemon restart. A target that already reported back with `send_agent_prompt` sends no extra finished notice.
 
-`tell-agent` refuses to tell a target back while that target still has a message queued for the source agent. Let it arrive first, so the two agents do not keep answering each other.
+`tell-agent` refuses to tell a target back while that target still has a message queued for the source agent. Let it arrive first, so the two agents do not keep answering each other. `--interrupt` skips this check.
 
 Closed agents are offered as targets. A closed agent has no live runtime but keeps its record and provider session, and a message to it resumes that session. Archived agents are never offered.
 

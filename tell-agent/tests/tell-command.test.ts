@@ -124,6 +124,24 @@ describe("tell command", () => {
     expect(sent).toEqual([]);
   });
 
+  test("--interrupt bypasses a queued reply from the target and explains the override", async () => {
+    const queued = [{ sender: { kind: "agent_message", agentId: "target-agent" } }];
+    const blocked = harness("target :: thanks", { queued });
+
+    await expect(handleTellCommand(blocked.context)).rejects.toThrow(/--interrupt/);
+
+    const { context, sent } = harness("--interrupt target :: thanks", { queued });
+    await handleTellCommand(context);
+
+    expect(sent).toEqual([
+      {
+        agentId: "source-agent",
+        message: "tell target-agent: thanks",
+        options: { activeTurnBehavior: "interrupt" },
+      },
+    ]);
+  });
+
   test("a queued finish notice from the target does not block a tell", async () => {
     const { context, sent } = harness("target :: next step", {
       queued: [
