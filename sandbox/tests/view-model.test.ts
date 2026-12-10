@@ -17,6 +17,8 @@ const base: Sandbox = {
   stale: false,
   busy: null,
   error: null,
+  limits: {},
+  workspaceId: null,
 };
 const say = (patch: Partial<Sandbox>) => describeSandbox({ ...base, ...patch });
 

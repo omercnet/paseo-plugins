@@ -8,6 +8,7 @@ const first = {
   revision: "r1",
   env: { PASEO_PASSWORD: "itest-password", GITHUB_TOKEN: "ghp_itest_token" },
   mounts: [],
+  limits: {},
 };
 let handle = "";
 

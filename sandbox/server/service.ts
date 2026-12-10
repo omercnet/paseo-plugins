@@ -13,6 +13,8 @@ import type { Store } from "./store";
 
 const ONLINE_TIMEOUT_MS = 60_000;
 const CLONE_TIMEOUT_MS = 30 * 60_000;
+const ACTIVITY_LIMIT = 50;
+const LOG_LINES = 200;
 
 function messageOf(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -34,6 +36,13 @@ export function createSandboxService(
   const failures = new Map<string, string>();
   /** Tokens read from the host. They are in no saved state, so redaction must be told. */
   const hostTokens = new Set<string>();
+  /** What each operation did, oldest first. In memory only, so a plugin restart clears it. */
+  const activity = new Map<string, { at: string; text: string }[]>();
+
+  function note(id: string, text: string) {
+    const entries = [...(activity.get(id) ?? []), { at: new Date().toISOString(), text }];
+    activity.set(id, entries.slice(-ACTIVITY_LIMIT));
+  }
 
   /** Failure text is logged and shown to every client, so no saved value may appear in it. */
   async function redact(id: string, message: string) {
@@ -56,11 +65,20 @@ export function createSandboxService(
     if (running) throw new Error(`This sandbox is busy: ${running.toLowerCase()}.`);
     busy.set(id, phase);
     failures.delete(id);
-    void work((next) => busy.set(id, next))
+    note(id, phase);
+    void work((next) => {
+      busy.set(id, next);
+      note(id, next);
+    })
+      .then(() => {
+        // Remove clears the activity of the sandbox it deleted.
+        if (activity.has(id)) note(id, "Done");
+      })
       .catch(async (error: unknown) => {
         const message = await redact(id, messageOf(error));
         console.error(`sandbox ${id}: ${phase} failed: ${message}`);
         failures.set(id, message);
+        note(id, `Failed: ${message}`);
       })
       .finally(() => busy.delete(id));
   }
@@ -98,7 +116,10 @@ export function createSandboxService(
       hostTokens.add(token);
       env.GITHUB_TOKEN = token;
     }
-    const handle = await provider.up({ key: id, revision, env, mounts }, setPhase);
+    const handle = await provider.up(
+      { key: id, revision, env, mounts, limits: current.limits },
+      setPhase,
+    );
     await store.update((draft) => {
       const target = draft.sandboxes[id];
       if (target) target.handle = handle;
@@ -171,7 +192,11 @@ export function createSandboxService(
         );
       }
     }
-    await hosts.openWorkspace(serverId, cwd);
+    const workspaceId = await hosts.openWorkspace(serverId, cwd);
+    await store.update((draft) => {
+      const target = draft.sandboxes[id];
+      if (target) target.workspaceId = workspaceId;
+    });
   }
 
   async function bringUp(hosts: SandboxHosts, id: string, setPhase: (phase: string) => void) {
@@ -202,6 +227,8 @@ export function createSandboxService(
               runtime === "running" && item.revision !== sandboxEnvironment(state, item).revision,
             busy: busy.get(item.id) ?? null,
             error: failures.get(item.id) ?? null,
+            limits: item.limits,
+            workspaceId: item.workspaceId,
           };
         }),
       );
@@ -223,6 +250,8 @@ export function createSandboxService(
           revision: null,
           password: randomBytes(24).toString("base64url"),
           createdAt: new Date().toISOString(),
+          limits: input.limits ?? {},
+          workspaceId: null,
         };
       });
       begin(id, "Creating", (setPhase) => bringUp(hosts, id, setPhase));
@@ -251,7 +280,14 @@ export function createSandboxService(
         await store.update((draft) => {
           delete draft.sandboxes[id];
         });
+        activity.delete(id);
       });
+    },
+
+    async logs(id: string) {
+      const { handle } = await record(id);
+      const output = handle ? await provider.logs(handle, LOG_LINES) : "";
+      return { activity: activity.get(id) ?? [], output: await redact(id, output) };
     },
   };
 }

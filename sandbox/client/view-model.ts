@@ -1,5 +1,5 @@
 import type { CredentialSummary } from "../shared/credentials";
-import type { Sandbox } from "../shared/sandbox";
+import type { Sandbox, SandboxLimits } from "../shared/sandbox";
 
 function runningStatus(sandbox: Sandbox) {
   const { host } = sandbox;
@@ -35,6 +35,21 @@ export function needsRestart(sandbox: Sandbox) {
     sandbox.runtime === "running" &&
     (sandbox.stale || sandbox.host?.status === "error" || sandbox.host?.status === "disabled")
   );
+}
+
+/** The sandbox's project workspace, once it was opened and its host is online. */
+export function projectLocation(sandbox: Sandbox) {
+  const serverId = sandbox.host?.status === "online" ? sandbox.host.serverId : null;
+  return sandbox.workspaceId && serverId ? { workspaceId: sandbox.workspaceId, serverId } : null;
+}
+
+export function describeLimits({ cpus, memory, pids }: SandboxLimits) {
+  const parts = [
+    cpus ? `${cpus} CPUs` : null,
+    memory ? `${memory} memory` : null,
+    pids ? `${pids} processes` : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(", ") : "No CPU, memory or process limits";
 }
 
 export function repositoryName(repo: string) {

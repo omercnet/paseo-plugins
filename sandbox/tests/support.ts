@@ -46,5 +46,6 @@ export class FakeHosts implements SandboxHosts {
 
   async openWorkspace(_serverId: string, cwd: string) {
     this.opened.push(cwd);
+    return `ws:${cwd}`;
   }
 }

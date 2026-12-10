@@ -31,6 +31,7 @@ class FakeProvider implements SandboxProvider {
   runtime = new Map<string, SandboxRuntimeStatus>();
   problem: string | null = null;
   failOn: { match: string; message: string } | null = null;
+  output = "";
   private pairings = 0;
 
   constructor(private readonly leak: () => Promise<string>) {}
@@ -62,6 +63,10 @@ class FakeProvider implements SandboxProvider {
     const relay = { endpoint: `relay${this.pairings++}.example.test:443`, useTls: true };
     const encoded = Buffer.from(JSON.stringify({ ...offer, relay })).toString("base64url");
     return JSON.stringify({ url: `https://app.paseo.sh/#offer=${encoded}` });
+  }
+
+  async logs() {
+    return this.output;
   }
 
   async stop(handle: string) {
@@ -164,6 +169,7 @@ describe("sandbox lifecycle", () => {
       error: null,
       stale: false,
       host: { status: "online" },
+      workspaceId: "ws:/home/paseo/Hello-World",
     });
     const [spec] = h.provider.ups;
     expect(spec?.env.ANTHROPIC_API_KEY).toBe("sk-1");
@@ -181,6 +187,20 @@ describe("sandbox lifecycle", () => {
       "mv -T /home/paseo/Hello-World.partial /home/paseo/Hello-World",
     );
     expect(h.hosts.opened).toEqual(["/home/paseo/Hello-World"]);
+  });
+
+  test("limits reach the provider, and logs mask saved values and record each phase", async () => {
+    await saveCredential("GITHUB_TOKEN", "ghp_leaky_value");
+    const limits = { cpus: 2, memory: "4g" };
+    const { id } = await h.service.create(h.hosts, { name: "n", repoUrl: "a/b", limits });
+    await settle(id);
+    h.provider.output = "fatal: token ghp_leaky_value";
+
+    const logs = await h.service.logs(id);
+    expect(h.provider.ups[0]?.limits).toEqual(limits);
+    expect(logs.output).toBe("fatal: token ***");
+    expect(logs.activity.at(0)?.text).toBe("Creating");
+    expect(logs.activity.at(-1)?.text).toBe("Done");
   });
 
   test("a shared login is mounted, replaces the Codex sign-in, and marks a running sandbox stale", async () => {
@@ -347,6 +367,8 @@ describe("sandbox lifecycle", () => {
         revision: null,
         password: "p",
         createdAt: "2026-01-01",
+        limits: {},
+        workspaceId: null,
       };
     });
     await h.service.remove(h.hosts, "orphan");

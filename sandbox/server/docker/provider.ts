@@ -1,3 +1,4 @@
+import type { SandboxLimits } from "../../shared/sandbox";
 import type { SandboxProvider, SandboxRuntimeStatus, SandboxSpec } from "../provider";
 import { type DockerCli, DockerError, isAbsent } from "./cli";
 import { DOCKERFILE, IMAGE_TAG } from "./image";
@@ -13,6 +14,14 @@ function containerName(key: string) {
 
 function volumeName(container: string) {
   return `${container}-home`;
+}
+
+function limitArgs({ cpus, memory, pids }: SandboxLimits) {
+  return [
+    ...(cpus ? ["--cpus", String(cpus)] : []),
+    ...(memory ? ["--memory", memory] : []),
+    ...(pids ? ["--pids-limit", String(pids)] : []),
+  ];
 }
 
 /**
@@ -126,6 +135,7 @@ export function createDockerProvider(docker: DockerCli): SandboxProvider {
           "2s",
           "--health-start-period",
           "0s",
+          ...limitArgs(spec.limits),
           ...Object.keys(spec.env).flatMap((variable) => ["--env", variable]),
           IMAGE_TAG,
         ],
@@ -190,6 +200,24 @@ export function createDockerProvider(docker: DockerCli): SandboxProvider {
         { stdin, timeoutMs },
       );
       return stdout;
+    },
+
+    async logs(handle, lines) {
+      try {
+        const { stdout, stderr } = await docker([
+          "container",
+          "logs",
+          "--timestamps",
+          "--tail",
+          String(lines),
+          handle,
+        ]);
+        // Each stream is tailed on its own. Fixed-width timestamps merge them back in order.
+        return `${stdout}${stderr}`.split("\n").filter(Boolean).sort().slice(-lines).join("\n");
+      } catch (error) {
+        if (isAbsent(error)) return "";
+        throw error;
+      }
     },
 
     stop(handle) {

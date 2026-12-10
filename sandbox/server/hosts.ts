@@ -7,7 +7,7 @@ export interface HostsClient {
   update(registrationId: string, patch: HostUpdate): Promise<HostSummary>;
   remove(registrationId: string): Promise<void>;
   client(serverId: string): Promise<{
-    workspaces: { open(input: { cwd: string }): Promise<unknown> };
+    workspaces: { open(input: { cwd: string }): Promise<{ id: string }> };
     dispose(): Promise<void>;
   }>;
 }
@@ -18,8 +18,11 @@ export interface SandboxHosts {
   add(input: HostAdd): Promise<HostSummary>;
   update(registrationId: string, patch: HostUpdate): Promise<HostSummary>;
   remove(registrationId: string): Promise<void>;
-  /** Opens `cwd` as a workspace on the host with `serverId`, which registers its project there. */
-  openWorkspace(serverId: string, cwd: string): Promise<void>;
+  /**
+   * Opens `cwd` as a workspace on the host with `serverId`, which registers its project there.
+   * Returns the workspace id.
+   */
+  openWorkspace(serverId: string, cwd: string): Promise<string>;
 }
 
 export function sandboxHosts(hosts: HostsClient): SandboxHosts {
@@ -33,7 +36,7 @@ export function sandboxHosts(hosts: HostsClient): SandboxHosts {
     async openWorkspace(serverId, cwd) {
       const remote = await hosts.client(serverId);
       try {
-        await remote.workspaces.open({ cwd });
+        return (await remote.workspaces.open({ cwd })).id;
       } finally {
         await remote.dispose();
       }

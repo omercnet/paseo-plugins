@@ -17,6 +17,7 @@ import {
   createSandbox,
   listSandboxes,
   removeSandbox,
+  sandboxLogs,
   startSandbox,
   stopSandbox,
 } from "./shared/sandbox";
@@ -45,6 +46,7 @@ export default function contribute(server: PluginServerContext) {
     await sandboxes.remove(sandboxHosts(paseo.hosts), id);
     return {};
   });
+  server.handle(sandboxLogs, ({ id }) => sandboxes.logs(id));
   server.handle(listCredentials, async () => ({ credentials: await credentials.list() }));
   server.handle(setCredential, async ({ name, value }) => ({
     credentials: await credentials.save(name, value),
