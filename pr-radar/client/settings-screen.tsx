@@ -11,6 +11,7 @@ import {
   SettingsInput,
   SettingsSection,
   SettingsSelect,
+  SettingsSwitch,
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -63,6 +64,10 @@ const AUTO_LAUNCH_OPTIONS: readonly { label: string; value: AutoLaunchMode }[] =
   { label: "Always prompt before starting", value: "prompt" },
   { label: "Auto-launch when local checkout exists", value: "existing_only" },
   { label: "Auto-launch (clone & create worktree if needed)", value: "existing_or_clone" },
+];
+
+const GITHUB_HOST_OPTIONS: readonly ComboOption[] = [
+  { label: "github.com (gh default)", value: "" },
 ];
 
 const KNOWN_ROUTING_SCRIPTS: readonly ComboOption[] = [
@@ -385,6 +390,29 @@ function ReadyPrRadarSettings({
             options={contextModeOptions}
             theme={theme}
             onSelect={(next) => void savePatch({ defaultContextMode: next })}
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title="GitHub and notifications"
+        info="PR Radar reads GitHub through the gh CLI on the Paseo host."
+      >
+        <SettingsCard>
+          <SettingsSwitch
+            label="Notify when a PR needs you"
+            hint="A review request with checks done, or a conflict, failing checks or requested changes on your PR. Tapping opens the PR's agent, or the PR in the radar."
+            value={settings.values.notifyNeedsYou}
+            onValueChange={(value) => void savePatch({ notifyNeedsYou: value })}
+          />
+          <ComboSelect
+            label="GitHub host"
+            hint="Set for GitHub Enterprise (passed to gh as GH_HOST). Log in there with gh auth login --hostname <host>."
+            value={settings.values.githubHost}
+            placeholder="github.com"
+            options={GITHUB_HOST_OPTIONS}
+            theme={theme}
+            onSelect={(next) => void savePatch({ githubHost: next.trim() })}
           />
         </SettingsCard>
       </SettingsSection>

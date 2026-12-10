@@ -852,7 +852,9 @@ describe("boundary: the registered routing handler to the launched agent", () =>
     const server = {
       registerSettings: () => ({
         read: async () => ({ status: "ready", values: { ...settings, routingScriptPath: script } }),
+        subscribe: () => () => {},
       }),
+      notifications: { send: async () => ({ status: "sent", notificationId: "n" }) },
       handle: (
         rpc: { name: string },
         handler: (input: { payload: Record<string, unknown> }) => Promise<unknown>,

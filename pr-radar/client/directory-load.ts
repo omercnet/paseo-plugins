@@ -1,4 +1,10 @@
-import { type AgentEntry, isHelperAgent, type PaseoApi, type PaseoWorkspace } from "./radar";
+import {
+  type AgentEntry,
+  buildRadarSnapshot,
+  isHelperAgent,
+  type PaseoApi,
+  type PaseoWorkspace,
+} from "./radar";
 
 const PAGE_LIMIT = 200;
 const MAX_PAGES = 10;
@@ -38,4 +44,13 @@ export async function loadWorkspaces(paseo: PaseoApi) {
     if (!truncated || !cursor) break;
   }
   return { entries, truncated };
+}
+
+/** The first agent on a radar row (`owner/repo#123`), or null; for a notification tap. */
+export async function findPrAgent(paseo: PaseoApi, pr: string): Promise<string | null> {
+  const [workspaces, agents] = await Promise.all([loadWorkspaces(paseo), loadAgents(paseo)]);
+  const row = buildRadarSnapshot(workspaces.entries, agents.entries).rows.find(
+    ({ id }) => id === pr,
+  );
+  return row?.agents[0]?.id ?? null;
 }

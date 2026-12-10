@@ -1,4 +1,28 @@
+import type { PluginHostProps } from "@getpaseo/plugin/client";
+import type { WorkspaceRowBadgeTone } from "@getpaseo/plugin/client/ui";
 import { BUCKETS, type RadarBucket, type RadarRow } from "./radar";
+
+export function bucketColor(bucket: RadarBucket, colors: PluginHostProps["theme"]["colors"]) {
+  if (bucket === "needs-you") return colors.statusDanger;
+  if (bucket === "ready") return colors.statusSuccess;
+  if (bucket === "being-handled") return colors.accent;
+  return colors.statusWarning;
+}
+
+export const BUCKET_TONES: Record<RadarBucket, WorkspaceRowBadgeTone> = {
+  "needs-you": "danger",
+  ready: "success",
+  "being-handled": "info",
+  waiting: "muted",
+};
+
+/** The next (step 1) or previous (-1) id after `current`, wrapping; the first or last when unset. */
+export function stepFocus(ids: readonly string[], current: string | null, step: 1 | -1) {
+  if (!ids.length) return null;
+  const index = current ? ids.indexOf(current) : -1;
+  if (index < 0) return step > 0 ? ids[0] : ids[ids.length - 1];
+  return ids[(index + step + ids.length) % ids.length];
+}
 
 export type RadarFilter = RadarBucket | "active" | "security" | "updated" | "stale" | "automation";
 const FILTERS: readonly string[] = [
