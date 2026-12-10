@@ -23,7 +23,7 @@ function stringArray(value: unknown): string[] {
     : [];
 }
 
-export async function readTail(file: string): Promise<string | undefined> {
+async function readTail(file: string): Promise<string | undefined> {
   let handle: FileHandle;
   try {
     handle = await open(

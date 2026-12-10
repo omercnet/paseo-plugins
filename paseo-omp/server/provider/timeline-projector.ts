@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type {
+  McpToolIdentity,
   ProviderEvent,
   ProviderTimelineItem,
   ProviderToolCallDetail,
@@ -83,6 +84,7 @@ type ToolSnapshot = {
   retainedBytes: number;
   specializedRendered: boolean;
   silent: boolean;
+  mcp?: McpToolIdentity;
 };
 type PendingToolStream = {
   output: JsonValue;
@@ -571,11 +573,16 @@ export class OmpTimelineProjector {
     private readonly conversationRevertEnabled = false,
     private readonly pluginTimelineEnabled = false,
     private readonly hostToolLabels: ReadonlyMap<string, string> = new Map(),
+    private readonly hostToolMcp: ReadonlyMap<string, McpToolIdentity> = new Map(),
   ) {
     this.dataFilter = new OmpPublicDataSerializer(outputRedactionValues);
   }
   setBrowserAuthorizationIssuer(issue: ((url: string) => string | undefined) | null): void {
     this.browserAuthorizationIssuer = issue;
+  }
+  /** The MCP server and tool behind an exposed host tool name, if it is one. */
+  mcpToolIdentity(toolName: string): McpToolIdentity | undefined {
+    return this.hostToolMcp.get(toolName);
   }
 
   project(event: OmpRpcEvent, turnId: string, bypassReplayFilter = false): void {
@@ -705,11 +712,13 @@ export class OmpTimelineProjector {
         }
         if (!previous) this.toolSequence += 1;
         const routedToolName = xdeviceToolName(event.toolName, input);
+        const hostToolName = routedToolName ?? event.toolName;
         const displayName =
-          this.hostToolLabels.get(routedToolName ?? event.toolName) ??
+          this.hostToolLabels.get(hostToolName) ??
           (routedToolName || hostToolPrefixOf(event.toolName)
-            ? friendlyXdeviceToolName(routedToolName ?? event.toolName)
+            ? friendlyXdeviceToolName(hostToolName)
             : event.toolName);
+        const mcp = this.hostToolMcp.get(hostToolName);
         const snapshot: ToolSnapshot = {
           publicId: previous?.publicId ?? `omp:tool:${this.toolSequence}`,
           nativeName: event.toolName,
@@ -721,6 +730,7 @@ export class OmpTimelineProjector {
           generation: this.runtimeGeneration,
           specializedRendered: previous?.specializedRendered ?? false,
           silent: ["ask_user", "todo"].includes(event.toolName.toLowerCase()),
+          ...(mcp ? { mcp } : {}),
         };
         this.activeToolBytes += retainedBytes - (previous?.retainedBytes ?? 0);
         this.tools.set(event.toolCallId, snapshot);
@@ -2135,12 +2145,14 @@ export class OmpTimelineProjector {
     error?: JsonValue,
   ): void {
     const detail = this.toolDetail(snapshot);
+    const mcp = snapshot.mcp ? { mcp: snapshot.mcp } : {};
     if (status === "failed") {
       this.publish({
         type: "tool_call",
         id: snapshot.publicId,
         callId: snapshot.publicId,
         name: snapshot.name,
+        ...mcp,
         detail,
         status,
         error: error ?? null,
@@ -2152,6 +2164,7 @@ export class OmpTimelineProjector {
       id: snapshot.publicId,
       callId: snapshot.publicId,
       name: snapshot.name,
+      ...mcp,
       detail,
       status,
       error: null,

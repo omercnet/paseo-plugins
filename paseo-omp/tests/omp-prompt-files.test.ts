@@ -88,25 +88,29 @@ describe("readHostAppendPrompt", () => {
 describe("promptFileNotices", () => {
   const base = { appendSystemFile: false, systemFile: false, hostAppendPrompt: false };
 
-  test("flags APPEND_SYSTEM.md only when Paseo has an Append system prompt", () => {
-    const flagged = promptFileNotices({ ...base, appendSystemFile: true, hostAppendPrompt: true });
-    expect(flagged.map((notice) => notice.file)).toEqual(["APPEND_SYSTEM.md"]);
-    expect(promptFileNotices({ ...base, appendSystemFile: true })).toEqual([]);
+  test("flags APPEND_SYSTEM.md only for the plugin provider with an Append system prompt", () => {
+    const files = { ...base, appendSystemFile: true, hostAppendPrompt: true };
+    expect(promptFileNotices(files, true).map((notice) => notice.file)).toEqual([
+      "APPEND_SYSTEM.md",
+    ]);
+    expect(promptFileNotices(files, false)).toEqual([]);
+    expect(promptFileNotices({ ...base, appendSystemFile: true }, true)).toEqual([]);
   });
 
   test("flags SYSTEM.md with or without a host prompt", () => {
     for (const hostAppendPrompt of [true, false]) {
-      const notices = promptFileNotices({ ...base, systemFile: true, hostAppendPrompt });
+      const notices = promptFileNotices({ ...base, systemFile: true, hostAppendPrompt }, false);
       expect(notices.map((notice) => notice.file)).toEqual(["SYSTEM.md"]);
     }
   });
 
   test("lists both, and nothing when no prompt file exists", () => {
     expect(
-      promptFileNotices({ appendSystemFile: true, systemFile: true, hostAppendPrompt: true }).map(
-        (notice) => notice.file,
-      ),
+      promptFileNotices(
+        { appendSystemFile: true, systemFile: true, hostAppendPrompt: true },
+        true,
+      ).map((notice) => notice.file),
     ).toEqual(["APPEND_SYSTEM.md", "SYSTEM.md"]);
-    expect(promptFileNotices({ ...base, hostAppendPrompt: true })).toEqual([]);
+    expect(promptFileNotices({ ...base, hostAppendPrompt: true }, true)).toEqual([]);
   });
 });

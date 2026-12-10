@@ -1,25 +1,21 @@
 import type { ReactElement } from "react";
 import { describe, expect, test, vi } from "vitest";
 
+vi.mock("../client/ast-edit", () => ({ OmpAstEditCard: () => null }));
+vi.mock("../client/composer-pills", () => ({ registerComposerPills: () => () => {} }));
 vi.mock("../client/config-sidebar", () => ({ ConfigSidebarItem: () => null }));
-vi.mock("../client/hub-icon", () => ({ OMP_ICON: { svg: "<svg></svg>" } }));
-vi.mock("../client/hub-popover", () => ({ HubPopover: () => null }));
+vi.mock("../client/generated-image", () => ({ OmpGeneratedImagesRow: () => null }));
+vi.mock("../client/lsp-diagnostics", () => ({ OmpLspDiagnosticsCard: () => null }));
 vi.mock("../client/mcp-authorization", () => ({ OmpMcpAuthorizationCard: () => null }));
-vi.mock("../client/mcp-popover", () => ({ McpPopover: () => null }));
 vi.mock("../client/memory-panel", () => ({ OmpMemoryPanel: () => null }));
-vi.mock("../client/memory-popover", () => ({ MemoryPopover: () => null }));
 vi.mock("../client/omp-config-surface", () => ({
   OmpConfigSurface: () => null,
   OmpWorkspacePanel: () => null,
 }));
-vi.mock("../client/provider-icon", () => ({ quotaProviderIcon: () => () => null }));
 vi.mock("../client/provider-image", () => ({ OmpImageTimeline: () => null }));
-vi.mock("../client/quota-popover", () => ({ QuotaPopover: () => null }));
-vi.mock("../client/subagents-strip", () => ({ OmpSubagentStrip: () => null }));
 vi.mock("../client/rule-notice", () => ({ OmpRuleNoticeRow: () => null }));
-vi.mock("../client/lsp-diagnostics", () => ({ OmpLspDiagnosticsCard: () => null }));
-vi.mock("../client/generated-image", () => ({ OmpGeneratedImagesRow: () => null }));
-vi.mock("../client/ast-edit", () => ({ OmpAstEditCard: () => null }));
+vi.mock("../client/subagents-strip", () => ({ OmpSubagentStrip: () => null }));
+vi.mock("../client/update-footer", () => ({ OmpUpdateFooter: () => null }));
 
 import {
   configParamsFromStore,
@@ -41,7 +37,7 @@ type Host = Parameters<typeof registerConfig>[0];
 describe("config navigation", () => {
   test("registers the config screen under the legacy id with a single sidebar row", () => {
     const host = screenHost();
-    const cleanup = registerConfig(host as unknown as Host, () => {});
+    const cleanup = registerConfig(host as unknown as Host);
     expect(host.addScreen).toHaveBeenCalledWith(
       expect.objectContaining({ id: "config", title: configScreenTitle }),
     );
@@ -57,7 +53,7 @@ describe("config navigation", () => {
 
   test("store changes open the screen with params, except re-selecting the current store", () => {
     const host = screenHost();
-    registerConfig(host as unknown as Host, () => {});
+    registerConfig(host as unknown as Host);
     const [{ Component }] = host.addScreen.mock.calls[0] as unknown as [
       { Component: (props: { params: Record<string, string> }) => ReactElement },
     ];

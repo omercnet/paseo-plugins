@@ -62,7 +62,6 @@ import {
 } from "./server/subagents";
 import { resolveGetOmpSupportReport } from "./server/support-diagnostics";
 import { registerOmpTurnRows } from "./server/turn-rows";
-import { ompScreenshotRow } from "./server/turn-screenshots";
 import { composerPillSettings } from "./shared/composer-pill-settings";
 import { resolveOmpGeneratedImages } from "./shared/generated-image";
 import { listHubProcesses, tailHubLog } from "./shared/hub";
@@ -288,7 +287,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(getOmpSessionModelProvider, (input) =>
     resolveGetOmpSessionModelProvider(input, subagentControlRegistry),
   );
-  const removeTurnRows = registerOmpTurnRows(server, [ompRuleNoticeRow, ompScreenshotRow]);
+  const removeTurnRows = registerOmpTurnRows(server, [ompRuleNoticeRow]);
   const removeSessionOpenHook = server.before("agent.session_open", ({ request }) => {
     if (request.provider !== "omp-plugin" && !request.provider.startsWith("omp-plugin-")) return;
     return withOmpSessionOpenEnv(request);

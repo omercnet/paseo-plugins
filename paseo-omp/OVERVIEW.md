@@ -2,7 +2,8 @@ OMP adds an agent provider for the OMP coding agent, plus an OMP sidebar and wor
 
 ## Setup
 
-- Paseo >=0.14.0.
+- Paseo >=0.20.3 on the daemon and >=0.20.0 in each app, with Node.js 22.18 or newer on the daemon host (Paseo itself needs 22.16 or newer).
+- The app asks once per host before it runs a plugin's code. Approve the prompt to load the OMP screens and pills; a General setting turns the prompt off.
 - OMP 18.1.15 or newer on the daemon host, speaking RPC protocol v2. Older runtimes are rejected.
 - Provider options let you change the OMP command, set environment values, choose an output redaction mode and set a session directory and timeout. Named OMP profiles appear as separate `OMP · <profile>` providers.
 
@@ -13,13 +14,14 @@ OMP adds an agent provider for the OMP coding agent, plus an OMP sidebar and wor
 - List the logins in OMP's own credential store, add or sign one out, spend a banked reset, and steer how OMP balances agents across them, from the **Accounts** tab.
 - List the MCP servers OMP connects to, add, test, enable, disable or remove them, and authorize a remote server through your browser, from the **MCPs** tab.
 - See which OMP rules apply (watch, always applied, rulebook, turned off) and the file each comes from, from the read-only **Rules** tab.
-- An **MCP** composer control runs OMP's MCP management in the current session, with authorization prompts shown in the chat.
+- An **MCP** composer pill runs OMP's MCP management in the current session, with authorization prompts shown in the chat. **Hub**, **Memory** and **Quota** pills show hub processes, local memory and per-account quota last recorded by OMP; Paseo's Usage view shows live quota for the accounts it can read. Turn each pill on or off in the **Composer** tab.
+- When a newer OMP is available, a line at the end of each OMP agent's chat says so and opens **Diagnostics**, where it installs.
+- **Open OMP** has a keyboard shortcut, Mod+Shift+O by default, which you can change in Settings, Shortcuts.
 - While OMP subagents run, a row under each `task` card in the conversation lets you steer one with a message or stop it after confirmation. It needs OMP 18.4.9 or newer.
 - When an OMP rule fires during a turn of an agent on Paseo's bundled `omp` provider, a notice under that turn names the rule and the text it matched. The plugin reads this, best effort, from the end of the agent's OMP session file, which that provider does not report.
 - When an agent on Paseo's bundled `omp` provider calls OMP's `lsp` tool for diagnostics, the call shows as a card grouped by file with an icon per severity. Output the plugin does not recognize keeps the original row.
 - When an agent on Paseo's bundled `omp` provider generates an image with OMP's `generate_image` tool, the row shows the image with a Download button on web and desktop. The plugin reads the saved `omp-image-*` file from the daemon host's temp directory, so the image is gone once the host cleans that directory.
 - When an agent on Paseo's bundled `omp` provider previews an OMP `ast_edit` rewrite, the call shows as a read-only diff card per file. It is built from the preview text and does not apply or discard anything; OMP's follow-up `xd://resolve` or `xd://reject` write stays a separate row. A preview the plugin cannot parse keeps the original row.
-- When an agent on Paseo's bundled `omp` provider takes screenshots in an `eval` cell, a **Screenshots** row under that turn shows them. The bundled provider keeps only the text of `eval`, so the plugin reads the screenshot blobs from the end of the agent's OMP session file after the turn, copies them into its image cache, and shows them once the turn ends, not live. Rows do not survive a daemon restart.
 - OMP agents can call Paseo's orchestration tools with the optional `serverId` argument and `list_hosts` to delegate work to other connected Paseo hosts.
 
 ## Reads and sends

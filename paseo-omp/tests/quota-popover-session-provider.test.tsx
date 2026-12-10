@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { PluginButtonContentProps } from "@getpaseo/plugin/client";
+import type { PluginComposerPillPopoverProps } from "@getpaseo/plugin/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -25,7 +25,10 @@ vi.mock("@getpaseo/plugin/client", () => ({
     return { quotas: [quota("anthropic"), quota("openai-codex")], accounts: [] };
   },
 }));
-vi.mock("@getpaseo/plugin/client/ui", () => ({ Icon: () => null }));
+vi.mock("@getpaseo/plugin/client/ui", () => ({
+  Icon: () => null,
+  ScrollView: (props: { children?: ReactNode }) => <div>{props.children}</div>,
+}));
 vi.mock("react-native", () => ({
   View: (props: { children?: ReactNode }) => <div>{props.children}</div>,
   Text: (props: { children?: ReactNode }) => <span>{props.children}</span>,
@@ -52,13 +55,13 @@ function quota(provider: string): OmpQuota {
   };
 }
 
-const props: PluginButtonContentProps = {
-  context: "agent",
+const props: PluginComposerPillPopoverProps = {
   workspaceId: "synthetic-workspace",
   agentId: "synthetic-agent",
   host: { id: "synthetic-host", label: "Test host" },
   layout: { compact: false, platform: "web" },
   close() {},
+  openScreen() {},
   theme: {
     colors: {
       surface0: "#111111",

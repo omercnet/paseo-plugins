@@ -412,6 +412,7 @@ export class OmpProviderSession implements OmpOpenedSession, OmpSubagentControls
       capabilities.includes("session.revert.conversation"),
       capabilities.includes("timeline.plugin"),
       hostTools.labels,
+      hostTools.mcpTools,
     );
     this.compaction = new OmpSessionCompaction(
       id,

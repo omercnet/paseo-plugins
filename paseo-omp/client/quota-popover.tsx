@@ -1,11 +1,12 @@
-import { type PluginButtonContentProps, useAgent, useRpc } from "@getpaseo/plugin/client";
+import { type PluginComposerPillPopoverProps, useAgent, useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { storeForProvider, storeLabel } from "../shared/omp-store";
 import { getOmpSessionModelProvider, listOmpQuotas } from "../shared/quota";
-import { ompStoreKey } from "./omp-store-state";
+import { isOmpProvider, ompStoreKey } from "./omp-store-state";
+import { PopoverFrame } from "./popover-frame";
 import {
   needsSessionModelProvider,
   type QuotaProviderGroup,
@@ -17,16 +18,16 @@ import {
   quotaSeverityFromFraction,
 } from "./quota-state";
 
-const QUOTA_POLL_MS = 30_000;
+export const QUOTA_POLL_MS = 30_000;
 
-export function QuotaPopover(props: PluginButtonContentProps) {
-  const { theme, layout } = props;
-  const agentId = props.context === "agent" ? props.agentId : "";
+/** The agent's OMP store, the provider its live session is on, and that store's recorded quotas. */
+export function useAgentQuotas(agentId: string, enabled = true) {
   const session = useAgent(agentId, (agent) => ({
     model: agent.model,
     provider: agent.provider,
     status: agent.status,
   }));
+  const active = enabled && session !== null && isOmpProvider(session.provider);
   const loadSessionModelProvider = useRpc(getOmpSessionModelProvider);
   const sessionModelProvider = useQuery({
     // The answer comes from the live session, so a closed or resumed session asks again.
@@ -38,13 +39,12 @@ export function QuotaPopover(props: PluginButtonContentProps) {
       session?.status ?? null,
     ],
     queryFn: () => loadSessionModelProvider({ agentId }),
-    // A closed agent has no live session to ask, as in the pill.
-    enabled: Boolean(
-      agentId &&
-        session &&
-        session.status !== "closed" &&
-        needsSessionModelProvider(session.provider, session.model),
-    ),
+    // A closed agent has no live session to ask.
+    enabled:
+      active &&
+      session !== null &&
+      session.status !== "closed" &&
+      needsSessionModelProvider(session.provider, session.model),
     retry: false,
   });
   const currentProvider =
@@ -56,9 +56,22 @@ export function QuotaPopover(props: PluginButtonContentProps) {
   const quotas = useQuery({
     queryKey: ["paseo-omp", "quotas", ompStoreKey(store)],
     queryFn: () => loadQuotas({ store }),
-    enabled: session !== undefined && session !== null,
+    enabled: active,
     refetchInterval: QUOTA_POLL_MS,
   });
+  return { session, currentProvider, store, quotas };
+}
+
+export function QuotaPopover(props: PluginComposerPillPopoverProps) {
+  return (
+    <PopoverFrame compact={props.layout.compact}>
+      <QuotaBody {...props} />
+    </PopoverFrame>
+  );
+}
+
+function QuotaBody({ theme, layout, agentId }: PluginComposerPillPopoverProps) {
+  const { session, currentProvider, store, quotas } = useAgentQuotas(agentId);
 
   function severityColor(severity: ReturnType<typeof quotaSeverityFromFraction>): string {
     if (severity === "danger") return theme.colors.statusDanger;
@@ -149,7 +162,10 @@ export function QuotaPopover(props: PluginButtonContentProps) {
   );
 
   if (!session || quotas.isLoading) return <Text style={styles.muted}>Loading omp quotas…</Text>;
-  if (quotas.error) return <Text style={styles.error}>Could not read omp quota state.</Text>;
+  // A failed refresh keeps the last reading; only a first read with nothing to show is an error.
+  if (quotas.error && !quotas.data) {
+    return <Text style={styles.error}>Could not read omp quota state.</Text>;
+  }
 
   const groups = quotaProviderGroups(quotas.data?.quotas ?? [], currentProvider);
   const hasCurrent = groups.some((group) => group.provider === currentProvider);
@@ -162,8 +178,12 @@ export function QuotaPopover(props: PluginButtonContentProps) {
     <View style={styles.root}>
       <Text style={styles.muted}>{storeLabel(store)}</Text>
       <Text style={styles.muted}>
-        Last recorded usage from the local agent database, not read live from the provider.
+        Per-account usage last recorded in the local agent database, not read live. Paseo's Usage
+        view shows live quota for accounts it can read.
       </Text>
+      {quotas.error ? (
+        <Text style={styles.error}>Could not refresh. Showing the last reading.</Text>
+      ) : null}
       {currentProvider ? (
         <Text style={styles.muted}>
           CURRENT PROVIDER identifies the provider, not the account used by this session.

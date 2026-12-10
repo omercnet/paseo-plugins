@@ -226,7 +226,7 @@ describe("OMP session descriptor discovery", () => {
     expect(new Set(sessions.map((session) => session.id)).size).toBe(sessions.length);
   });
 
-  test("reads the active root transcript branch without dropping failed tool turns", async () => {
+  test("reads the active root transcript branch through failed tool turns and credential pins", async () => {
     const root = await temporaryRoot();
     const cwd = root;
     const blobDirectory = join(root, "blobs");
@@ -266,9 +266,17 @@ describe("OMP session descriptor discovery", () => {
           message: { role: "assistant", content: "inactive sibling" },
         },
         {
+          type: "credential_pin",
+          id: "pin-1",
+          parentId: "assistant-failed",
+          timestamp: "2026-09-11T00:00:01.000Z",
+          provider: "anthropic",
+          hash: "pin-hash",
+        },
+        {
           type: "message",
           id: "tool-1",
-          parentId: "assistant-failed",
+          parentId: "pin-1",
           message: {
             role: "toolResult",
             toolCallId: "call-1",

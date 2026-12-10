@@ -5,14 +5,9 @@ import {
   SettingsSection,
   SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { Text, View } from "react-native";
-import {
-  type ComposerPillKey,
-  type ComposerPillSettings,
-  composerPillSettings,
-  DEFAULT_COMPOSER_PILL_SETTINGS,
-} from "../shared/composer-pill-settings";
+import { type ComposerPillKey, composerPillSettings } from "../shared/composer-pill-settings";
 
 type ReadySettings = Extract<
   SettingsState<typeof composerPillSettings.schema>,
@@ -42,19 +37,12 @@ const PILLS: readonly { key: ComposerPillKey; label: string; hint: string }[] = 
   },
 ];
 
-function ComposerPillControls({
-  settings,
-  onChange,
-}: {
-  settings: ReadySettings;
-  onChange(settings: ComposerPillSettings): void;
-}) {
+function ComposerPillControls({ settings }: { settings: ReadySettings }) {
   const save = useCallback(
     async (key: ComposerPillKey, value: boolean) => {
-      const next = { ...settings.values, [key]: value };
-      if (await settings.save(next, settings.revision)) onChange(next);
+      await settings.save({ ...settings.values, [key]: value }, settings.revision);
     },
-    [onChange, settings],
+    [settings],
   );
 
   return (
@@ -78,7 +66,7 @@ function ComposerPillControls({
           actionLabel="Reset"
           disabled={settings.saving}
           onPress={async () => {
-            if (await settings.reset()) onChange({ ...DEFAULT_COMPOSER_PILL_SETTINGS });
+            await settings.reset();
           }}
         />
         {settings.saveError ? (
@@ -96,13 +84,7 @@ function ComposerPillControls({
   );
 }
 
-export function ComposerPillSettingsSection({
-  theme,
-  onChange,
-}: {
-  theme: PluginSurfaceProps["theme"];
-  onChange(settings: ComposerPillSettings): void;
-}) {
+export function ComposerPillSettingsSection({ theme }: { theme: PluginSurfaceProps["theme"] }) {
   const settings = useSettings(composerPillSettings);
   const styles = useMemo(
     () => ({
@@ -112,12 +94,6 @@ export function ComposerPillSettingsSection({
     }),
     [theme],
   );
-  const readyValues = settings.status === "ready" ? settings.values : undefined;
-
-  useEffect(() => {
-    if (readyValues) onChange(readyValues);
-  }, [onChange, readyValues]);
-
   if (settings.status === "loading") return <Text style={styles.text}>Loading preferences…</Text>;
   if (settings.status !== "ready") {
     return (
@@ -138,7 +114,7 @@ export function ComposerPillSettingsSection({
                 actionLabel="Reset"
                 disabled={settings.saving}
                 onPress={async () => {
-                  if (await settings.reset()) onChange({ ...DEFAULT_COMPOSER_PILL_SETTINGS });
+                  await settings.reset();
                 }}
               />
             ) : null}
@@ -148,5 +124,5 @@ export function ComposerPillSettingsSection({
     );
   }
 
-  return <ComposerPillControls settings={settings} onChange={onChange} />;
+  return <ComposerPillControls settings={settings} />;
 }

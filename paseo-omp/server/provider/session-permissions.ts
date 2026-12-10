@@ -476,9 +476,11 @@ export class OmpSessionPermissions {
       ...request.detail.lines,
       ...(request.detail.providerSafetyChecks ?? []),
     ].filter((part): part is string => Boolean(part));
+    const mcp = this.projector.mcpToolIdentity(request.toolName);
     const publicRequest = {
       id: permissionId,
       name: `omp.${this.dataFilter.text(request.toolName, 256)}`,
+      ...(mcp ? { mcp } : {}),
       kind: "tool" as const,
       title: `Allow ${this.dataFilter.text(request.toolName, 256)}?`,
       ...(descriptionParts.length > 0

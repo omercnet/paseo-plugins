@@ -242,7 +242,7 @@ describe("OMP direct provider", () => {
     await connection.close();
   });
 
-  test("uses registered labels for direct and routed MCP timeline calls", async () => {
+  test("uses registered labels and MCP identity for direct and routed MCP calls", async () => {
     const { connection, events, runtime } = await createHostToolHarness();
     await openHostToolSession(connection, events, "host-tool-labels");
     const session = sessionAt(runtime);
@@ -264,6 +264,41 @@ describe("OMP direct provider", () => {
     expect(labeledSnapshots).toHaveLength(4);
     expect(new Set(labeledSnapshots.map((item) => item.id)).size).toBe(2);
     expect(labeledSnapshots.filter((item) => item.status === "completed")).toHaveLength(2);
+    for (const item of labeledSnapshots) {
+      expect(item.type === "tool_call" && item.mcp).toEqual({ server: "repo", tool: "read" });
+    }
+    session.emit({
+      type: "tool_execution_start",
+      toolCallId: "native",
+      toolName: "bash",
+      args: {},
+    });
+    const native = events.findLast(
+      (event) => event.type === "timeline.item" && event.item.type === "tool_call",
+    );
+    expect(native?.type === "timeline.item" && "mcp" in native.item).toBe(false);
+    session.emit({
+      type: "tool_approval_request",
+      id: "host-approval",
+      toolCallId: "host-approval-call",
+      toolKind: "other",
+      toolName: "mcpx__repo_read",
+      tier: "read",
+      identity: { kind: "other" },
+      input: {},
+      detail: {
+        lines: [],
+        truncated: false,
+        truncatedFields: [],
+        redacted: false,
+        redactedFields: [],
+      },
+    });
+    const permission = events.findLast((event) => event.type === "session.permission");
+    expect(permission?.type === "session.permission" && permission.request.mcp).toEqual({
+      server: "repo",
+      tool: "read",
+    });
     await connection.close();
   });
 

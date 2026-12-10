@@ -24,7 +24,7 @@ before capture.
 
 ## Quick start
 
-Requirements: Paseo `>=0.14.0`, OMP `18.1.15` or newer, and OMP RPC protocol v2. Workspace discovery passes `includeBackground`, which throws on hosts that do not advertise `features.backgroundWorkspaces`; every 0.14 and later host does.
+Requirements: Paseo `>=0.20.3` on the daemon and `>=0.20.0` in each app, Node.js 22.18 or newer on the daemon host (Paseo itself needs 22.16 or newer), OMP `18.1.15` or newer, and OMP RPC protocol v2. The app asks once per host before it runs plugin code; approve it to load the OMP UI, or turn the prompt off in General settings.
 
 ```bash
 paseo plugin install npm:@omercnet/paseo-omp@<version>

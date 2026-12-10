@@ -276,16 +276,20 @@ export interface PromptFileNotice {
 }
 
 /**
- * Paseo's built-in omp provider passes the host Append system prompt as `--append-system-prompt`
- * on create and resume, which makes OMP skip a discovered APPEND_SYSTEM.md. With no host prompt
- * there is no APPEND_SYSTEM.md notice; per-agent prompts are not visible to a plugin.
+ * The omp-plugin provider passes the host Append system prompt as `--append-system-prompt` on
+ * create, which makes OMP skip a discovered APPEND_SYSTEM.md. Paseo 0.20.0 fixed this for its
+ * built-in omp provider (#12037), so the notice applies only while the plugin provider is enabled.
+ * Per-agent prompts are not visible to a plugin.
  */
-export function promptFileNotices(files: OmpPromptFiles): PromptFileNotice[] {
+export function promptFileNotices(
+  files: OmpPromptFiles,
+  pluginProviderEnabled: boolean,
+): PromptFileNotice[] {
   const notices: PromptFileNotice[] = [];
-  if (files.appendSystemFile && files.hostAppendPrompt) {
+  if (pluginProviderEnabled && files.appendSystemFile && files.hostAppendPrompt) {
     notices.push({
       file: "APPEND_SYSTEM.md",
-      text: "Paseo's Append system prompt is set, so agents on the built-in omp provider and newly created agents on the omp-plugin provider ignore this file.",
+      text: "Paseo's Append system prompt is set, so new agents on the OMP Plugin provider ignore this file. Agents on the built-in omp provider use both.",
     });
   }
   if (files.systemFile) {
