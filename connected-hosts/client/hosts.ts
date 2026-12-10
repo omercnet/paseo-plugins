@@ -91,7 +91,10 @@ export function normalizeConnection(text: string): Normalized {
   const input = quoted ? quoted[2].trim() : trimmed;
   const ssh = SSH_COMMAND.exec(input);
   if (ssh) return { connection: `ssh://${ssh[2]}${ssh[1] ? `:${ssh[1]}` : ""}` };
-  if (/^ssh:\/\/(?:[^@/]*@)?-|^-[^@\s]*@/.test(input) || /^ssh(?:\s.*)?\s-(?!p\s*\d)/.test(input)) {
+  if (
+    /^ssh:\/\/(?:[^@/]*@)?-|^-[^@\s]*@|^[^\s/:@]*@-/.test(input) ||
+    /^ssh(?:\s.*)?\s-(?!p\s*\d)/.test(input)
+  ) {
     return { connection: input, error: "An ssh user or host cannot start with '-'." };
   }
   if (BARE_SSH.test(input)) return { connection: `ssh://${input}` };

@@ -96,4 +96,30 @@ describe("HostForm edit reseed", () => {
     await form.save();
     expect(state.update).not.toHaveBeenCalled();
   });
+
+  it("keeps a field the user typed back to its saved value", async () => {
+    state.slots = [];
+    state.update.mockClear();
+    let form = render(base);
+    const type = form.fields.Label.onChangeText as (text: string) => void;
+    type("Mine");
+    form = render(base);
+    (form.fields.Label.onChangeText as (text: string) => void)("Build box");
+    form = render({ ...base, label: "Theirs" });
+    expect(form.fields.Label.value).toBe("Build box");
+    await form.save();
+    expect(state.update).toHaveBeenCalledWith("reg_1", { label: "Build box" });
+  });
+
+  it("clears the paste note once the user types in the connection", () => {
+    state.slots = [];
+    let form = render(base);
+    const field = () => form.fields["New connection"];
+    (field().onChangeText as (text: string) => void)("http://build-box:6767");
+    form = render(base);
+    expect(field().hint).toMatch(/unencrypted/);
+    (field().onChangeText as (text: string) => void)("ws://build-box:676");
+    form = render(base);
+    expect(field().hint).not.toMatch(/unencrypted/);
+  });
 });

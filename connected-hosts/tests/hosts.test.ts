@@ -321,6 +321,9 @@ describe("normalizeConnection", () => {
     "ssh://-oProxyCommand=x",
     "ssh://user@-oProxyCommand=x",
     "-oProxyCommand=x@host",
+    "deploy@-oProxyCommand=x",
+    "user@-host",
+    "-u@host",
   ])("rejects the option-like ssh target %j", (input) => {
     expect(add(input)).toEqual({ ok: false, error: "An ssh user or host cannot start with '-'." });
   });
