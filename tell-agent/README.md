@@ -22,6 +22,8 @@ remained in the rendered page.
 
 ## Install
 
+Requires Paseo 0.20.0 or later, for both the daemon and the app.
+
 Install the npm package:
 
 ```bash
@@ -41,7 +43,7 @@ Updates use the reviewed update flow to show the current and proposed revisions 
 Run the slash command from an agent composer:
 
 ```text
-/tell [--interrupt] <agent or workspace> :: <message>
+/tell [--interrupt] [--open] <agent or workspace> [:: <message>]
 ```
 
 For example:
@@ -52,23 +54,28 @@ For example:
 
 The target can match an active agent's title or ID, or its project or workspace name. Ambiguous matches must be refined.
 
-`tell-agent` only searches agents connected to the same Paseo daemon host. It does not discover or contact agents on other hosts.
+- `/tell` alone opens the Tell agent panel. Press Mod+Shift+M (Cmd on macOS, Ctrl elsewhere) or pick "Tell another agent" in the Command Center to open it too. You can change the keys in Settings → Shortcuts.
+- `/tell <target>` without a message opens the panel with that target selected. Each target gets its own tab, titled after it.
+- `--open` opens the target's chat beside the current one after sending. A target in another workspace opens in the Tell agent panel instead.
+- Plugin slash commands do not run while the composer has attachments, and attachments are never forwarded.
 
-On Paseo 0.12 and later, agents in background workspaces are hidden from discovery. They do not appear as targets, and their composers do not get the Tell agent button.
+The Tell agent pill above each agent composer opens the same picker in a popover. Once a target is selected, the panel shows that agent's live conversation under the form, so you can see what it is doing and watch your message arrive. After sending, a toast says whether the current agent was idle or busy.
+
+`tell-agent` only searches agents connected to the same Paseo daemon host. It does not discover or contact agents on other hosts. Agents in background workspaces are hidden from discovery and get no Tell agent pill.
 
 The plugin asks the source agent to forward the message to the resolved target. The source agent remains responsible for executing that instruction; the plugin does not inject the text directly into the target session.
 
-If the source agent is busy, `/tell` and the Tell agent panel send that instruction with `activeTurnBehavior: "steer"`. Paseo tries to add it to the running turn instead of interrupting it, and the agent picks it up at its next step, which can be after its current tool call finishes. Steering is best effort: Paseo still replaces the turn when the provider cannot steer. All supported Paseo hosts accept both the steer and interrupt behaviors. Put `--interrupt` first to replace the source agent's current turn instead:
+If the source agent is busy, the instruction steers its running turn, and the agent picks it up at its next step, which can be after its current tool call finishes. Put `--interrupt` first to replace the source agent's current turn instead:
 
 ```text
 /tell --interrupt Payments :: Stop and review the authentication change.
 ```
 
-Either choice only applies to the source agent. Its later message to the target is a separate send. On Paseo 0.12 and later, an agent's send steers a running target by default. When the provider cannot steer, Paseo 0.12 to 0.18 falls back to interrupting the target's turn; Paseo 0.19 and later keeps the message queued until that turn ends instead. The target shows it as a message from the source agent. Tell the source agent to use `interrupt` if you want the target's turn replaced. Before 0.12, an agent's send always interrupts a running target.
+Either choice only applies to the source agent. Its forward to the target is a separate send: Paseo steers it into the target's running turn, or queues it until that turn ends when the provider cannot steer. Queued messages are stored on the host and survive a daemon restart. A target that already reported back with `send_agent_prompt` sends no extra finished notice.
 
-On Paseo 0.13 and later, an agent's send to another agent is queued instead of dispatched at once. Paseo delivers it after about two seconds with no further agent messages for that target, and merges the messages that arrive in that window into one prompt with one block per message. The target's completion notice back to the source agent is batched the same way. Before 0.19, a report and a finish notice can arrive together; on Paseo 0.19 and later, Paseo skips the finish notice when the target already reported back to the source agent. Expect the target to receive a `/tell` roughly two seconds after the source agent forwards it. Messages with conflicting steer or interrupt behavior are delivered separately, in order. Before 0.19, the pending window is kept in memory: a clean daemon shutdown flushes it, but a crash can lose it. On Paseo 0.19 and later, queued messages are stored in the daemon database and survive a daemon restart or crash. The `/tell` instruction to the source agent is a user prompt and is not delayed.
+`tell-agent` refuses to tell a target back while that target still has a message queued for the source agent. Let it arrive first, so the two agents do not keep answering each other.
 
-Closed agents are offered as targets. A closed agent has no live runtime but keeps its record and provider session, and a message to it resumes that session. On Paseo 0.13 and 0.14, a daemon restart marks agents that were running as closed. Paseo 0.15 does the same unless `agents.resumeOnStartup: true` is set in the host config, in which case the host resumes eligible agents in the background after a restart or crash. On Paseo 0.14 and later, an eligible agent that has been idle for an hour is closed automatically (pending permissions, active work and provider safety checks keep it live); set `agents.idleRuntimeCleanup: false` in the host config to turn that off. Archived agents are never offered.
+Closed agents are offered as targets. A closed agent has no live runtime but keeps its record and provider session, and a message to it resumes that session. Archived agents are never offered.
 
 ## Trust
 

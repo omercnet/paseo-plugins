@@ -54,6 +54,7 @@
     "react": "catalog:",
     "react-native": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "zod": "catalog:"
   }
 }
