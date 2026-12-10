@@ -14,6 +14,7 @@ import {
   isWorking,
   listenToCrewDirectory,
   nextAttentionAgent,
+  permissionBarPress,
   sendOptions,
 } from "../client/crew";
 
@@ -474,6 +475,28 @@ describe("crew focus and bulk helpers", () => {
   test("archives only fully finished branches, once per branch", () => {
     // done takes done-child with it; busy keeps a running child; roots are never picked.
     expect(finishedSubagents(forest()).map(({ entry: item }) => item.agent.id)).toEqual(["done"]);
+  });
+
+  test("does not bulk-archive a branch that hides a background helper", () => {
+    // Archiving takes the helper along, but the dialog lists only visible agents.
+    const nodes = buildCrewForest(
+      [
+        entry("lead", null, ws),
+        entry("plain", "lead", ws),
+        entry("with-helper", "lead", ws),
+        entry("helper", "with-helper", { ...ws, background: true, status: "running" }),
+        entry("deep", "lead", ws),
+        entry("deep-child", "deep", ws),
+        entry("deep-helper", "deep-child", { ...ws, background: true }),
+      ],
+      "ws",
+    );
+    expect(finishedSubagents(nodes).map(({ entry: item }) => item.agent.id)).toEqual(["plain"]);
+  });
+
+  test("Allow on the permission bar opens the request first; Deny answers at once", () => {
+    expect(permissionBarPress("allow")).toBe("review");
+    expect(permissionBarPress("deny")).toBe("deny");
   });
 
   test("cycles through agents that need input or failed", () => {

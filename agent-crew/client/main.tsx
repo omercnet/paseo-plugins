@@ -40,6 +40,7 @@ import {
   MAX_PAGES,
   PAGE_LIMIT,
   parentAgentId,
+  permissionBarPress,
   sendOptions,
 } from "./crew";
 import { type CrewPanelParams, DEFAULT_PANEL_STATE, panelStateSchema } from "./panel-state";
@@ -1119,24 +1120,19 @@ export function AgentCrew({
                   {permissionRequestText(selectedRequest)}
                   {selectedRequests.length > 1 ? ` (+${selectedRequests.length - 1} more)` : ""}
                 </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => openPermissionDialog(selectedNode, selectedRequest)}
-                  style={({ pressed }) => [panelStyles.permissionButton, pressed && styles.pressed]}
-                >
-                  <Text style={panelStyles.permissionButtonText}>Details</Text>
-                </Pressable>
                 {(["deny", "allow"] as const).map((behavior) => (
                   <Pressable
                     key={behavior}
                     accessibilityRole="button"
                     disabled={permissionAction.isPending}
                     onPress={() =>
-                      permissionAction.mutate({
-                        agentId: selectedAgent.id,
-                        request: selectedRequest,
-                        behavior,
-                      })
+                      permissionBarPress(behavior) === "review"
+                        ? openPermissionDialog(selectedNode, selectedRequest)
+                        : permissionAction.mutate({
+                            agentId: selectedAgent.id,
+                            request: selectedRequest,
+                            behavior,
+                          })
                     }
                     style={({ pressed }) => [
                       panelStyles.permissionButton,

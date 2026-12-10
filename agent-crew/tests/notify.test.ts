@@ -24,6 +24,11 @@ function setup(notifyCrew: boolean) {
   return { hooks, send, cleanup };
 }
 
+// Lets the unawaited hook work (settings read, send) run to completion without real timers.
+async function flush() {
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+}
+
 const child = { id: "c1", parentAgentId: "p1", background: false, title: "Fix tests" };
 
 describe("crew notifications", () => {
@@ -33,6 +38,7 @@ describe("crew notifications", () => {
       agent: child,
       request: { id: "r1", name: "Bash", title: "Run bun test" },
     });
+    await flush();
     await hooks.get("agent.turn.after")?.({
       agent: child,
       turnId: "t1",
@@ -78,6 +84,7 @@ describe("crew notifications", () => {
       agent: { ...child, background: true },
       request,
     });
+    await flush();
     expect(off.send).not.toHaveBeenCalled();
     expect(on.send).not.toHaveBeenCalled();
   });
@@ -95,5 +102,26 @@ describe("crew notifications", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("never holds up or fails the permission prompt on a slow or failing send", async () => {
+    const { hooks, send } = setup(true);
+    send.mockImplementationOnce(() => new Promise(() => undefined));
+    const slow = hooks.get("agent.permission.before")?.({
+      agent: child,
+      request: { id: "r1", name: "Bash" },
+    });
+    // Returning the notify promise would leave the hook pending here, which stalls the prompt.
+    await expect(Promise.race([slow, flush().then(() => "pending")])).resolves.toBeUndefined();
+
+    send.mockRejectedValueOnce(new Error("send failed"));
+    await expect(
+      hooks.get("agent.permission.before")?.({
+        agent: child,
+        request: { id: "r2", name: "Bash" },
+      }),
+    ).resolves.toBeUndefined();
+    await flush();
+    expect(send).toHaveBeenCalledTimes(2);
   });
 });

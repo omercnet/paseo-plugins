@@ -21,9 +21,12 @@ export function registerCrewNotifications(
     });
   }
 
-  const removePermission = server.addHook("agent.permission.before", ({ agent, request }) =>
-    notify(agent, "needs you", request.title ?? request.name, `permission:${request.id}`),
-  );
+  // Not awaited: a slow or failing send must never hold up or fail the permission prompt.
+  const removePermission = server.addHook("agent.permission.before", async ({ agent, request }) => {
+    notify(agent, "needs you", request.title ?? request.name, `permission:${request.id}`).catch(
+      () => undefined,
+    );
+  });
   const removeFailure = server.addHook("agent.turn.after", async ({ agent, turnId, outcome }) => {
     if (outcome.kind !== "failed") return;
     await notify(
