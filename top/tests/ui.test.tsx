@@ -232,7 +232,9 @@ describe("footer popover", () => {
       "DISK",
     ]);
     const list = found.find((el) => el.type === Sessions);
-    expect((list?.props.sessions as Session[]).map((s) => s.agentId)).toEqual(ids.slice(0, 3));
+    expect(((list as El).props.sessions as Session[]).map((s) => s.agentId)).toEqual(
+      ids.slice(0, 3),
+    );
   });
 
   it("opens the Top screen", () => {
@@ -241,7 +243,7 @@ describe("footer popover", () => {
     const link = elements(popover(openScreen)).find(
       (el) => el.type === "Pressable" && leafText(el) === "Open Top",
     );
-    (link?.props.onPress as () => void)();
+    ((link as El).props.onPress as () => void)();
     expect(openScreen).toHaveBeenCalledWith({ screenId: "usage" });
   });
 });
@@ -460,7 +462,7 @@ describe("sessions list", () => {
     const rows = elements(tree).filter((el) => el.type === "Pressable" && el.props.disabled);
     expect(rows.map((row) => row.key)).toEqual(["big", "small"]);
     const sortLabel = (el: El) => el.props.accessibilityLabel === "Sort by CPU";
-    (elements(tree).find(sortLabel)?.props.onPress as () => void)();
+    ((elements(tree).find(sortLabel) as El).props.onPress as () => void)();
     expect(onSort).toHaveBeenCalledWith("cpu");
     expect(elements(sessions(list)).some(sortLabel)).toBe(false);
   });
