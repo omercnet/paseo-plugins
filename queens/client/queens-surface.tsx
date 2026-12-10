@@ -5,7 +5,7 @@ import {
   usePaseo,
   useSettings,
 } from "@getpaseo/plugin/client";
-import { useToast } from "@getpaseo/plugin/client/ui";
+import { ProviderIcon, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -37,13 +37,17 @@ const AGENT_BACKSTOP_REFRESH_MS = 30_000;
 type PaseoApi = PluginClientContext["paseo"];
 type AgentDirectoryPage = {
   readonly entries: readonly {
-    readonly agent: { readonly status: string; readonly background?: boolean };
+    readonly agent: {
+      readonly status: string;
+      readonly provider?: string;
+      readonly background?: boolean;
+    };
   }[];
   readonly pageInfo: { readonly hasMore: boolean; readonly nextCursor?: string | null };
 };
 export function observeRunningAgentCount(
   paseo: PaseoApi,
-  onCount: (count: number) => void,
+  onCount: (count: number, providers: readonly string[]) => void,
 ): () => void {
   let mounted = true;
   let request = 0;
@@ -54,6 +58,7 @@ export function observeRunningAgentCount(
   const refresh = async (firstPage?: AgentDirectoryPage) => {
     const currentRequest = ++request;
     let running = 0;
+    const providers = new Set<string>();
     let cursor: string | undefined;
     try {
       for (let page = 0; page < AGENT_MAX_PAGES; page += 1) {
@@ -68,12 +73,14 @@ export function observeRunningAgentCount(
         for (const { agent } of result.entries) {
           // Helpers (background agents) work for their creator, not the user, so they never count.
           if (agent.background === true) continue;
-          if (agent.status === "running" || agent.status === "initializing") running += 1;
+          if (agent.status !== "running" && agent.status !== "initializing") continue;
+          running += 1;
+          if (agent.provider) providers.add(agent.provider);
         }
         cursor = result.pageInfo.hasMore ? (result.pageInfo.nextCursor ?? undefined) : undefined;
         if (!cursor) break;
       }
-      if (mounted && currentRequest === request) onCount(running);
+      if (mounted && currentRequest === request) onCount(running, [...providers].sort());
     } catch {
       // Preserve the last known count when the host is temporarily unavailable.
     }
@@ -241,6 +248,8 @@ function QueensLoadedGame({
   const paseo = usePaseo();
   const toast = useToast();
   const [runningAgentCount, setRunningAgentCount] = useState<number | null>(null);
+  // Joined so an unchanged provider set does not re-render the game.
+  const [runningProviders, setRunningProviders] = useState("");
   const previousRunningAgentCount = useRef<number | null>(null);
   const [boardGestureActive, setBoardGestureActive] = useState(false);
   const styles = useMemo(() => createStyles(theme, layout.compact), [layout.compact, theme]);
@@ -265,7 +274,14 @@ function QueensLoadedGame({
     return () => clearInterval(interval);
   }, [dispatch, timerRunning]);
 
-  useEffect(() => observeRunningAgentCount(paseo, setRunningAgentCount), [paseo]);
+  useEffect(
+    () =>
+      observeRunningAgentCount(paseo, (count, providers) => {
+        setRunningAgentCount(count);
+        setRunningProviders(providers.join(","));
+      }),
+    [paseo],
+  );
 
   useEffect(() => {
     const previous = previousRunningAgentCount.current;
@@ -545,7 +561,20 @@ function QueensLoadedGame({
               <Text style={[styles.statusText, { color: statusColor }]}>{statusText}</Text>
             </View>
             <View style={styles.statusCard} accessibilityLiveRegion="polite">
-              <View style={[styles.statusDot, { backgroundColor: agentStatusColor }]} />
+              {runningAgentCount && runningProviders ? (
+                runningProviders
+                  .split(",")
+                  .map((provider) => (
+                    <ProviderIcon
+                      key={provider}
+                      provider={provider}
+                      size={12}
+                      color={agentStatusColor}
+                    />
+                  ))
+              ) : (
+                <View style={[styles.statusDot, { backgroundColor: agentStatusColor }]} />
+              )}
               <Text style={[styles.statusText, { color: agentStatusColor }]}>
                 {agentStatusText}
               </Text>

@@ -24,16 +24,16 @@ These screenshots use synthetic workspace and agent names on an isolated Paseo d
 
 ## What it does
 
-- Provides a global **Queens** sidebar surface and Command Center entry.
+- Provides a global **Queens** sidebar surface and Command Center entries to open Queens and go to the next puzzle.
 - Opens a linkable screen with a `puzzle` parameter and a puzzle-specific title. The screen keeps the old `queens` sidebar ID, so saved links remain valid.
 - The 0.11 sidebar shows the current attempt's solved status and distinct unassisted puzzle completion records. Only the first 256 records are kept, so the count stops growing there. Resetting an attempt clears its solved status without removing completion records.
 - On web, press the Queens sidebar row and copy the screen URL to link the current puzzle; the screen keeps that title and URL while you play on, and a reload returns to the linked puzzle. A link such as `param.puzzle=queens-8x8-hard-13` selects its size, difficulty, and puzzle after reload. Missing or malformed parameters open the saved game; unavailable puzzle IDs show an error with Try again and Open saved puzzle.
-- Adds a **Queens** composer pill to every active agent.
+- Adds a **Queens** pill above the composer of every open agent tab.
 - Opens a playable anchored popover on wide layouts and a compact sheet on mobile.
 - Supports 5×5 through 14×14 boards at Beginner, Easy, Medium, and Hard levels.
 - Stores progress, completion records, selected size, and difficulty in host-scoped settings.
 - Shares progress and undo history between the full surface and composer mini-game.
-- Shows the number of running agents and notifies you when they all become idle. Agents in background workspaces count; hidden helper agents (Paseo 0.16 background agents) do not.
+- Shows the number of running agents with their provider icons, and notifies you when they all become idle. Agents in background workspaces count; hidden helper agents (Paseo 0.16 background agents) do not.
 
 ## How to play
 
@@ -44,6 +44,17 @@ Place exactly one queen in every row, column, and colored region. Queens may not
 - Drag from an empty square to mark multiple Xs.
 - Drag from an X to erase multiple Xs.
 - Use **Hint**, **Undo**, and **Reset** when needed.
+
+### Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| Mod+Alt+Q | Open Queens |
+| N | Next puzzle |
+| H | Hint |
+| U | Undo |
+
+N, H and U work only while a Queens game is open in the screen or the composer popover. Change any of them in **Settings → Shortcuts**. Mod is Cmd on macOS and Ctrl elsewhere.
 
 ## Puzzle catalog
 
@@ -80,7 +91,7 @@ paseo plugin update queens --check
 paseo plugin update queens
 ```
 
-Open **Queens** from the sidebar or Command Center. Open any agent session to use the composer mini-game.
+Paseo asks you to approve the plugin once per host before its code runs. Then open **Queens** from the sidebar or Command Center, or press the **Queens** pill above any agent's composer for the mini-game.
 
 ## Develop
 
@@ -104,7 +115,7 @@ Release Please owns package versions, changelog generation, component tags, and 
 
 ## Requirements
 
-- Paseo `>=0.13.0`
+- Paseo daemon and app `>=0.20.0`
 - Plugins enabled on the target daemon
 - React Native-compatible Paseo client on web, desktop, iOS, or Android
 

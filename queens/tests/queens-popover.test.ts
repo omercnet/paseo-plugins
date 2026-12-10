@@ -1,4 +1,4 @@
-import type { PluginButtonContentProps } from "@getpaseo/plugin/client";
+import type { PluginPopoverProps } from "@getpaseo/plugin/client";
 import { afterEach, expect, test, vi } from "vitest";
 import { createGameState, gameReducer, PUZZLES } from "../client/game";
 import { QueensPopover } from "../client/queens-popover";
@@ -20,6 +20,8 @@ vi.mock("react", () => ({
     hooks.cleanup = effect();
   },
 }));
+vi.mock("@getpaseo/plugin/client", () => ({}));
+vi.mock("@getpaseo/plugin/client/ui", () => ({ ScrollView: "ScrollView" }));
 vi.mock("react-native", () => ({
   ActivityIndicator: "ActivityIndicator",
   Pressable: "Pressable",
@@ -64,7 +66,7 @@ test("popover timer keeps ticking every second while it re-renders faster than t
     host: { id: "host" },
     layout: { compact: true },
     theme: { colors: {} },
-  } as unknown as PluginButtonContentProps;
+  } as unknown as PluginPopoverProps;
   const game = QueensPopover(props);
 
   game.type(game.props);

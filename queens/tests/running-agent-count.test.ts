@@ -39,7 +39,9 @@ async function flushBootstrap() {
 describe("Queens running agent count", () => {
   test("refreshes when an owned directory update adds a running agent", async () => {
     vi.useFakeTimers();
-    let agents = [{ agent: { id: "idle", status: "idle" } }];
+    let agents: { agent: { id: string; status: string; provider?: string } }[] = [
+      { agent: { id: "idle", status: "idle" } },
+    ];
     let observer:
       | {
           snapshot(snapshot: unknown): void;
@@ -79,22 +81,28 @@ describe("Queens running agent count", () => {
       },
     };
     const counts: number[] = [];
+    const providers: (readonly string[])[] = [];
 
     const cleanup = observeRunningAgentCount(
       paseo as Parameters<typeof observeRunningAgentCount>[0],
-      (count) => counts.push(count),
+      (count, running) => {
+        counts.push(count);
+        providers.push(running);
+      },
     );
     await flushBootstrap();
     expect(counts).toEqual([0]);
 
     agents = [
-      { agent: { id: "idle", status: "idle" } },
-      { agent: { id: "running", status: "running" } },
+      { agent: { id: "idle", status: "idle", provider: "claude" } },
+      { agent: { id: "running", status: "running", provider: "codex" } },
+      { agent: { id: "starting", status: "initializing", provider: "codex" } },
     ];
     observer?.update({ type: "agent_update", payload: {} });
     await flushBootstrap();
 
-    expect(counts).toEqual([0, 1]);
+    expect(counts).toEqual([0, 2]);
+    expect(providers).toEqual([[], ["codex"]]);
     expect(filters).toHaveLength(2);
     expect(filters).toEqual([{ includeBackground: true }, { includeBackground: true }]);
 
