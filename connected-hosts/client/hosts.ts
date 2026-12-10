@@ -62,25 +62,100 @@ export function hostChips(host: HostSummary): string[] {
   return [...(host.version ? [`Paseo ${host.version}`] : []), ...(host.permissions ?? [])];
 }
 
+export interface Normalized {
+  connection: string;
+  /** Why the text was rewritten, or why a likely rewrite was skipped. */
+  note?: string;
+  error?: string;
+}
+
+// A DNS name or IPv4 address, and a user name; neither may start with `-`, which ssh reads as an option.
+const HOSTNAME = "[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?";
+const USER = String.raw`\w[\w.-]*@`;
+const SSH_COMMAND = new RegExp(String.raw`^ssh\s+(?:-p\s*(\d+)\s+)?((?:${USER})?${HOSTNAME})$`);
+// Bare `user@host` only for a dotless name or an IPv4 address; `user@example.com` reads as email.
+const BARE_SSH = new RegExp(
+  String.raw`^${USER}(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?|\d{1,3}(?:\.\d{1,3}){3})$`,
+);
+
 /**
  * Rewrites pasted text the daemon would reject into a form it accepts: an `ssh [-p port] host`
- * command or a bare `user@host` becomes `ssh://`, and an http(s) page URL becomes its WebSocket
- * origin. Pairing links (`#...`) and everything else pass through trimmed.
+ * command or a bare `user@host` (dotless host or IPv4) becomes `ssh://`, and a bare http(s) origin
+ * becomes its WebSocket origin. A URL with a path, query, hash or credentials is left as pasted,
+ * since an origin would silently drop them. An ssh user or host starting with `-` is rejected so it
+ * can never reach ssh as an option. Only a matching surrounding quote pair is stripped.
  */
-export function normalizeConnection(text: string): string {
-  const input = text.trim().replace(/^["'`<]+|["'`>]+$/g, "");
-  const ssh =
-    /^ssh\s+(?:-p\s*(\d+)\s+)?([^\s/:]+)$/.exec(input) ?? /^()([^\s/:@]+@[^\s/:@]+)$/.exec(input);
-  if (ssh) return `ssh://${ssh[2]}${ssh[1] ? `:${ssh[1]}` : ""}`;
-  if (/^https?:\/\/[^#]*$/i.test(input)) {
-    try {
-      const url = new URL(input);
-      return `${url.protocol === "https:" ? "wss" : "ws"}://${url.host}`;
-    } catch {
-      return input;
-    }
+export function normalizeConnection(text: string): Normalized {
+  const trimmed = text.trim();
+  const quoted = /^(["'`])(.*)\1$/s.exec(trimmed) ?? /^<()(.*)>$/s.exec(trimmed);
+  const input = (quoted ? quoted[2].trim() : trimmed).replace(/^ssh:\/\//i, "ssh://");
+  const ssh = SSH_COMMAND.exec(input);
+  if (ssh) return { connection: `ssh://${ssh[2]}${ssh[1] ? `:${ssh[1]}` : ""}` };
+  if (unsafeSshTarget(input)) return { connection: input, error: SSH_TARGET_ERROR };
+  if (BARE_SSH.test(input)) return { connection: `ssh://${input}` };
+  if (/^[^\s/:@]+@[^\s/:@]+$/.test(input)) {
+    return { connection: input, note: "Looks like an email address. Use ssh://user@host for SSH." };
   }
-  return input;
+  if (/^https?:\/\//i.test(input)) {
+    let url: URL;
+    try {
+      url = new URL(input);
+    } catch {
+      return { connection: input };
+    }
+    if (url.username || url.password || url.search || url.hash || url.pathname !== "/") {
+      return {
+        connection: input,
+        note: "Left as pasted: a ws:// origin would drop this URL's path, query or credentials.",
+      };
+    }
+    if (url.protocol === "https:") return { connection: `wss://${url.host}` };
+    return {
+      connection: `ws://${url.host}`,
+      note: "Plain http maps to unencrypted ws://. Use https for an encrypted connection.",
+    };
+  }
+  return { connection: input };
+}
+
+export const SSH_TARGET_ERROR =
+  "Enter ssh as ssh://user@host: one '@', no spaces, and no user or host starting with '-'.";
+
+/**
+ * True when ssh could read part of the target as an option. The target of an `ssh [-p port] ...`
+ * command must be one argument. For it, `ssh://` and a bare `user@host`, the authority is
+ * percent-decoded and split on every '@': more than one '@', any whitespace, or any segment
+ * starting with '-' is unsafe.
+ */
+function unsafeSshTarget(input: string): boolean {
+  const command = /^ssh\s+(?:-p\s*\d+\s+)?(.*)$/is.exec(input);
+  const scheme = input.startsWith("ssh://");
+  if (!command && !scheme && (input.includes("://") || !input.includes("@"))) return false;
+  if (scheme && unsafeSshUrl(input)) return true;
+  const raw = command ? command[1] : (scheme ? input.slice(6) : input).split(/[/?#]/)[0];
+  let authority = raw;
+  try {
+    authority = decodeURIComponent(raw);
+  } catch {}
+  const parts = authority.split("@");
+  return /\s/.test(authority) || parts.length > 2 || parts.some((part) => part.startsWith("-"));
+}
+
+/** A second, independent check through the WHATWG URL parser, which sees what a URL consumer sees. */
+function unsafeSshUrl(input: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    return true;
+  }
+  let user = url.username;
+  try {
+    user = decodeURIComponent(user);
+  } catch {}
+  return (
+    !url.hostname || url.hostname.startsWith("-") || user.includes("@") || user.startsWith("-")
+  );
 }
 
 export interface AddForm {
@@ -91,7 +166,8 @@ export interface AddForm {
 }
 
 export function buildAddInput(form: AddForm): Built<HostAdd> {
-  const connection = normalizeConnection(form.connection);
+  const { connection, error } = normalizeConnection(form.connection);
+  if (error) return { ok: false, error };
   if (!connection)
     return { ok: false, error: "Enter a connection, such as host:6767 or ssh://user@host." };
   const metadata = parseMetadata(form.metadata);
@@ -131,7 +207,8 @@ export function buildUpdatePatch(host: HostSummary, form: EditForm): Built<HostU
       patch.metadata = metadata.value;
     }
   }
-  const connection = normalizeConnection(form.connection);
+  const { connection, error } = normalizeConnection(form.connection);
+  if (error) return { ok: false, error };
   if (connection) {
     patch.connection = connection;
     if (form.replaceIdentity) patch.replaceIdentity = true;

@@ -6,6 +6,10 @@ type Client = Pick<PluginClientContext, "addCommandCenterItem"> & { paseo: Hosts
 /**
  * Keeps one Command Center row per saved host that opens its detail screen. A row is replaced only
  * when its title changes, so status updates do not churn the list. Returns the cleanup.
+ *
+ * Rows follow `client.paseo`, not the host picker the detail screen follows: a contribution has no
+ * picker host and no signal when it changes, so the rows cannot track it. When the two differ, the
+ * detail screen reports that the host is not saved on the picked daemon instead of showing a wrong one.
  */
 export function followHostCommands(client: Client): () => void {
   const items = new Map<string, { title: string; remove(): void }>();

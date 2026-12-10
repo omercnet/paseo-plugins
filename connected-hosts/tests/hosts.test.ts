@@ -12,6 +12,7 @@ import {
   normalizeConnection,
   observeDirectory,
   parseMetadata,
+  SSH_TARGET_ERROR,
 } from "../client/hosts";
 
 const host: HostSummary = {
@@ -293,13 +294,13 @@ describe("normalizeConnection", () => {
     ["ssh deploy@build-box", "ssh://deploy@build-box"],
     ["ssh -p 2222 deploy@build-box", "ssh://deploy@build-box:2222"],
     ["deploy@build-box", "ssh://deploy@build-box"],
-    ["http://build-box:6767/h/abc", "ws://build-box:6767"],
+    ["http://build-box:6767/", "ws://build-box:6767"],
     ["https://build-box.example", "wss://build-box.example"],
     ["https://app.paseo.sh/#connect=abc", "https://app.paseo.sh/#connect=abc"],
     ["tcp://build-box:6767?ssl=true", "tcp://build-box:6767?ssl=true"],
     ["unix:///tmp/paseo.sock", "unix:///tmp/paseo.sock"],
   ])("%j becomes %j", (input, expected) => {
-    expect(normalizeConnection(input)).toBe(expected);
+    expect(normalizeConnection(input).connection).toBe(expected);
   });
 
   it("is applied when building an add input and an update patch", () => {
@@ -310,5 +311,82 @@ describe("normalizeConnection", () => {
       ok: true,
       value: { connection: "ssh://deploy@build-box" },
     });
+  });
+
+  const add = (connection: string) =>
+    buildAddInput({ connection, label: "", metadata: "", sourceKey: "" });
+
+  it.each([
+    "ssh -oProxyCommand=x",
+    "ssh -p 22 -oProxyCommand=x host",
+    "ssh://-oProxyCommand=x",
+    "ssh://user@-oProxyCommand=x",
+    "-oProxyCommand=x@host",
+    "deploy@-oProxyCommand=x",
+    "user@-host",
+    "-u@host",
+    "ssh://a@@-oProxyCommand=x",
+    "ssh://user@host@-x",
+    "SSH://-oProxyCommand=x",
+    "Ssh://user@-x",
+    "SSH -oProxyCommand=x host",
+    "ssh://%2DoProxyCommand=x",
+    "ssh://user@%2Dx",
+    "ssh://%2Du@host",
+    "ssh://host -oProxyCommand=x",
+    "ssh://host\t-oX",
+    "ssh://user@host%20-oX",
+    "ssh://us-er@-host:22/path",
+    "a@b@c",
+    "ssh deploy@host -oProxyCommand=x",
+    "ssh -p 22 deploy@-x",
+    "SSH://-x",
+    "ssh://host\t@-x",
+    "ssh://host\n@-x",
+    "ssh://user@host\\@-x",
+    "ssh://user\\@-x",
+  ])("rejects the option-like ssh target %j", (input) => {
+    expect(add(input)).toEqual({ ok: false, error: SSH_TARGET_ERROR });
+  });
+
+  it.each(["ssh://deploy@build-box:22", "ssh://us-er@build-box", "deploy@build-box"])(
+    "still accepts the safe ssh target %j",
+    (input) => {
+      expect(add(input).ok).toBe(true);
+    },
+  );
+
+  it("leaves an email address alone and says how to write ssh", () => {
+    expect(add("omer@example.com")).toEqual({
+      ok: true,
+      value: { connection: "omer@example.com" },
+    });
+    expect(normalizeConnection("omer@example.com").note).toMatch(/ssh:\/\/user@host/);
+    expect(add("deploy@10.0.0.5")).toEqual({
+      ok: true,
+      value: { connection: "ssh://deploy@10.0.0.5" },
+    });
+  });
+
+  it.each([
+    "http://build-box:6767/h/abc",
+    "https://build-box:6767/?token=secret",
+    "https://user:pass@build-box:6767",
+  ])("keeps %j as pasted instead of dropping its path, query or credentials", (input) => {
+    expect(add(input)).toEqual({ ok: true, value: { connection: input } });
+    expect(normalizeConnection(input).note).toMatch(/Left as pasted/);
+  });
+
+  it("notes that plain http becomes unencrypted ws", () => {
+    expect(normalizeConnection("http://build-box:6767")).toEqual({
+      connection: "ws://build-box:6767",
+      note: "Plain http maps to unencrypted ws://. Use https for an encrypted connection.",
+    });
+  });
+
+  it("strips only a matching surrounding quote pair", () => {
+    expect(add(`"host:6767"`)).toEqual({ ok: true, value: { connection: "host:6767" } });
+    expect(add(`host:6767"`)).toEqual({ ok: true, value: { connection: `host:6767"` } });
+    expect(add(`'host:6767"`)).toEqual({ ok: true, value: { connection: `'host:6767"` } });
   });
 });

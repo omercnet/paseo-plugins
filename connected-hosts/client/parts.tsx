@@ -243,8 +243,21 @@ export function HostForm({
 }) {
   const paseo = usePaseo();
   const [connection, setConnection] = useState("");
-  const [label, setLabel] = useState(host?.label ?? "");
-  const [metadata, setMetadata] = useState(host ? formatMetadata(host.metadata) : "");
+  const [pasteNote, setPasteNote] = useState<string | null>(null);
+  const seed = { label: host?.label ?? "", metadata: host ? formatMetadata(host.metadata) : "" };
+  const [seeded, setSeeded] = useState(seed);
+  const [label, setLabel] = useState(seed.label);
+  const [metadata, setMetadata] = useState(seed.metadata);
+  const [edited, setEdited] = useState({ label: false, metadata: false });
+  // The form stays mounted while the saved host changes underneath it. When the saved label or
+  // metadata changes, a field the user has not typed in follows the new value, so saving never
+  // writes back a stale copy; a field the user typed in (even back to its old value) keeps the
+  // edit, which wins on save.
+  if (seed.label !== seeded.label || seed.metadata !== seeded.metadata) {
+    setSeeded(seed);
+    if (!edited.label) setLabel(seed.label);
+    if (!edited.metadata) setMetadata(seed.metadata);
+  }
   const [sourceKey, setSourceKey] = useState("");
   const mismatch = host?.error?.code === "server_id_mismatch";
   const [replaceIdentity, setReplaceIdentity] = useState(false);
@@ -287,20 +300,28 @@ export function HostForm({
         label={host ? "New connection" : "Connection"}
         value={connection}
         // A paste arrives as one change of several characters; typing is left alone.
-        onChangeText={(text) =>
-          setConnection(text.length - connection.length > 1 ? normalizeConnection(text) : text)
-        }
+        onChangeText={(text) => {
+          if (text.length - connection.length <= 1) {
+            setConnection(text);
+            setPasteNote(null);
+            return;
+          }
+          const pasted = normalizeConnection(text);
+          setConnection(pasted.connection);
+          setPasteNote(pasted.error ?? pasted.note ?? null);
+        }}
         placeholder={
           host ? "Leave blank to keep the saved connection" : "host:6767 or ssh://user@host"
         }
         hint={
-          host
+          (pasteNote ? `${pasteNote} ` : "") +
+          (host
             ? `Currently ${host.targetDescription}. Saved credentials are never shown.${
                 mismatch
                   ? " This host reached a different daemon than the one pinned for it. Enter the connection again and tick the box below to accept the new identity."
                   : ""
               }`
-            : "Saved on this daemon. Unreachable hosts are kept and retried. Pasting ssh user@host or a web URL fills in the matching form."
+            : "Saved on this daemon. Unreachable hosts are kept and retried. Pasting ssh user@host or a bare web origin fills in the matching form.")
         }
       />
       {host && connection.trim() ? (
@@ -327,7 +348,10 @@ export function HostForm({
         theme={theme}
         label="Label"
         value={label}
-        onChangeText={setLabel}
+        onChangeText={(text) => {
+          setLabel(text);
+          setEdited((fields) => ({ ...fields, label: true }));
+        }}
         placeholder="Build box"
       />
       <Field
@@ -335,7 +359,10 @@ export function HostForm({
         theme={theme}
         label="Metadata"
         value={metadata}
-        onChangeText={setMetadata}
+        onChangeText={(text) => {
+          setMetadata(text);
+          setEdited((fields) => ({ ...fields, metadata: true }));
+        }}
         placeholder="team=infra"
         hint="One key=value per line. Saving replaces the whole map."
         multiline
