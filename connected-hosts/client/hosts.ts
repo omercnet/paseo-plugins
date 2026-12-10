@@ -2,6 +2,11 @@ import type { HostAdd, HostDirectory, HostSummary, HostUpdate } from "@getpaseo/
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { useCallback, useEffect, useState } from "react";
 
+export const SCREEN_ID = "connected-hosts";
+export const HOST_SCREEN_ID = "connected-host";
+export const OPEN_ACTION = "open";
+export const ADD_ACTION = "add";
+
 /** The slice of the plugin's `usePaseo()` client that follows the saved hosts. */
 export interface HostsApi {
   hosts: {
@@ -48,14 +53,34 @@ export function formatMetadata(metadata: Record<string, string>): string {
     .join("\n");
 }
 
+export function hostName(host: HostSummary): string {
+  return host.label ?? host.targetDescription;
+}
+
 // COMPAT(connectedClients): Paseo 0.19+ daemons report these; older ones omit them.
-export function hostDetails(host: HostSummary): string[] {
-  const lines: string[] = [];
-  if (host.version) lines.push(`Paseo ${host.version}`);
-  if (host.connectedAt)
-    lines.push(`Connected since ${new Date(host.connectedAt).toLocaleString()}`);
-  if (host.permissions?.length) lines.push(`Scopes ${host.permissions.join(", ")}`);
-  return lines;
+export function hostChips(host: HostSummary): string[] {
+  return [...(host.version ? [`Paseo ${host.version}`] : []), ...(host.permissions ?? [])];
+}
+
+/**
+ * Rewrites pasted text the daemon would reject into a form it accepts: an `ssh [-p port] host`
+ * command or a bare `user@host` becomes `ssh://`, and an http(s) page URL becomes its WebSocket
+ * origin. Pairing links (`#...`) and everything else pass through trimmed.
+ */
+export function normalizeConnection(text: string): string {
+  const input = text.trim().replace(/^["'`<]+|["'`>]+$/g, "");
+  const ssh =
+    /^ssh\s+(?:-p\s*(\d+)\s+)?([^\s/:]+)$/.exec(input) ?? /^()([^\s/:@]+@[^\s/:@]+)$/.exec(input);
+  if (ssh) return `ssh://${ssh[2]}${ssh[1] ? `:${ssh[1]}` : ""}`;
+  if (/^https?:\/\/[^#]*$/i.test(input)) {
+    try {
+      const url = new URL(input);
+      return `${url.protocol === "https:" ? "wss" : "ws"}://${url.host}`;
+    } catch {
+      return input;
+    }
+  }
+  return input;
 }
 
 export interface AddForm {
@@ -66,7 +91,7 @@ export interface AddForm {
 }
 
 export function buildAddInput(form: AddForm): Built<HostAdd> {
-  const connection = form.connection.trim();
+  const connection = normalizeConnection(form.connection);
   if (!connection)
     return { ok: false, error: "Enter a connection, such as host:6767 or ssh://user@host." };
   const metadata = parseMetadata(form.metadata);
@@ -106,7 +131,7 @@ export function buildUpdatePatch(host: HostSummary, form: EditForm): Built<HostU
       patch.metadata = metadata.value;
     }
   }
-  const connection = form.connection.trim();
+  const connection = normalizeConnection(form.connection);
   if (connection) {
     patch.connection = connection;
     if (form.replaceIdentity) patch.replaceIdentity = true;

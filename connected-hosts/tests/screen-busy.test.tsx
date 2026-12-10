@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("react", async (importActual) => ({
   ...(await importActual<typeof import("react")>()),
+  useEffect: () => {},
   useMemo: (factory: () => unknown) => factory(),
   useState: (initial: unknown) => {
     const i = state.index++;
@@ -25,7 +26,8 @@ vi.mock("react", async (importActual) => ({
   },
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
-  usePaseo: () => ({ hosts: { update: state.update, remove: vi.fn() } }),
+  useActionHandler: () => {},
+  usePaseo: () => ({ hosts: { update: state.update } }),
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: () => null,
@@ -75,6 +77,8 @@ function render() {
     theme: { colors: {} },
     layout: { compact: false },
     host: { label: "x" },
+    params: {},
+    openScreen: () => {},
   } as unknown as PluginScreenProps) as El;
 }
 
@@ -105,27 +109,27 @@ describe("ConnectedHostsScreen busy tracking", () => {
     state.rerender = () => {};
 
     const [a, b] = rows();
-    expect(a.disabled).toEqual([false, false, false]);
+    expect(a.disabled).toEqual([false, false]);
     const runA = a.onToggle();
     const runB = b.onToggle();
     const disabled = () => rows().map((row) => row.disabled);
     expect(disabled()).toEqual([
-      [true, true, true],
-      [true, true, true],
+      [true, true],
+      [true, true],
     ]);
 
     pending[0]();
     await runA;
     expect(disabled()).toEqual([
-      [false, false, false],
-      [true, true, true],
+      [false, false],
+      [true, true],
     ]);
 
     pending[1]();
     await runB;
     expect(disabled()).toEqual([
-      [false, false, false],
-      [false, false, false],
+      [false, false],
+      [false, false],
     ]);
   });
 });

@@ -8,7 +8,8 @@ import {
   directoryFromMessage,
   errorMessage,
   formatMetadata,
-  hostDetails,
+  hostChips,
+  normalizeConnection,
   observeDirectory,
   parseMetadata,
 } from "../client/hosts";
@@ -272,28 +273,42 @@ describe("observeDirectory", () => {
   });
 });
 
-describe("hostDetails", () => {
+describe("hostChips", () => {
   it("is empty for daemons older than 0.19", () => {
-    expect(hostDetails(host)).toEqual([]);
+    expect(hostChips(host)).toEqual([]);
+    expect(hostChips({ ...host, version: null, permissions: [] })).toEqual([]);
   });
 
-  it("lists version, connection time and scopes when reported", () => {
-    const connectedAt = "2026-01-02T03:04:05.000Z";
+  it("lists the version, then each scope", () => {
     expect(
-      hostDetails({
-        ...host,
-        version: "0.19.0",
-        connectedAt,
-        permissions: ["daemon.read", "workspace.write"],
-      }),
-    ).toEqual([
-      "Paseo 0.19.0",
-      `Connected since ${new Date(connectedAt).toLocaleString()}`,
-      "Scopes daemon.read, workspace.write",
-    ]);
+      hostChips({ ...host, version: "0.19.0", permissions: ["daemon.read", "workspace.write"] }),
+    ).toEqual(["Paseo 0.19.0", "daemon.read", "workspace.write"]);
+  });
+});
+
+describe("normalizeConnection", () => {
+  it.each([
+    ["  host:6767\n", "host:6767"],
+    ["`ssh://deploy@build-box`", "ssh://deploy@build-box"],
+    ["ssh deploy@build-box", "ssh://deploy@build-box"],
+    ["ssh -p 2222 deploy@build-box", "ssh://deploy@build-box:2222"],
+    ["deploy@build-box", "ssh://deploy@build-box"],
+    ["http://build-box:6767/h/abc", "ws://build-box:6767"],
+    ["https://build-box.example", "wss://build-box.example"],
+    ["https://app.paseo.sh/#connect=abc", "https://app.paseo.sh/#connect=abc"],
+    ["tcp://build-box:6767?ssl=true", "tcp://build-box:6767?ssl=true"],
+    ["unix:///tmp/paseo.sock", "unix:///tmp/paseo.sock"],
+  ])("%j becomes %j", (input, expected) => {
+    expect(normalizeConnection(input)).toBe(expected);
   });
 
-  it("skips null and empty fields", () => {
-    expect(hostDetails({ ...host, version: null, connectedAt: null, permissions: [] })).toEqual([]);
+  it("is applied when building an add input and an update patch", () => {
+    expect(
+      buildAddInput({ connection: "ssh deploy@build-box", label: "", metadata: "", sourceKey: "" }),
+    ).toEqual({ ok: true, value: { connection: "ssh://deploy@build-box" } });
+    expect(buildUpdatePatch(host, { ...unchanged, connection: "deploy@build-box" })).toEqual({
+      ok: true,
+      value: { connection: "ssh://deploy@build-box" },
+    });
   });
 });
