@@ -20,3 +20,19 @@ export const browserPanelParamsSchema = z.object({
   url: z.string().trim().min(1).max(8_192).optional(),
 });
 export type BrowserPanelParams = z.output<typeof browserPanelParamsSchema>;
+
+/** A requested `url` waits until the panel can actually take control to open it. */
+export function isUrlRequestReady(input: {
+  viewerToken: string | null | undefined;
+  hasState: boolean;
+  mutationPending: boolean;
+  viewingExpired: boolean;
+  selectedTabId: string | null | undefined;
+  stateTabId: string | null | undefined;
+}): boolean {
+  return (
+    Boolean(input.viewerToken && input.hasState && !input.mutationPending) &&
+    !input.viewingExpired &&
+    (!input.selectedTabId || input.stateTabId === input.selectedTabId)
+  );
+}

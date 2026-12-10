@@ -590,7 +590,7 @@ async function proveNativeVideo(pointerKind: "mouse" | "touch") {
     // A newer genuinely decoded packet (captured after the first press) is a fresh receipt.
     let secondTarget: typeof clickTarget | null = null;
     const secondTargetDeadline = pollDeadline(30);
-    for (let attempt = 0; Date.now() < secondTargetDeadline && !secondTarget; attempt++) {
+    while (Date.now() < secondTargetDeadline && !secondTarget) {
       const reply: BrowserVideoReadReply = await client.requestBrowser<BrowserVideoReadReply>(
         "video.read",
         {

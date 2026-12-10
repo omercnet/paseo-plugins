@@ -136,10 +136,6 @@ function render(platform: "android" | "web" = "android") {
 }
 
 type TestElement = ReactElement<Record<string, unknown>>;
-function typeName(type: unknown) {
-  return typeof type === "function" ? type.name : type;
-}
-
 function find(node: unknown, label: string, type?: string) {
   const matches: Array<Record<string, unknown>> = [];
   const stack: unknown[] = [node];

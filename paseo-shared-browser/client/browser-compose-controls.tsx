@@ -111,64 +111,62 @@ export function ComposeTextControls({
     onRequestHandled(request.id);
   }, [request, enabled, ownershipKey, documentKey, onRequestHandled]);
   return (
-    <>
-      <Modal
-        title="Compose text"
-        open={composeOpen}
-        onOpenChange={(open) => {
-          if (!open) dismiss();
-        }}
-      >
-        <Modal.Content>
-          <View style={styles.sheetContent}>
+    <Modal
+      title="Compose text"
+      open={composeOpen}
+      onOpenChange={(open) => {
+        if (!open) dismiss();
+      }}
+    >
+      <Modal.Content>
+        <View style={styles.sheetContent}>
+          <Text style={styles.devicePresetDetail}>
+            Compose with your keyboard, then choose Done to insert the text into the focused page
+            field.
+          </Text>
+          <TextInput
+            autoFocus
+            multiline
+            key={inputKey}
+            defaultValue=""
+            maxLength={16_000}
+            accessibilityLabel="Text to compose"
+            onChangeText={(next) => {
+              // A callback retained from a closed or replaced draft must not write into the new one.
+              if (generation.current !== draftGeneration) return;
+              text.current = next;
+              setHasText(next.length > 0);
+            }}
+            style={[styles.field, { minHeight: 100 }]}
+          />
+          {!canCommit ? (
             <Text style={styles.devicePresetDetail}>
-              Compose with your keyboard, then choose Done to insert the text into the focused page
-              field.
+              Browser control or page changed. Close this draft and focus the field again.
             </Text>
-            <TextInput
-              autoFocus
-              multiline
-              key={inputKey}
-              defaultValue=""
-              maxLength={16_000}
-              accessibilityLabel="Text to compose"
-              onChangeText={(next) => {
-                // A callback retained from a closed or replaced draft must not write into the new one.
+          ) : null}
+          <View style={styles.mobileRow}>
+            <ControlButton styles={styles} theme={theme} label="Cancel" onPress={dismiss} />
+            <ControlButton
+              styles={styles}
+              theme={theme}
+              label="Done"
+              primary
+              disabled={(!canCommit && !canRebindCommit && !canRequestCommit) || !hasText}
+              onPress={() => {
                 if (generation.current !== draftGeneration) return;
-                text.current = next;
-                setHasText(next.length > 0);
+                if (canCommit) {
+                  commit();
+                } else if (canRebindCommit) {
+                  composeOwner.current = ownershipKey;
+                  commit();
+                } else {
+                  onRequestControlForCompose();
+                }
               }}
-              style={[styles.field, { minHeight: 100 }]}
             />
-            {!canCommit ? (
-              <Text style={styles.devicePresetDetail}>
-                Browser control or page changed. Close this draft and focus the field again.
-              </Text>
-            ) : null}
-            <View style={styles.mobileRow}>
-              <ControlButton styles={styles} theme={theme} label="Cancel" onPress={dismiss} />
-              <ControlButton
-                styles={styles}
-                theme={theme}
-                label="Done"
-                primary
-                disabled={(!canCommit && !canRebindCommit && !canRequestCommit) || !hasText}
-                onPress={() => {
-                  if (generation.current !== draftGeneration) return;
-                  if (canCommit) {
-                    commit();
-                  } else if (canRebindCommit) {
-                    composeOwner.current = ownershipKey;
-                    commit();
-                  } else {
-                    onRequestControlForCompose();
-                  }
-                }}
-              />
-            </View>
           </View>
-        </Modal.Content>
-      </Modal>
-    </>
+        </View>
+      </Modal.Content>
+    </Modal>
   );
 }

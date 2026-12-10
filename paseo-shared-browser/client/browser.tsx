@@ -89,6 +89,7 @@ import {
   type BrowserPanelParams,
   browserPanelStateSchema,
   DEFAULT_BROWSER_PANEL_STATE,
+  isUrlRequestReady,
   PANEL_ID,
 } from "./browser-panel-state";
 import { createStyles, DIMENSION, SPACE } from "./browser-panel-styles";
@@ -1555,9 +1556,14 @@ export function SharedBrowserPanel({
   const workspaceLayout = useWorkspaceLayout(workspaceId);
   const requestedUrl = params.url;
   const handledUrlRevision = useRef<number | null>(null);
-  const urlRequestReady =
-    Boolean(viewerToken && state && !anyMutationPending) &&
-    (!selectedTabId || state?.tabId === selectedTabId);
+  const urlRequestReady = isUrlRequestReady({
+    viewerToken,
+    hasState: Boolean(state),
+    mutationPending: anyMutationPending,
+    viewingExpired,
+    selectedTabId,
+    stateTabId: state?.tabId,
+  });
   useEffect(() => {
     if (!requestedUrl || !urlRequestReady || handledUrlRevision.current === revision) return;
     handledUrlRevision.current = revision;
