@@ -32,6 +32,8 @@
     "index.client.ts",
     "paseo-plugin.json",
     "icon.png",
+    "screenshot.png",
+    "screenshot-alucard.png",
     "README.md",
     "LICENSE",
     "OVERVIEW.md"

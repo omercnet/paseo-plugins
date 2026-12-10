@@ -10,6 +10,7 @@ https://github.com/user-attachments/assets/1550750c-b921-44a4-8ba8-668f3fb27510
 
 Both theme previews come from an isolated Paseo test daemon at 2× pixel density. Browser DevTools
 replaces the local host label and verifies that no private organization names remain before capture.
+They predate the 0.20 contrast adjustments to `border`, `mutedForeground`, and Dracula's `ring`.
 
 ### Dracula Classic
 
@@ -36,19 +37,20 @@ The plugin registers no surfaces, commands, RPCs, filesystem access, process acc
 behavior.
 
 Paseo expands each contributed seed palette into app surfaces, panels, menus, diffs, status colors,
-terminal colors, focus treatment, and shadows. Syntax highlighting is a separate Paseo preference.
-For Dracula, select **Dracula** under **Settings → Appearance → Highlight theme** for matching code
-colors. For Alucard, use one of Paseo's light-capable syntax themes.
+terminal colors, focus treatment, and shadows. Both themes also appear in the Command Center themes
+list. Syntax highlighting is a separate Paseo preference. For Dracula, select **Dracula** under
+**Settings → Appearance → Highlight theme** for matching code colors. For Alucard, use one of
+Paseo's light-capable syntax themes.
 
 ## Requirements and limits
 
-- Requires Paseo `>=0.11.0`.
+- Requires Paseo `>=0.20.0` (daemon and app). Contrast is checked against the 0.20 seed expansion.
 - The plugin contains no daemon-side behavior and does not read or change application state.
 
 ## Palette mapping
 
-Every contributed seed is set explicitly from the official Dracula Classic and Alucard Classic
-palette or UI palette.
+Most seeds come straight from the official Dracula Classic and Alucard Classic palette or UI
+palette. `border`, `mutedForeground` and Dracula's `ring` are adjusted for contrast.
 
 | Paseo seed | Dracula Classic | Alucard Classic | Official role |
 | --- | --- | --- | --- |
@@ -56,18 +58,19 @@ palette or UI palette.
 | `foreground` | `#F8F8F2` | `#1F1F1F` | Foreground |
 | `raised` | `#343746` | `#EFEDDC` | Floating interactive elements |
 | `control` | `#44475A` | `#CFCFDE` | Selection |
-| `border` | `#424450` | `#ECE9DF` | Background Lighter |
+| `border` | `#4B4D58` | `#D8D5CC` | Background Lighter, adjusted |
 | `accent` | `#BD93F9` | `#644AC9` | Purple |
-| `mutedForeground` | `#F8F8F2` | `#1F1F1F` | Foreground |
-| `ring` | `#6272A4` | `#6C664B` | Current Line / Comment |
+| `mutedForeground` | `#BCC2D3` | `#55513E` | Between Foreground and Comment |
+| `ring` | `#7482AD` | `#6C664B` | Comment, Dracula lightened |
 
-Paseo uses `mutedForeground` for normal-sized metadata and interactive control labels, including
-task progress and model selection. Dracula's
-[official editor manifest](https://github.com/dracula/visual-studio-code/blob/main/src/dracula.yml)
-likewise uses Foreground for buttons, badges, and dropdown text, while reserving Comment for
-placeholders and inactive items. On Paseo control surfaces, the respective Comment colors provide
-only 1.94:1 and 3.75:1 contrast; the Foreground colors provide 8.59:1 and 10.70:1 and satisfy the
-official specification's 4.5:1 minimum.
+Paseo uses `mutedForeground` for metadata and control labels, including on the `control` surface
+and Alucard's sidebar. The official Comment colors reach only 1.94:1 and 3.75:1 there, so the muted
+tones sit between Foreground and Comment and keep at least 5:1 on every surface (Dracula 5.14:1,
+Alucard 5.18:1 on `control`). The official Background Lighter borders measured 1.47:1 and 1.17:1
+against the background and almost vanished on raised panels, so they now measure 1.70:1 and 1.42:1,
+in line with Paseo's built-in themes. Dracula's Comment ring is lightened to 3.76:1 on the
+background and 3.11:1 on raised panels to meet the 3:1 focus indicator minimum. The tests enforce
+the text and focus ratios.
 
 ## Develop
 
