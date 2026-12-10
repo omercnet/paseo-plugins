@@ -68,7 +68,7 @@ async function connectCanaryClient(): Promise<DaemonClient> {
       password,
       clientId: `paseo-omp-canary-${randomUUID()}`,
       clientType: "cli",
-      appVersion: "0.16.0-beta.2",
+      appVersion: "0.20.3",
       reconnect: { enabled: false },
     });
     try {
