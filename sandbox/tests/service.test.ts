@@ -413,6 +413,7 @@ describe("sandbox lifecycle", () => {
   });
 
   test.each([
+    { memory: `${"9".repeat(400)}g` },
     { memory: "0g" },
     { memory: "1k" },
     { cpus: 0 },

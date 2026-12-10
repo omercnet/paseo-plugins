@@ -173,6 +173,10 @@ export function createDockerProvider(docker: DockerCli): SandboxProvider {
       const outdated =
         existing && (existing.revision !== spec.revision || existing.image !== IMAGE_TAG);
       if (existing && !outdated) {
+        if (spec.limits.memory) {
+          const memory = spec.limits.memory;
+          await docker(["update", "--memory", memory, "--memory-swap", memory, name]);
+        }
         if (existing.state !== "running") {
           onPhase("Starting the sandbox");
           await docker(["container", "start", name]);

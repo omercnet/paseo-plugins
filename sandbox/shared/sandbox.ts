@@ -9,7 +9,7 @@ export const sandboxLimitsSchema = z.object({
   /** A byte count with a unit, such as `4g`. */
   memory: z
     .string()
-    .regex(/^\d+[kmg]$/i, "Memory is a number and a unit, such as 512m or 4g")
+    .regex(/^\d{1,15}[kmg]$/i, "Memory is a number and a unit, such as 512m or 4g")
     .optional(),
   pids: z.number().int().positive().optional(),
 });
@@ -24,7 +24,8 @@ export const newSandboxLimitsSchema = sandboxLimitsSchema.refine(
   ({ memory }) => {
     if (!memory) return true;
     const unit = MEMORY_UNIT[memory.slice(-1).toLowerCase() as keyof typeof MEMORY_UNIT];
-    return Number.parseInt(memory, 10) * unit >= MEMORY_FLOOR_BYTES;
+    const bytes = Number.parseInt(memory, 10) * unit;
+    return Number.isSafeInteger(bytes) && bytes >= MEMORY_FLOOR_BYTES;
   },
   { message: "Memory must be at least 6m", path: ["memory"] },
 );

@@ -47,6 +47,7 @@ class FakeDocker {
       if (!this.volumes.delete(name)) throw missing("volume", name);
       return ok("");
     }
+    if (group === "update" && verb === "--memory") return this.container("update", args, name);
     if (group === "exec") return ok("");
     if (group === "run") return this.run(args, options);
     if (group === "container") return this.container(verb ?? "", args, name);
@@ -172,6 +173,39 @@ describe("up", () => {
     await createDockerProvider(docker.cli).up({ ...spec, limits: { memory: "4g" } }, phases);
     const argv = docker.calls.find((call) => call.args[0] === "run")?.args.join(" ") ?? "";
     expect(argv).toContain("--memory 4g --memory-swap 4g");
+  });
+
+  test("updates memory and swap before starting a reused, limited sandbox", async () => {
+    const provider = createDockerProvider(docker.cli);
+    await provider.up({ ...spec, limits: { memory: "4g" } }, phases);
+    await provider.stop("paseo-sandbox-abc");
+    docker.calls = [];
+
+    await provider.up({ ...spec, limits: { memory: "4g" } }, phases);
+
+    expect(docker.verbs(1)).toContain("update");
+    expect(docker.calls.find((call) => call.args[0] === "update")?.args).toEqual([
+      "update",
+      "--memory",
+      "4g",
+      "--memory-swap",
+      "4g",
+      "paseo-sandbox-abc",
+    ]);
+    expect(docker.verbs(1).indexOf("update")).toBeLessThan(
+      docker.verbs().indexOf("container start"),
+    );
+  });
+
+  test("does not update a reused sandbox without a memory limit", async () => {
+    const provider = createDockerProvider(docker.cli);
+    await provider.up(spec, phases);
+    await provider.stop("paseo-sandbox-abc");
+    docker.calls = [];
+
+    await provider.up(spec, phases);
+
+    expect(docker.verbs(1)).not.toContain("update");
   });
 
   test("builds the image from stdin only when it is missing", async () => {
