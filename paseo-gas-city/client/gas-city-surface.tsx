@@ -214,7 +214,14 @@ export function SurfaceState({
   body,
   loading,
   onRetry,
-}: PluginSurfaceProps & { title: string; body: string; loading?: boolean; onRetry?: () => void }) {
+  actionLabel = "Retry",
+}: PluginSurfaceProps & {
+  title: string;
+  body: string;
+  loading?: boolean;
+  onRetry?: () => void;
+  actionLabel?: string;
+}) {
   const styles = useMemo(() => createStyles(theme, true), [theme]);
   return (
     <View style={styles.stateScreen}>
@@ -230,11 +237,10 @@ export function SurfaceState({
       {onRetry ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Retry Gas City"
           onPress={onRetry}
           style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}
         >
-          <Text style={styles.retryText}>Retry</Text>
+          <Text style={styles.retryText}>{actionLabel}</Text>
         </Pressable>
       ) : null}
     </View>

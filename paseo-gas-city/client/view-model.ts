@@ -1,5 +1,7 @@
+import { z } from "zod";
 import type {
   AttentionItem,
+  CityRigSnapshot,
   GasCityConvoy,
   GasCityEvent,
   GasCitySession,
@@ -332,6 +334,67 @@ export function parseCityParam(params: Record<string, string>): string | null {
 export function cityScreenTitle(params: Record<string, string>): string {
   const city = parseCityParam(params);
   return city ? `${city} · Gas City` : "Gas City";
+}
+
+export const FACTORY_PANEL_ID = "gas-city-factory";
+export const ITEM_PANEL_ID = "gas-city-item";
+
+/** Without both names a Factory tab follows the workspace mapping; with both it pins that rig. */
+export const factoryPanelParams = z.object({
+  cityName: z.string().optional(),
+  rigName: z.string().optional(),
+});
+export type FactoryPanelParams = z.infer<typeof factoryPanelParams>;
+
+export interface PinnedRig {
+  cityName: string;
+  rigName: string;
+}
+
+export function pinnedRig({ cityName, rigName }: FactoryPanelParams): PinnedRig | null {
+  return cityName && rigName ? { cityName, rigName } : null;
+}
+
+export function factoryIdentity(params: FactoryPanelParams): string {
+  const pinned = pinnedRig(params);
+  return pinned ? `rig:${pinned.cityName}/${pinned.rigName}` : "mapped";
+}
+
+/** Null keeps the static panel title. */
+export function factoryTabTitle(
+  pinnedRigName: string | null,
+  attentionCount: number,
+): string | null {
+  const base = pinnedRigName ? `Factory: ${pinnedRigName}` : "Factory";
+  if (attentionCount > 0) return `${base} (${attentionCount})`;
+  return pinnedRigName ? base : null;
+}
+
+export const itemPanelParams = z.object({
+  kind: z.enum(["session", "work", "convoy"]),
+  itemId: z.string().min(1),
+  cityName: z.string().min(1),
+  rigName: z.string().optional(),
+});
+export type ItemPanelParams = z.infer<typeof itemPanelParams>;
+
+export function itemIdentity({ kind, cityName, itemId }: ItemPanelParams): string {
+  return `${kind}:${cityName}:${itemId}`;
+}
+
+type RigSummary = CityRigSnapshot["rigs"][number];
+
+export function rigStatusLabel(rig: RigSummary): string {
+  return rig.suspended ? "suspended" : `${rig.runningAgentCount}/${rig.agentCount} agents running`;
+}
+
+/** What an agent chat footer says about its rig; null when nothing needs the user. */
+export function rigAlert(rig: RigSummary | null, attentionCount: number): string | null {
+  const problems: string[] = [];
+  if (rig?.suspended) problems.push("suspended");
+  if (attentionCount > 0) problems.push(`${attentionCount} need attention`);
+  if (problems.length === 0) return null;
+  return problems.join(", ");
 }
 
 export type SupervisorTone = "loading" | "healthy" | "warning" | "unavailable" | "unconfigured";

@@ -33,7 +33,16 @@ omit Paseo's host navigation so the plugin surface remains the focus.
   upstream rig attribution remain visible in mapped workspace views.
 - Maps a Paseo workspace to a Gas City rig by explicit override or longest ancestor path.
 - Provides **Open Gas City**, **Configure Gas City**, and workspace **Open Gas City Factory** commands.
+  **Open Gas City** (`Mod+Alt+G`) and **Sling work in Gas City** (`Mod+Alt+S`) have keyboard
+  shortcuts you can change under Settings, Shortcuts.
 - Provides `/sling <bead-id> [agent-role]` to prefill a confirmed dispatch from a workspace.
+- The Factory tab title counts the rig's attention items. An ambiguous workspace lists its candidate
+  rigs, and each opens in its own Factory tab. The building button opens the city screen.
+- Session, work and convoy rows in the Factory open a detail tab beside it. A session's active bead
+  opens its work item. Sessions show their provider icon.
+- Agent chats in a mapped workspace get a rig pill above the composer. Its popover shows rig health
+  and slings work with the same confirmed dispatch. A chat footer appears only when the rig is
+  suspended or has attention items.
 - When mutations are enabled, supports confirmed bead dispatch plus wake, message, submit, stop,
   suspend, close, and kill session actions.
 
@@ -49,8 +58,8 @@ Gas City settings are host-scoped and shared by every Paseo client connected to 
 - **Workspace mappings** override automatic longest-ancestor rig matching when a workspace is
   ambiguous or lives outside its rig path.
 
-Gas City requires Paseo `>=0.11.0`, whose server settings handle lets every daemon-side operation
-use the persisted configuration.
+Gas City requires Paseo `>=0.20.3` for both the daemon and the app: it uses composer pill items,
+chat footer items, keyed panel tabs, the workspace layout API, and plugin shortcuts.
 
 Settings are a safety and routing configuration, not a credential vault. Put authentication and
 network access controls in front of Gas City itself.
@@ -68,7 +77,7 @@ host. Enabling a remote endpoint sends requests to that host from the Paseo daem
 
 ## Requirements and limitations
 
-- Paseo `>=0.11.0` with plugins enabled.
+- Paseo `>=0.20.3` (daemon and app) with plugins enabled.
 - A reachable Gas City v1.4.1 supervisor exposing its HTTP API.
 - HTTP or HTTPS endpoints only. Credentials, query strings, and fragments are rejected.
 - Automatic workspace mapping requires the workspace path to be inside exactly one discovered rig;
@@ -83,7 +92,7 @@ host. Enabling a remote endpoint sends requests to that host from the Paseo daem
 
 ## Install
 
-With Paseo `>=0.11.0`, install the npm package:
+With Paseo `>=0.20.3`, install the npm package:
 
 ```bash
 paseo plugin install npm:@omercnet/paseo-gas-city

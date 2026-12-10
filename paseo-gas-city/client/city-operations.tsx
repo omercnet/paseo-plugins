@@ -1,7 +1,14 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, Modal, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/react-native";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Icon,
+  Modal,
+  ProviderIcon,
+  ScrollView,
+  TextInput,
+  useToast,
+} from "@getpaseo/plugin/client/react-native";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -15,29 +22,32 @@ import {
 } from "react-native";
 import {
   type AttentionItem,
-  type DispatchRequest,
-  dispatchWork,
   type GasCityConvoy,
   type GasCityEvent,
   type GasCitySession,
   type GasCitySettings,
   type GasCityWorkItem,
-  getCityRigSnapshot,
-  listAttention,
-  listConvoys,
   listEvents,
-  listSessions,
-  listWork,
   performSessionAction,
   type SessionActionRequest,
 } from "../shared";
 import type { SlingIntent } from "./dispatch-intent";
+import { createFormStyles } from "./form-styles";
+import {
+  useAttentionQuery,
+  useConvoysQuery,
+  useSessionsQuery,
+  useSnapshotQuery,
+  useWorkQuery,
+} from "./rig-queries";
+import { dispatchMutationKey, EMPTY_SLING_DRAFT, type SlingDraft, SlingForm } from "./sling-form";
 import {
   buildDashboardSections,
   cityQueryRoot,
   convoyProgress,
   type DashboardRow,
   type DashboardSection,
+  type ItemPanelParams,
   presentSection,
   refreshPresentation,
   type SessionActionName,
@@ -51,6 +61,8 @@ interface CityOperationsProps extends PluginHostProps {
   settings: GasCitySettings;
   slingIntent?: SlingIntent | null;
   onDismissSlingIntent?: (id: number) => void;
+  /** Present when hosted in a workspace, where rows open a detail tab beside the Factory. */
+  onOpenItem?: (target: ItemPanelParams) => void;
 }
 
 type SessionAction = SessionActionName | "respond";
@@ -248,17 +260,22 @@ function AttentionRow({
 
 function ConvoyRow({
   item,
+  onOpen,
   styles,
   theme,
 }: {
   item: GasCityConvoy;
+  onOpen?: () => void;
   styles: Styles;
   theme: PluginHostProps["theme"];
 }) {
   return (
-    <View
+    <Pressable
+      accessibilityRole={onOpen ? "button" : undefined}
       accessibilityLabel={`${item.title}. ${item.status}. ${convoyProgress(item)}.`}
-      style={styles.ledgerRow}
+      disabled={!onOpen}
+      onPress={onOpen}
+      style={({ pressed }) => [styles.ledgerRow, pressed && styles.pressed]}
     >
       <View style={styles.rowSignal}>
         <Icon
@@ -281,23 +298,28 @@ function ConvoyRow({
           {item.id} · {item.assignee ?? "unassigned"} · {item.status}
         </Text>
       </View>
-    </View>
+    </Pressable>
   );
 }
 
 function WorkRow({
   item,
+  onOpen,
   styles,
   theme,
 }: {
   item: GasCityWorkItem;
+  onOpen?: () => void;
   styles: Styles;
   theme: PluginHostProps["theme"];
 }) {
   return (
-    <View
+    <Pressable
+      accessibilityRole={onOpen ? "button" : undefined}
       accessibilityLabel={`${item.title}. ${item.status}. ${item.type}.`}
-      style={styles.ledgerRow}
+      disabled={!onOpen}
+      onPress={onOpen}
+      style={({ pressed }) => [styles.ledgerRow, pressed && styles.pressed]}
     >
       <View style={styles.rowSignal}>
         <Icon
@@ -322,7 +344,7 @@ function WorkRow({
           {item.assignee ?? "unassigned"} · {item.status}
         </Text>
       </View>
-    </View>
+    </Pressable>
   );
 }
 
@@ -370,63 +392,36 @@ export function CityOperations({
   settings,
   slingIntent,
   onDismissSlingIntent,
+  onOpenItem,
 }: CityOperationsProps) {
   const styles = useMemo(() => createStyles(theme, layout.compact), [layout.compact, theme]);
   const toast = useToast();
   const queryClient = useQueryClient();
-  const loadSnapshot = useRpc(getCityRigSnapshot);
-  const loadSessions = useRpc(listSessions);
-  const loadConvoys = useRpc(listConvoys);
-  const loadWork = useRpc(listWork);
   const loadEvents = useRpc(listEvents);
-  const loadAttention = useRpc(listAttention);
-  const runDispatch = useRpc(dispatchWork);
   const runSessionAction = useRpc(performSessionAction);
-  const [dispatchOpen, setDispatchOpen] = useState(false);
-  const [dispatchBeadId, setDispatchBeadId] = useState("");
-  const [dispatchAgent, setDispatchAgent] = useState("");
-  const [dispatchDraftError, setDispatchDraftError] = useState<string | null>(null);
+  const [slingDraft, setSlingDraft] = useState<SlingDraft | null>(null);
   const [sessionDialog, setSessionDialog] = useState<SessionActionDialog | null>(null);
   const [sessionAction, setSessionAction] = useState<SessionAction>("message");
   const [sessionMessage, setSessionMessage] = useState("");
   const [interactionResponse, setInteractionResponse] = useState<InteractionResponse>("allow");
   const [eventCursor, setEventCursor] = useState<string | null>(null);
 
-  const scope = useMemo(() => ({ cityName, rigName }), [cityName, rigName]);
+  const rigScope = { hostId: host.id, settings, cityName, rigName };
   const queryRoot = useMemo(
     () => cityQueryRoot(host.id, settings.endpointUrl, cityName, rigName),
     [cityName, host.id, rigName, settings.endpointUrl],
   );
-  const snapshotQuery = useQuery({
-    queryKey: [...queryRoot, "snapshot"],
-    queryFn: () => loadSnapshot(scope),
-    refetchInterval: settings.refreshIntervalMs,
-  });
-  const sessionsQuery = useQuery({
-    queryKey: [...queryRoot, "sessions"],
-    queryFn: () => loadSessions(scope),
-    refetchInterval: settings.refreshIntervalMs,
-  });
-  const convoysQuery = useQuery({
-    queryKey: [...queryRoot, "convoys"],
-    queryFn: () => loadConvoys(scope),
-    refetchInterval: settings.refreshIntervalMs,
-  });
-  const workQuery = useQuery({
-    queryKey: [...queryRoot, "work", settings.eventLimit],
-    queryFn: () => loadWork(scope),
-    refetchInterval: settings.refreshIntervalMs,
-  });
+  const snapshotQuery = useSnapshotQuery(rigScope);
+  const sessionsQuery = useSessionsQuery(rigScope);
+  const convoysQuery = useConvoysQuery(rigScope);
+  const workQuery = useWorkQuery(rigScope);
   const eventsQuery = useQuery({
     queryKey: [...queryRoot, "events", settings.eventLimit, eventCursor],
     queryFn: () => loadEvents({ scope: "city", cityName, cursor: eventCursor }),
     refetchInterval: settings.refreshIntervalMs,
   });
-  const attentionQuery = useQuery({
-    queryKey: [...queryRoot, "attention"],
-    queryFn: () => loadAttention(scope),
-    refetchInterval: settings.refreshIntervalMs,
-  });
+  const attentionQuery = useAttentionQuery(rigScope);
+  const dispatching = useIsMutating({ mutationKey: dispatchMutationKey(queryRoot) }) > 0;
 
   const baseSections = useMemo(
     () =>
@@ -472,51 +467,15 @@ export function CityOperations({
     refreshedAt: snapshotQuery.data?.refreshedAt,
   });
 
-  const dispatchMutation = useMutation({
-    mutationFn: async () => {
-      if (!settings.mutationsEnabled) {
-        throw new Error("Enable mutations in Gas City settings first.");
-      }
-      const beadId = dispatchBeadId.trim();
-      const agent = dispatchAgent.trim();
-      if (!beadId || !agent) throw new Error("Bead ID and agent role are required.");
-      const request = {
-        kind: "bead",
-        confirmed: true,
-        target: { cityName, rigName, agent },
-        beadId,
-        reassign: false,
-        owned: false,
-        force: false,
-        noFormula: false,
-        noConvoy: false,
-        merge: "direct",
-      } satisfies DispatchRequest;
-      return runDispatch({ request });
-    },
-    onSuccess: (result) => {
-      toast.show(`Dispatched ${result.beadId ?? "work"} to ${result.target}.`, {
-        variant: "success",
-      });
-      setDispatchOpen(false);
-      setDispatchBeadId("");
-      setDispatchAgent("");
-      setDispatchDraftError(null);
-    },
-    onError: (error) => toast.error(errorMessage(error)),
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryRoot });
-    },
-  });
-
   useEffect(() => {
-    if (!slingIntent || dispatchMutation.isPending) return;
-    setDispatchBeadId(slingIntent.beadId);
-    setDispatchAgent(slingIntent.agent);
-    setDispatchDraftError(slingIntent.parseError);
-    setDispatchOpen(true);
+    if (!slingIntent || dispatching) return;
+    setSlingDraft({
+      beadId: slingIntent.beadId,
+      agent: slingIntent.agent,
+      error: slingIntent.parseError,
+    });
     onDismissSlingIntent?.(slingIntent.id);
-  }, [dispatchMutation.isPending, onDismissSlingIntent, slingIntent]);
+  }, [dispatching, onDismissSlingIntent, slingIntent]);
 
   const sessionMutation = useMutation({
     mutationFn: async () => {
@@ -599,8 +558,14 @@ export function CityOperations({
     setSessionMessage("");
   }
 
+  const openItem = onOpenItem
+    ? (kind: ItemPanelParams["kind"], itemId: string) => () =>
+        onOpenItem({ kind, itemId, cityName, rigName: rigName ?? undefined })
+    : null;
+
   function renderSession(item: GasCitySession) {
     const actions = sessionActionsFor(item);
+    const openDetails = openItem?.("session", item.id);
     return (
       <View accessibilityLabel={sessionAccessibilityLabel(item)} style={styles.row}>
         <View style={styles.rowSignal}>
@@ -619,10 +584,13 @@ export function CityOperations({
               {item.state}
             </Text>
           </View>
-          <Text style={styles.rowMessage} numberOfLines={1}>
-            {item.sessionName} · {item.provider}
-            {item.model ? ` / ${item.model}` : ""}
-          </Text>
+          <View style={styles.providerLine}>
+            <ProviderIcon provider={item.provider} size={12} color={theme.colors.foregroundMuted} />
+            <Text style={[styles.rowMessage, styles.providerText]} numberOfLines={1}>
+              {item.sessionName} · {item.provider}
+              {item.model ? ` / ${item.model}` : ""}
+            </Text>
+          </View>
           <Text style={styles.rowMeta}>
             {item.rigName ?? "city"} · {item.activity ?? "idle"} · {relativeTime(item.lastActiveAt)}
           </Text>
@@ -636,6 +604,17 @@ export function CityOperations({
               >
                 <Icon name="SlidersHorizontal" size={13} color={theme.colors.foreground} />
                 <Text style={styles.inlineButtonText}>Actions</Text>
+              </Pressable>
+            ) : null}
+            {openDetails ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Open details for ${item.title} beside the Factory`}
+                onPress={openDetails}
+                style={({ pressed }) => [styles.inlineButton, pressed && styles.pressed]}
+              >
+                <Icon name="PanelRight" size={13} color={theme.colors.foreground} />
+                <Text style={styles.inlineButtonText}>Details</Text>
               </Pressable>
             ) : null}
           </View>
@@ -677,8 +656,26 @@ export function CityOperations({
       );
     }
     if (item.kind === "session") return renderSession(item.item);
-    if (item.kind === "convoy") return <ConvoyRow item={item.item} styles={styles} theme={theme} />;
-    if (item.kind === "work") return <WorkRow item={item.item} styles={styles} theme={theme} />;
+    if (item.kind === "convoy") {
+      return (
+        <ConvoyRow
+          item={item.item}
+          onOpen={openItem?.("convoy", item.item.id)}
+          styles={styles}
+          theme={theme}
+        />
+      );
+    }
+    if (item.kind === "work") {
+      return (
+        <WorkRow
+          item={item.item}
+          onOpen={openItem?.("work", item.item.id)}
+          styles={styles}
+          theme={theme}
+        />
+      );
+    }
     return <EventRow item={item.item} styles={styles} theme={theme} />;
   }
 
@@ -734,7 +731,7 @@ export function CityOperations({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Open confirmed Gas City dispatch"
-            onPress={() => setDispatchOpen(true)}
+            onPress={() => setSlingDraft(EMPTY_SLING_DRAFT)}
             style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
           >
             <Icon name="Send" size={14} color={theme.colors.accentForeground} />
@@ -930,99 +927,23 @@ export function CityOperations({
 
       <Modal
         title="Confirm Gas City dispatch"
-        open={dispatchOpen}
+        open={slingDraft !== null}
         onOpenChange={(open) => {
-          if (!open && !dispatchMutation.isPending) setDispatchOpen(false);
+          if (!open && !dispatching) setSlingDraft(null);
         }}
         icon={<Icon name="Send" size={18} color={theme.colors.foreground} />}
       >
         <Modal.Content>
-          <View style={styles.modalBody}>
-            <Text style={styles.modalCopy}>
-              Dispatch one bead to a generic Gas City agent role in {cityName}
-              {rigName ? ` / ${rigName}` : ""}.
-            </Text>
-            {!settings.mutationsEnabled ? (
-              <View accessibilityRole="alert" style={styles.lockedNotice}>
-                <Icon name="Lock" size={15} color={theme.colors.statusWarning} />
-                <Text style={styles.lockedText}>
-                  Observe-only mode. Enable mutations in persisted Gas City settings to dispatch
-                  work.
-                </Text>
-              </View>
-            ) : null}
-            {dispatchDraftError ? (
-              <Text accessibilityRole="alert" style={styles.errorText}>
-                {dispatchDraftError}
-              </Text>
-            ) : null}
-            <View style={styles.field}>
-              <Text style={styles.fieldLabel}>Bead ID</Text>
-              <TextInput
-                accessibilityLabel="Gas City bead ID"
-                autoCapitalize="none"
-                autoCorrect={false}
-                onChangeText={(value) => {
-                  setDispatchBeadId(value);
-                  setDispatchDraftError(null);
-                }}
-                placeholder="gc-123"
-                placeholderTextColor={theme.colors.foregroundMuted}
-                value={dispatchBeadId}
-                style={styles.textInput}
-              />
-            </View>
-            <View style={styles.field}>
-              <Text style={styles.fieldLabel}>Agent role</Text>
-              <TextInput
-                accessibilityLabel="Gas City agent role"
-                autoCapitalize="none"
-                autoCorrect={false}
-                onChangeText={(value) => {
-                  setDispatchAgent(value);
-                  setDispatchDraftError(null);
-                }}
-                placeholder="city/role"
-                placeholderTextColor={theme.colors.foregroundMuted}
-                value={dispatchAgent}
-                style={styles.textInput}
-              />
-            </View>
-            <View style={styles.modalActions}>
-              <Pressable
-                accessibilityRole="button"
-                disabled={dispatchMutation.isPending}
-                onPress={() => setDispatchOpen(false)}
-                style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
-              >
-                <Text style={styles.secondaryButtonText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Confirm Gas City dispatch"
-                disabled={
-                  !settings.mutationsEnabled ||
-                  dispatchMutation.isPending ||
-                  !dispatchBeadId.trim() ||
-                  !dispatchAgent.trim()
-                }
-                onPress={() => dispatchMutation.mutate()}
-                style={({ pressed }) => [
-                  styles.primaryButton,
-                  pressed && styles.pressed,
-                  (!settings.mutationsEnabled ||
-                    dispatchMutation.isPending ||
-                    !dispatchBeadId.trim() ||
-                    !dispatchAgent.trim()) &&
-                    styles.disabled,
-                ]}
-              >
-                <Text style={styles.primaryButtonText}>
-                  {dispatchMutation.isPending ? "Dispatching…" : "Confirm dispatch"}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
+          {slingDraft ? (
+            <SlingForm
+              theme={theme}
+              scope={rigScope}
+              draft={slingDraft}
+              onDraftChange={setSlingDraft}
+              onCancel={() => setSlingDraft(null)}
+              onDispatched={() => setSlingDraft(null)}
+            />
+          ) : null}
         </Modal.Content>
       </Modal>
 
@@ -1164,6 +1085,7 @@ export function CityOperations({
 
 function createStyles(theme: PluginHostProps["theme"], compact: boolean) {
   return StyleSheet.create({
+    ...createFormStyles(theme),
     screen: { flex: 1, backgroundColor: theme.colors.surface0 },
     toolbar: {
       minHeight: 42,
@@ -1364,6 +1286,8 @@ function createStyles(theme: PluginHostProps["theme"], compact: boolean) {
     rowTitle: { flex: 1, color: theme.colors.foreground, fontSize: 13, fontWeight: "700" },
     rowMessage: { color: theme.colors.foreground, fontSize: 11, lineHeight: 16 },
     rowMeta: { color: theme.colors.foregroundMuted, fontSize: 10 },
+    providerLine: { flexDirection: "row", alignItems: "center", gap: 5 },
+    providerText: { flex: 1 },
     badgeText: {
       color: theme.colors.foregroundMuted,
       fontSize: 10,
@@ -1426,57 +1350,7 @@ function createStyles(theme: PluginHostProps["theme"], compact: boolean) {
       lineHeight: 18,
       textAlign: "center",
     },
-    primaryButton: {
-      minHeight: 36,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 6,
-      paddingHorizontal: 12,
-      borderRadius: 7,
-      backgroundColor: theme.colors.accent,
-    },
-    primaryButtonText: { color: theme.colors.accentForeground, fontSize: 12, fontWeight: "700" },
-    secondaryButton: {
-      minHeight: 36,
-      alignItems: "center",
-      justifyContent: "center",
-      paddingHorizontal: 12,
-      borderRadius: 7,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.colors.border,
-      backgroundColor: theme.colors.surface1,
-    },
-    secondaryButtonText: { color: theme.colors.foreground, fontSize: 12, fontWeight: "600" },
-    pressed: { opacity: 0.72 },
-    disabled: { opacity: 0.42 },
-    modalBody: { gap: 14 },
-    modalCopy: { color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 18 },
-    modalActions: { flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: 8 },
-    field: { gap: 6 },
-    fieldLabel: { color: theme.colors.foreground, fontSize: 11, fontWeight: "700" },
-    textInput: {
-      minHeight: 40,
-      paddingHorizontal: 11,
-      paddingVertical: 9,
-      color: theme.colors.foreground,
-      borderRadius: 7,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.colors.border,
-      backgroundColor: theme.colors.surface1,
-    },
     multilineInput: { minHeight: 96, textAlignVertical: "top" },
-    lockedNotice: {
-      flexDirection: "row",
-      alignItems: "flex-start",
-      gap: 8,
-      padding: 10,
-      borderRadius: 7,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.colors.statusWarning,
-    },
-    lockedText: { flex: 1, color: theme.colors.statusWarning, fontSize: 11, lineHeight: 16 },
-    errorText: { color: theme.colors.statusDanger, fontSize: 11 },
     actionRail: { gap: 6 },
     actionChip: {
       minHeight: 34,

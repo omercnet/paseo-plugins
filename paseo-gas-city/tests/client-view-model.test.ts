@@ -5,10 +5,15 @@ import {
   cityScreenParams,
   cityScreenTitle,
   convoyProgress,
+  factoryIdentity,
+  factoryTabTitle,
+  itemIdentity,
   parseCityParam,
   parseSlingArguments,
   presentSection,
   refreshPresentation,
+  rigAlert,
+  rigStatusLabel,
   selectAvailableCity,
   sessionAccessibilityLabel,
   sessionActionsFor,
@@ -17,6 +22,7 @@ import {
 import type { SupervisorDiscovery } from "../shared";
 import {
   attentionFixture,
+  cityRigSnapshotFixture,
   convoysFixture,
   eventsFixture,
   sessionsFixture,
@@ -329,5 +335,35 @@ describe("Gas City sidebar health and screens", () => {
     expect(parseCityParam({ city: "  " })).toBeNull();
     expect(cityScreenTitle({ city: "alpha" })).toBe("alpha · Gas City");
     expect(cityScreenTitle({})).toBe("Gas City");
+  });
+});
+
+describe("Gas City Factory tabs and rig alerts", () => {
+  test("pins a tab only when both city and rig are given", () => {
+    expect(factoryIdentity({})).toBe("mapped");
+    expect(factoryIdentity({ cityName: "metro" })).toBe("mapped");
+    expect(factoryIdentity({ cityName: "metro", rigName: "alpha" })).toBe("rig:metro/alpha");
+  });
+
+  test("keeps the static title for a quiet mapped tab", () => {
+    expect(factoryTabTitle(null, 0)).toBeNull();
+    expect(factoryTabTitle(null, 3)).toBe("Factory (3)");
+    expect(factoryTabTitle("alpha", 0)).toBe("Factory: alpha");
+    expect(factoryTabTitle("alpha", 2)).toBe("Factory: alpha (2)");
+  });
+
+  test("alerts only for a suspended rig or attention items", () => {
+    const rig = cityRigSnapshotFixture.rig;
+    expect(rigAlert(rig, 0)).toBeNull();
+    expect(rigAlert(null, 0)).toBeNull();
+    expect(rigAlert({ ...rig, suspended: true }, 2)).toBe("suspended, 2 need attention");
+  });
+
+  test("labels rig health and keys detail tabs by item", () => {
+    const rig = cityRigSnapshotFixture.rig;
+    expect(rigStatusLabel(rig)).toBe("2/3 agents running");
+    expect(rigStatusLabel({ ...rig, suspended: true })).toBe("suspended");
+    const work = { kind: "work", itemId: "gc-1", cityName: "metro", rigName: "alpha" } as const;
+    expect(itemIdentity(work)).toBe("work:metro:gc-1");
   });
 });
