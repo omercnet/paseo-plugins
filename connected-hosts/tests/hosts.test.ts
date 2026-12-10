@@ -12,6 +12,7 @@ import {
   normalizeConnection,
   observeDirectory,
   parseMetadata,
+  SSH_TARGET_ERROR,
 } from "../client/hosts";
 
 const host: HostSummary = {
@@ -324,9 +325,31 @@ describe("normalizeConnection", () => {
     "deploy@-oProxyCommand=x",
     "user@-host",
     "-u@host",
+    "ssh://a@@-oProxyCommand=x",
+    "ssh://user@host@-x",
+    "SSH://-oProxyCommand=x",
+    "Ssh://user@-x",
+    "SSH -oProxyCommand=x host",
+    "ssh://%2DoProxyCommand=x",
+    "ssh://user@%2Dx",
+    "ssh://%2Du@host",
+    "ssh://host -oProxyCommand=x",
+    "ssh://host\t-oX",
+    "ssh://user@host%20-oX",
+    "ssh://us-er@-host:22/path",
+    "a@b@c",
+    "ssh deploy@host -oProxyCommand=x",
+    "ssh -p 22 deploy@-x",
   ])("rejects the option-like ssh target %j", (input) => {
-    expect(add(input)).toEqual({ ok: false, error: "An ssh user or host cannot start with '-'." });
+    expect(add(input)).toEqual({ ok: false, error: SSH_TARGET_ERROR });
   });
+
+  it.each(["ssh://deploy@build-box:22", "ssh://us-er@build-box", "deploy@build-box"])(
+    "still accepts the safe ssh target %j",
+    (input) => {
+      expect(add(input).ok).toBe(true);
+    },
+  );
 
   it("leaves an email address alone and says how to write ssh", () => {
     expect(add("omer@example.com")).toEqual({

@@ -88,15 +88,10 @@ const BARE_SSH = new RegExp(
 export function normalizeConnection(text: string): Normalized {
   const trimmed = text.trim();
   const quoted = /^(["'`])(.*)\1$/s.exec(trimmed) ?? /^<()(.*)>$/s.exec(trimmed);
-  const input = quoted ? quoted[2].trim() : trimmed;
+  const input = (quoted ? quoted[2].trim() : trimmed).replace(/^ssh:\/\//i, "ssh://");
   const ssh = SSH_COMMAND.exec(input);
   if (ssh) return { connection: `ssh://${ssh[2]}${ssh[1] ? `:${ssh[1]}` : ""}` };
-  if (
-    /^ssh:\/\/(?:[^@/]*@)?-|^-[^@\s]*@|^[^\s/:@]*@-/.test(input) ||
-    /^ssh(?:\s.*)?\s-(?!p\s*\d)/.test(input)
-  ) {
-    return { connection: input, error: "An ssh user or host cannot start with '-'." };
-  }
+  if (unsafeSshTarget(input)) return { connection: input, error: SSH_TARGET_ERROR };
   if (BARE_SSH.test(input)) return { connection: `ssh://${input}` };
   if (/^[^\s/:@]+@[^\s/:@]+$/.test(input)) {
     return { connection: input, note: "Looks like an email address. Use ssh://user@host for SSH." };
@@ -121,6 +116,28 @@ export function normalizeConnection(text: string): Normalized {
     };
   }
   return { connection: input };
+}
+
+export const SSH_TARGET_ERROR =
+  "Enter ssh as ssh://user@host: one '@', no spaces, and no user or host starting with '-'.";
+
+/**
+ * True when ssh could read part of the target as an option. The target of an `ssh [-p port] ...`
+ * command must be one argument. For it, `ssh://` and a bare `user@host`, the authority is
+ * percent-decoded and split on every '@': more than one '@', any whitespace, or any segment
+ * starting with '-' is unsafe.
+ */
+function unsafeSshTarget(input: string): boolean {
+  const command = /^ssh\s+(?:-p\s*\d+\s+)?(.*)$/is.exec(input);
+  const scheme = input.startsWith("ssh://");
+  if (!command && !scheme && (input.includes("://") || !input.includes("@"))) return false;
+  const raw = command ? command[1] : (scheme ? input.slice(6) : input).split(/[/?#]/)[0];
+  let authority = raw;
+  try {
+    authority = decodeURIComponent(raw);
+  } catch {}
+  const parts = authority.split("@");
+  return /\s/.test(authority) || parts.length > 2 || parts.some((part) => part.startsWith("-"));
 }
 
 export interface AddForm {
