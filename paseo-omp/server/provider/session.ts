@@ -2453,6 +2453,8 @@ export class OmpProviderSession implements OmpOpenedSession, OmpSubagentControls
     if (
       event.type === "config_warnings_changed" ||
       event.type === "advisor_cost_changed" ||
+      event.type === "advisor_catchup_start" ||
+      event.type === "advisor_catchup_end" ||
       event.type === "ttsr_triggered" ||
       event.type === "cache_warming_start" ||
       event.type === "cache_warming_end" ||
