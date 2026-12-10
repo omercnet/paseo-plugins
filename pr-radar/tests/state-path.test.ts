@@ -6,6 +6,7 @@ import {
   acknowledgeViewerUpdates,
   resetViewerScopeCache,
   resolveViewerScope,
+  setNeedsYouListener,
 } from "../server/viewer-scope";
 
 type GhHandler = (args: string[]) => string;
@@ -211,7 +212,22 @@ describe("viewer scope inbox", () => {
       throw new Error("gh: not logged in");
     };
     const result = await resolveViewerScope({ urls: [], windowDays: 7 });
-    expect(result.error).toBe("gh: not logged in");
+    expect(result.error).toMatch(/login for github\.com is missing or expired/);
     expect(result.inboxItems).toEqual([]);
+  });
+
+  test("notifies once when a PR in the default window starts to need you", async () => {
+    vi.stubEnv("PASEO_HOME", await temporaryDirectory());
+    const notified: string[] = [];
+    const refresh = async (checks: string) => {
+      await resetViewerScopeCache();
+      setNeedsYouListener((item, reason) => notified.push(`${item.id} ${reason}`));
+      gh.handler = ghFor({ checks });
+      await resolveViewerScope({ urls: [], windowDays: 30 });
+    };
+    await refresh("PENDING");
+    await refresh("FAILURE");
+    await refresh("FAILURE");
+    expect(notified).toEqual(["PR_1 Checks failing"]);
   });
 });

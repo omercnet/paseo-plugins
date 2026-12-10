@@ -2,10 +2,14 @@ import { settingsRpc } from "@getpaseo/plugin";
 import {
   openExternalUrl,
   type PluginSurfaceProps,
+  type PluginWorkspaceLayout,
+  useActionHandler,
+  useActionScope,
   useRpc,
   useSettings,
 } from "@getpaseo/plugin/client";
 import { copyText } from "@getpaseo/plugin/client/react-native";
+import { Shortcut } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -30,9 +34,12 @@ import {
   launchNewAgent,
   readCurrentLabelPolicy,
 } from "./launch";
+import { openPrWithAgent } from "./open-beside";
 import {
   type AgentLaunchOverrides,
+  type AskMode,
   agentActionFor,
+  askAgentMessage,
   autoLaunchRequiresModal,
   BUCKET_TITLES,
   BUCKETS,
@@ -50,10 +57,12 @@ import {
   splitDraftRows,
 } from "./radar";
 import {
+  bucketColor,
   DIRECTORY_PARTIAL,
   LOOKUP_CAPPED,
   parseRadarParams,
   type RadarFilter,
+  stepFocus,
   VIEWER_URL_LIMIT,
   viewerCoverage,
 } from "./screen-state";
@@ -74,14 +83,13 @@ const SAVED_VIEW_TITLES: Record<SavedView, string> = {
   automation: "Automation",
 };
 
-const STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1_000;
+const ASK_LABELS: Record<AskMode, { label: string; a11y: string }> = {
+  ask: { label: "Ask agent", a11y: "Ask an agent to handle" },
+  steer: { label: "Steer agent", a11y: "Steer the running agent to" },
+  queue: { label: "Queue for agent", a11y: "Queue for the running agent:" },
+};
 
-function bucketColor(bucket: RadarBucket, colors: PluginSurfaceProps["theme"]["colors"]): string {
-  if (bucket === "needs-you") return colors.statusDanger;
-  if (bucket === "ready") return colors.statusSuccess;
-  if (bucket === "being-handled") return colors.accent;
-  return colors.statusWarning;
-}
+const STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1_000;
 
 function agentState(row: RadarRow): string {
   const agent = row.agents[0];
@@ -104,7 +112,12 @@ export function PrRadar({
   navigation,
   params = {},
   onOpenSettings,
-}: PluginSurfaceProps & { params?: Record<string, string>; onOpenSettings?: () => void }) {
+  workspaceLayout,
+}: PluginSurfaceProps & {
+  params?: Record<string, string>;
+  onOpenSettings?: () => void;
+  workspaceLayout?: (workspaceId: string) => PluginWorkspaceLayout;
+}) {
   const queryClient = useQueryClient();
   const acknowledgeUpdates = useRpc(acknowledgeViewerScope);
   const prepareCwd = useRpc(prepareWorkspaceCwd);
@@ -186,13 +199,17 @@ export function PrRadar({
     },
   });
   const agentMutation = useMutation({
-    mutationFn: async (row: RadarRow) => {
+    mutationFn: async ({ row, mode }: { row: RadarRow; mode: AskMode }) => {
       const action = agentActionFor(row);
       if (!action) throw new Error("No agent action is available for this pull request.");
       const prompt = buildAgentPrompt(row);
       if (action.kind === "ask") {
-        await paseo.agents.ref(action.agentId).send(prompt);
-        return `Asked an agent to handle ${row.repository}#${row.number ?? "PR"}.`;
+        const agent = row.agents.find(({ id }) => id === action.agentId);
+        const message = askAgentMessage(row, mode, agent?.title ?? "the agent");
+        await paseo.agents
+          .ref(action.agentId)
+          .send(message.text, mode === "ask" ? undefined : { activeTurnBehavior: mode });
+        return message.notice;
       }
 
       const { config } = await paseo.config.get();
@@ -439,6 +456,28 @@ export function PrRadar({
       ),
     [issues, search, sortKey],
   );
+  // Keys for these actions are bound to the "radar" scope in index.client.tsx.
+  useActionScope("radar");
+  useActionHandler("refresh", () => refreshMutation.mutate(), {
+    enabled: !refreshMutation.isPending,
+  });
+  const stepNeedsYou = (step: 1 | -1) => {
+    const needsYou = rows.filter(({ bucket }) => bucket === "needs-you");
+    const next = stepFocus(
+      sortRows(needsYou, sortKey).map(({ id }) => id),
+      focusedPr,
+      step,
+    );
+    if (!next) return;
+    setFilterState(null);
+    setActiveTab("prs");
+    setFocusedPr(next);
+  };
+  useActionHandler("needs-you.next", () => stepNeedsYou(1));
+  useActionHandler("needs-you.previous", () => stepNeedsYou(-1));
+  useActionHandler("mark-seen", () => acknowledgeMutation.mutate(), {
+    enabled: Boolean(viewerData?.updates) && !acknowledgeMutation.isPending,
+  });
 
   const styles = useMemo(() => {
     const gutter = layout.compact ? 14 : 24;
@@ -766,6 +805,17 @@ export function PrRadar({
     }
   }, []);
 
+  // Opens the PR's workspace on its detail panel, with the agent's chat beside it when given.
+  const openInWorkspace = (row: RadarRow, workspaceId: string, agentId?: string) => {
+    if (!navigation) return;
+    const arranged =
+      row.itemKind !== "issue" &&
+      workspaceLayout !== undefined &&
+      openPrWithAgent(workspaceLayout(workspaceId), row.id, agentId);
+    if (agentId && !arranged) navigation.openAgent({ agentId, serverId: host.id });
+    else navigation.openWorkspace({ workspaceId, serverId: host.id });
+  };
+
   const renderRow = ({ item }: { item: RadarRow }) => {
     const color = bucketColor(item.bucket, theme.colors);
     const age = formatAge(item.activityAt, now);
@@ -774,7 +824,16 @@ export function PrRadar({
       item.headRefName && item.baseRefName ? ` · ${item.headRefName} → ${item.baseRefName}` : "";
     const primaryAgent = item.agents[0];
     const agentAction = agentActionFor(item);
-    const actionPending = agentMutation.isPending && agentMutation.variables?.id === item.id;
+    const askAgent =
+      agentAction?.kind === "ask"
+        ? item.agents.find(({ id }) => id === agentAction.agentId)
+        : undefined;
+    // A running agent can take the request into its current turn or after it.
+    const askModes: AskMode[] = !askAgent
+      ? []
+      : askAgent.status === "idle"
+        ? ["ask"]
+        : ["steer", "queue"];
     const startPending =
       startNewAgentMutation.isPending && startNewAgentMutation.variables?.row.id === item.id;
     const ownershipLabel =
@@ -820,33 +879,43 @@ export function PrRadar({
             {startPending ? "Starting…" : "Start New Agent"}
           </Text>
         </Pressable>
-        {agentAction?.kind === "ask" ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Ask an agent to handle ${item.repository} ${item.number ?? ""}`}
-            accessibilityState={{ busy: actionPending, disabled: agentMutation.isPending }}
-            disabled={agentMutation.isPending}
-            onPress={() => agentMutation.mutate(item)}
-            style={({ pressed }) => [
-              styles.action,
-              styles.actionAgent,
-              (pressed || actionPending) && styles.refreshPressed,
-              agentMutation.isPending && styles.actionDisabled,
-            ]}
-          >
-            <Text style={[styles.actionText, styles.actionAgentText]}>
-              {actionPending ? "Sending…" : "Ask agent"}
-            </Text>
-          </Pressable>
-        ) : null}
+        {askModes.map((mode) => {
+          const pending =
+            agentMutation.isPending &&
+            agentMutation.variables?.row.id === item.id &&
+            agentMutation.variables.mode === mode;
+          return (
+            <Pressable
+              key={mode}
+              accessibilityRole="button"
+              accessibilityLabel={`${ASK_LABELS[mode].a11y} ${item.repository} ${item.number ?? ""}`}
+              accessibilityState={{ busy: pending, disabled: agentMutation.isPending }}
+              disabled={agentMutation.isPending}
+              onPress={() => agentMutation.mutate({ row: item, mode })}
+              style={({ pressed }) => [
+                styles.action,
+                styles.actionAgent,
+                (pressed || pending) && styles.refreshPressed,
+                agentMutation.isPending && styles.actionDisabled,
+              ]}
+            >
+              <Text style={[styles.actionText, styles.actionAgentText]}>
+                {pending ? "Sending…" : ASK_LABELS[mode].label}
+              </Text>
+            </Pressable>
+          );
+        })}
         {navigation && primaryAgent ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Open Existing Agent ${primaryAgent.title}`}
-            onPress={() => {
-              const target = { agentId: primaryAgent.id, serverId: host.id };
-              navigation.openAgent(target);
-            }}
+            onPress={() =>
+              openInWorkspace(
+                item,
+                primaryAgent.workspaceId ?? item.workspaceIds[0],
+                primaryAgent.id,
+              )
+            }
             style={({ pressed }) => [styles.action, pressed && styles.refreshPressed]}
           >
             <Text style={styles.actionText}>Open Existing Agent</Text>
@@ -856,10 +925,7 @@ export function PrRadar({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Open workspace for ${item.repository} ${item.number ?? ""}`}
-            onPress={() => {
-              const target = { workspaceId: item.workspaceIds[0], serverId: host.id };
-              navigation.openWorkspace(target);
-            }}
+            onPress={() => openInWorkspace(item, item.workspaceIds[0])}
             style={({ pressed }) => [styles.action, pressed && styles.refreshPressed]}
           >
             <Text style={styles.actionText}>Open workspace</Text>
@@ -1007,12 +1073,14 @@ export function PrRadar({
             style={({ pressed }) => [
               styles.refresh,
               styles.refreshButton,
+              { flexDirection: "row", alignItems: "center", gap: 6 },
               pressed && styles.refreshPressed,
             ]}
           >
             <Text style={styles.refreshText}>
               {refreshMutation.isPending ? "Scanning" : "Refresh"}
             </Text>
+            <Shortcut action="refresh" />
           </Pressable>
         </View>
       </View>
@@ -1192,7 +1260,7 @@ export function PrRadar({
       ) : null}
       {viewerError ? (
         <Text accessibilityRole="alert" style={styles.error}>
-          GitHub viewer identity is unavailable. Action buckets are conservative.
+          {`${typeof viewerError === "string" ? viewerError : "GitHub viewer identity is unavailable."} Action buckets are conservative.`}
         </Text>
       ) : null}
     </View>

@@ -34,9 +34,11 @@ DevTools before capture. Both PNGs come from an isolated Paseo test daemon at 2Ã
 - Action cluster on every PR:
   - `Open issues (N)`: opens all linked/closing GitHub issues in your browser when present.
   - `Start New Agent`: available on every PR (orange when a local checkout/worktree exists, brown when `CWD-TBD` and a clone or directory pick is needed). Opens an interactive directory/worktree chooser (supporting incremental typing, GUI selection, `CWD-WORKTREE` vs `CWD-BASE`, and one-click clone + worktree creation), or launches immediately when configured in Settings.
-  - `Open Existing Agent`: jumps directly to an existing linked Paseo agent.
-  - `Ask agent` / `Open workspace` / `Copy link` / `Open PR`.
+  - `Open Existing Agent`: opens the agent's workspace with a **Pull request** tab for the PR (title, bucket, checks, review and merge state) and the agent's chat beside it. Falls back to opening the agent when this client does not know the workspace yet.
+  - `Ask agent` on an idle agent. On a running agent, `Steer agent` adds the request to its current turn and `Queue for agent` sends it after that turn ends.
+  - `Open workspace` (opens the workspace on the PR's tab) / `Copy link` / `Open PR`.
 - Settings (`PR Radar settings`): configure `sourceCodeDir` (default `~/src`), `defaultCwdMode` (`CWD-WORKTREE` or `CWD-BASE`), `autoLaunchMode` (`prompt`, `existing_only`, or `existing_or_clone`), default agent launch options (profile, provider, model, effort, mode, context mode), and an optional absolute/`~/` routing script path (copy `examples/pr-radar-route.py`, a small example of the stdin/stdout contract, to e.g. `~/.config/pr-radar/route.py` and edit it). The script path and `sourceCodeDir` are read from the saved settings on the server, never from the request. The script must be an executable regular file owned by you or root, in directories that group and others cannot write (a sticky directory such as `/tmp` is fine). Symbolic links on the configured path are checked hop by hop: each link must be owned by you or root, and the directory holding it and that directory's parents must not be writable by group or others. The check reads owners and the classic permission bits only: it does not read macOS extended ACLs (or POSIX ACLs on Linux), so an ACL that grants another user write access to the script or one of its directories is not detected. Review `ls -le` output for such entries yourself. The script runs with a minimal environment and a fixed `PATH` (`/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`, not the daemon's), so an interpreter named with `#!/usr/bin/env` is found only there (a directory in that list is dropped if another user owns it, or if group or others can write it or one of its parents. Homebrew leaves `/opt/homebrew/bin` writable by the `admin` group on many Macs, so `#!/usr/bin/env python3` then finds the root-owned `/usr/bin/python3`. To use Homebrew's interpreter, run `chmod go-w` on `/opt/homebrew/bin` and on any parent that group or others can write; that restores the PATH entry but does not check the interpreter it links to (for example under `Cellar`). A `#!/opt/homebrew/bin/python3` line also works but skips this check: any `admin` member could replace that interpreter); name any other tool by absolute path. If none of those directories passes the check the script is not run and the launch window shows the error. The script's working directory is `/`, not the daemon's, so it should open files by absolute path. The interpreter a `#!` line names is not itself checked. It has a 30 second timeout (time spent waiting for an earlier call counts against it) a 1 MiB output cap, and a 1 MiB cap on the input it is sent (PR text is written by others; an oversize payload is refused and the script is not run, and the launch then goes ahead without routing). One script runs at a time: up to two more calls wait their turn, and further calls are refused while they wait (not on Windows). Its whole process group is killed as soon as the script exits, so a background process it starts does not outlive it unless it detaches itself (`setsid`). When Paseo stops, reloads or disables the plugin, the plugin's cleanup ends a script that is still running (SIGTERM, then SIGKILL after one second) and refuses calls still waiting; the script runs in its own process group, so stopping the plugin process alone would not reach it. A daemon that is killed outright (SIGKILL, a crash) never runs the cleanup, and the script then keeps running until it ends by itself, because nothing is left to time it out. It may set only the `default`, `plan`, `acceptEdits` and `read-only` permission modes and the `contextMode` option; other values are ignored and the launch notice says so. A profile it names is ignored too when that profile sets another permission mode, option or feature value. Directories outside `sourceCodeDir` are refused for clones, checkouts and worktrees. These checks are defense in depth against crafted requests, not a privilege boundary: the settings are the trust source, but any Paseo client can write them.
+- GitHub settings: `notifyNeedsYou` (on by default) and `githubHost` (empty by default; see [Notifications](#notifications) and [GitHub Enterprise and login](#github-enterprise-and-login)).
 
 #### Routing script labels
 
@@ -79,6 +81,29 @@ the focused option. Arrow keys select and focus the next or previous option, wra
 
 The sidebar row shows a "needs you" count; pressing the count opens a popover of those pull requests. Pressing one opens PR Radar focused on it (`param.pr`), and the needs-you link filters the queue (`param.filter`), so both survive reload and can be linked. A trailing `+` marks a count that may be incomplete: viewer lookup failed, a pagination or inbox cap was hit, or workspace status was unavailable.
 
+## Workspace rows and agent chats
+
+Each workspace row in the sidebar shows the most urgent PR Radar bucket of its pull requests (`Needs you`, `Ready`, `Being handled` or `Waiting externally`). Hide it from the sidebar's **Show** menu. An agent chat whose workspace has a linked pull request ends with a line showing the PR, its bucket, reason and checks; pressing it opens the PR in PR Radar.
+
+## Notifications
+
+With `notifyNeedsYou` on, the daemon sends a notification when a pull request starts to need you: a review request whose checks have finished, or a merge conflict, failing checks or requested changes on your own pull request. It compares each 30-day refresh with the last one, so a PR notifies once per reason, and nothing is sent on the first refresh after install or upgrade. GitHub facts alone decide this, so a blocker an agent is already fixing still notifies. While notifications are on, the 30-day window keeps refreshing every 2 minutes even with no app open. Tapping a notification opens the PR's agent when it has one, otherwise the PR in PR Radar.
+
+## Keyboard shortcuts
+
+| Action | Keys | Where |
+| --- | --- | --- |
+| Open PR Radar | `Mod+Alt+R` | Anywhere |
+| Refresh | `R` | PR Radar |
+| Next / previous PR that needs you | `J` / `K` | PR Radar |
+| Mark updates seen | `Shift+M` | PR Radar |
+
+`Mod` is Cmd on macOS and Ctrl elsewhere. Change them in Settings > Shortcuts.
+
+## GitHub Enterprise and login
+
+Set `githubHost` (for example `github.example.com`) to send PR Radar's viewer lookups to that host; it is passed to `gh` as `GH_HOST`. Checkouts and clones still use github.com. When the `gh` login for the host is missing or expired, the radar says so and names the `gh auth login --hostname <host>` command to run on the Paseo host, instead of showing an empty queue.
+
 ## Install
 
 Install the published package on the daemon host:
@@ -93,7 +118,7 @@ Update an npm installation to the latest published release:
 paseo plugin update pr-radar
 ```
 
-The npm install and update flow requires Paseo `>=0.13.0` with npm available on the daemon host.
+The npm install and update flow requires Paseo `>=0.20.3` (daemon and app) with npm available on the daemon host.
 
 
 The daemon must have plugins enabled and `gh` authenticated for GitHub viewer-aware triage.
@@ -111,7 +136,4 @@ bun run typecheck
 Release Please maintains the version, changelog, component tag, and GitHub release from
 Conventional Commits in the monorepo.
 
-The manifest supports Paseo `>=0.13.0`. Development uses the 0.19 CLI, client, plugin SDK,
-and protocol packages together from the workspace catalog. Host-owned navigation opens linked agents and workspaces without private routes or
-page reloads on web, desktop, iOS, and Android. React `19.1` and React Native `0.81` match the versions supplied by
-the plugin host.
+The manifest requires Paseo `>=0.20.3` for both the daemon and the app (`requirements.app`): chat footer items arrive in 0.20.3, and actions, workspace row badges and the workspace layout API in earlier 0.19 and 0.20 releases. Development uses the 0.20 CLI, client, plugin SDK, and protocol packages together from the workspace catalog. React `19.1` and React Native `0.81` match the versions supplied by the plugin host.

@@ -4,47 +4,52 @@ import { describe, expect, test, vi } from "vitest";
 vi.mock("../client/pr-radar", () => ({ PrRadar: () => null }));
 vi.mock("../client/settings-screen", () => ({ PrRadarSettingsScreen: () => null }));
 vi.mock("../client/sidebar", () => ({ RadarSidebar: () => null }));
+vi.mock("../client/row-badge", () => ({ RadarRowBadge: () => null }));
+vi.mock("../client/chat-footer", () => ({ PrChatFooter: () => null }));
+vi.mock("../client/pr-panel", () => ({ PrPanel: () => null, prPanelParams: {} }));
+vi.mock("../client/directory-load", () => ({ findPrAgent: vi.fn() }));
 
 import contribute from "../index.client";
 
 describe("client entry", () => {
-  test("registers the settings screen, radar screen, sidebar row and opener, and removes all four on cleanup", () => {
+  test("registers its contributions, opens the radar from the open action, and removes all on cleanup", () => {
     const registered: string[] = [];
     const removed: string[] = [];
-    const commands: Array<{ id: string; onSelect(capabilities: unknown): void }> = [];
-    const register = (method: string) => (contribution: { id: string }) => {
-      registered.push(`${method}:${contribution.id}`);
-      return () => removed.push(`${method}:${contribution.id}`);
+    const actions: Array<{ id: string; run?(capabilities: unknown): void }> = [];
+    const register = (method: string) => (contribution: { id?: string; action?: string }) => {
+      const name = `${method}:${contribution.id ?? contribution.action}`;
+      registered.push(name);
+      return () => removed.push(name);
     };
     const client = {
       addSettingsScreen: register("addSettingsScreen"),
       addScreen: register("addScreen"),
       addSidebarHeaderItem: register("addSidebarHeaderItem"),
-      addCommandCenterItem: (command: { id: string; onSelect(capabilities: unknown): void }) => {
-        commands.push(command);
-        return register("addCommandCenterItem")(command);
+      addWorkspaceRowBadgeItem: register("addWorkspaceRowBadgeItem"),
+      addChatFooterItem: register("addChatFooterItem"),
+      addWorkspacePanel: register("addWorkspacePanel"),
+      addAction: (action: { id: string; run?(capabilities: unknown): void }) => {
+        actions.push(action);
+        return register("addAction")(action);
       },
+      addKeybinding: register("addKeybinding"),
+      addCommandCenterItem: register("addCommandCenterItem"),
+      onNotificationOpen: () => () => removed.push("onNotificationOpen"),
       openSettings: vi.fn(),
     } as unknown as PluginClientContext;
 
     const cleanup = contribute(client);
-    expect(registered).toEqual([
-      "addSettingsScreen:pr-radar",
-      "addScreen:radar",
-      "addSidebarHeaderItem:radar",
-      "addCommandCenterItem:open-radar",
-    ]);
+    expect(registered).toContain("addWorkspaceRowBadgeItem:bucket");
+    expect(registered).toContain("addChatFooterItem:pr-status");
+    expect(registered).toContain("addWorkspacePanel:pr");
+    expect(registered).toContain("addCommandCenterItem:open-radar");
 
     const openScreen = vi.fn();
-    commands[0].onSelect({ openScreen });
+    actions.find(({ id }) => id === "open")?.run?.({ openScreen });
     expect(openScreen).toHaveBeenCalledWith({ screenId: "radar" });
 
     cleanup();
-    expect(removed).toEqual([
-      "addCommandCenterItem:open-radar",
-      "addSidebarHeaderItem:radar",
-      "addScreen:radar",
-      "addSettingsScreen:pr-radar",
-    ]);
+    expect(removed).toHaveLength(registered.length + 1);
+    expect(removed[0]).toBe("onNotificationOpen");
   });
 });

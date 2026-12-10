@@ -1,5 +1,6 @@
 import type { usePaseo } from "@getpaseo/plugin/client";
 import { z } from "zod";
+import { actionableBlocker } from "../shared/needs-you";
 import type { CwdMode } from "../shared/settings";
 import { type GitHubInboxItem, type GitHubIssueItem, HttpsUrlSchema } from "../shared/viewer-scope";
 
@@ -41,6 +42,7 @@ export interface RadarAgent {
   attentionReason: string | null;
   pendingPermissions: number;
   updatedAt: string;
+  workspaceId?: string;
 }
 
 export interface RadarCheck {
@@ -156,6 +158,7 @@ export function toRadarAgent(entry: AgentEntry): RadarAgent | null {
     attentionReason: entry.agent.attentionReason ?? null,
     pendingPermissions: entry.agent.pendingPermissions.length,
     updatedAt: entry.agent.updatedAt,
+    workspaceId: entry.agent.workspaceId ?? undefined,
   };
 }
 
@@ -210,15 +213,6 @@ function attentionReason(agents: readonly RadarAgent[]): string | null {
   ) {
     return "Agent needs input";
   }
-  return null;
-}
-
-function actionableBlocker(row: RadarRow): string | null {
-  if (row.mergeable === "CONFLICTING" || row.mergeStateStatus === "DIRTY") {
-    return "Merge conflict";
-  }
-  if (row.checksStatus === "failure") return "Checks failing";
-  if (row.reviewDecision === "changes_requested") return "Changes requested";
   return null;
 }
 
@@ -344,6 +338,27 @@ export function buildAgentPrompt(row: RadarRow): string {
     return `Review ${row.url}. CI is complete and GitHub is requesting your review. Inspect the changes, follow the repository review workflow, submit the review when justified, and report the result.`;
   }
   return `Continue work on ${row.url}. Current state: ${row.reason}. Inspect the pull request and workspace, resolve the actionable blocker, run relevant validation, push the fix, and report the result. Do not merge the pull request.`;
+}
+
+/**
+ * How a prompt reaches an agent. A running agent can take it into its current turn (`steer`) or
+ * after that turn ends (`queue`); an idle agent just starts on it.
+ */
+export type AskMode = "ask" | "steer" | "queue";
+
+export function askAgentMessage(row: RadarRow, mode: AskMode, agentTitle: string) {
+  const pr = `${row.repository}#${row.number ?? "PR"}`;
+  const prompt = buildAgentPrompt(row);
+  if (mode === "steer") {
+    return {
+      text: `Fold this into your current turn: ${prompt}`,
+      notice: `Steered ${agentTitle} to ${pr} in its current turn.`,
+    };
+  }
+  if (mode === "queue") {
+    return { text: prompt, notice: `Queued ${pr} for ${agentTitle}; it starts after this turn.` };
+  }
+  return { text: prompt, notice: `Asked ${agentTitle} to handle ${pr}.` };
 }
 
 type UrlOpener = (url: string) => Promise<unknown>;

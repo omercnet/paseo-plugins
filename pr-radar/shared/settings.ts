@@ -64,6 +64,8 @@ export const DEFAULT_PR_RADAR_SETTINGS = {
   routingScriptPath: "",
   routingLabelPrefixes: "",
   routingLabelFallbacks: [] as LabelFallbackRule[],
+  notifyNeedsYou: true,
+  githubHost: "",
 } as const;
 
 // Drops any stored fallback rule that fails `LabelFallbackRuleSchema` (unsafe note, edge
@@ -124,6 +126,18 @@ export const PrRadarSettingsSchema = z
     routingLabelFallbacks: z
       .preprocess(dropInvalidFallbackRules, z.array(LabelFallbackRuleSchema).max(32))
       .default(() => [...DEFAULT_PR_RADAR_SETTINGS.routingLabelFallbacks]),
+    /** Notify when a PR newly needs you: a review request with checks done, or a blocker on yours. */
+    notifyNeedsYou: z.boolean().default(DEFAULT_PR_RADAR_SETTINGS.notifyNeedsYou),
+    /** GitHub host (GH_HOST) for viewer lookups, such as an Enterprise server. Empty: gh's default. */
+    githubHost: z
+      .string()
+      .trim()
+      .max(253)
+      .regex(
+        /^([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(:\d{1,5})?)?$/,
+        "Use a host name such as github.example.com.",
+      )
+      .default(DEFAULT_PR_RADAR_SETTINGS.githubHost),
   })
   .strict();
 

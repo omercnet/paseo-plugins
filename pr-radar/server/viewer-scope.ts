@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { z } from "zod";
+import { githubNeedsYou } from "../shared/needs-you";
 import type {
   acknowledgeViewerScope,
   GitHubInboxItem,
@@ -57,6 +58,8 @@ interface StoredItem {
   reviewDecision: GitHubInboxItem["reviewDecision"];
   mergeable: GitHubInboxItem["mergeable"];
   mergeStateStatus: string | null;
+  /** Why GitHub facts alone say the PR needs the viewer; absent in state written before 3.6. */
+  needsYou?: string | null;
 }
 
 interface StoredWindow {
@@ -74,7 +77,7 @@ async function runGh(args: string[], timeout = COMMAND_TIMEOUT_MS): Promise<stri
   const { stdout } = await execFileAsync("gh", args, {
     timeout,
     maxBuffer: MAX_BUFFER_BYTES,
-    env: ghEnv(),
+    env: ghHost ? { ...ghEnv(), GH_HOST: ghHost } : ghEnv(),
   });
   return stdout.trim();
 }
@@ -119,9 +122,19 @@ async function viewerLogin(): Promise<string> {
       if (attempt === 0) await delay(250);
     }
   }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error("GitHub CLI is not authenticated on this Paseo host.");
+  throw loginError(lastError);
+}
+
+/** gh's text for a missing or expired login is easy to miss; name the host and the fix instead. */
+function loginError(error: unknown): Error {
+  const text = error instanceof Error ? error.message : "";
+  if (!error || /\b401\b|bad credentials|auth login|not logged in|authenticat/i.test(text)) {
+    const host = ghHost || "github.com";
+    return new Error(
+      `The GitHub CLI login for ${host} is missing or expired. Run "gh auth login --hostname ${host}" on the Paseo host.`,
+    );
+  }
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 async function searchPullRequests(
@@ -444,6 +457,7 @@ function storedItem(item: GitHubInboxItem): StoredItem {
     reviewDecision: item.reviewDecision,
     mergeable: item.mergeable,
     mergeStateStatus: item.mergeStateStatus,
+    needsYou: githubNeedsYou(item),
   };
 }
 
@@ -500,6 +514,7 @@ interface Snapshot {
  * be served for up to MAX_STALE_MS more if the refreshes after it throw outright.
  */
 async function fetchSnapshot(windowDays: number, previous?: Snapshot): Promise<Snapshot> {
+  const host = ghHost;
   const viewer = await viewerLogin();
   const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1_000).toISOString().slice(0, 10);
   const [
@@ -593,8 +608,10 @@ async function fetchSnapshot(windowDays: number, previous?: Snapshot): Promise<S
   );
 
   // Change tracking reads the state only now, after the slow GitHub work, inside the queue.
-  const key = String(windowDays);
-  const acknowledgedAt = await updateState((stored) => {
+  const key = windowKey(host, windowDays);
+  const notify = windowDays === DEFAULT_WINDOW_DAYS && needsYouListener !== null;
+  const { acknowledgedAt, entered } = await updateState((stored) => {
+    const found: Array<{ item: GitHubInboxItem; reason: string }> = [];
     const previous = stored.windows[key] ?? { items: {}, pendingChanges: {}, acknowledgedAt: null };
     const initialized = Object.keys(previous.items).length > 0;
     const nextItems: Record<string, StoredItem> = {};
@@ -623,6 +640,18 @@ async function fetchSnapshot(windowDays: number, previous?: Snapshot): Promise<S
             : undefined,
       });
       nextItems[item.id] = prior && !enrichment.states.has(item.id) ? prior : storedItem(item);
+      // Notify on entering needs-you: a new PR in an initialized window, or a known one whose reason
+      // changed. State from before this field existed has no reason to compare, so it stays quiet.
+      const reason = nextItems[item.id].needsYou;
+      if (
+        notify &&
+        reason &&
+        initialized &&
+        enrichment.states.has(item.id) &&
+        (!prior || (prior.needsYou !== undefined && prior.needsYou !== reason))
+      ) {
+        found.push({ item, reason });
+      }
       if (item.changes.length > 0) nextPending[item.id] = item.changes;
     }
     stored.windows[key] = {
@@ -630,8 +659,9 @@ async function fetchSnapshot(windowDays: number, previous?: Snapshot): Promise<S
       pendingChanges: nextPending,
       acknowledgedAt: previous.acknowledgedAt,
     };
-    return previous.acknowledgedAt;
+    return { acknowledgedAt: previous.acknowledgedAt, entered: found };
   });
+  for (const { item, reason } of entered) needsYouListener?.(item, reason);
 
   return {
     viewer,
@@ -728,20 +758,51 @@ const snapshots = new Map<number, { snapshot: Snapshot; at: number }>();
 const inflight = new Map<number, Promise<Snapshot>>();
 const lastRequested = new Map<number, number>([[DEFAULT_WINDOW_DAYS, Date.now()]]);
 
+let ghHost = "";
+type NeedsYouListener = (item: GitHubInboxItem, reason: string) => void;
+let needsYouListener: NeedsYouListener | null = null;
+
+function windowKey(host: string, windowDays: number): string {
+  return host ? `${host} ${windowDays}` : String(windowDays);
+}
+
+/** Viewer lookups go to this GitHub host (GH_HOST); empty uses gh's default. A change drops the cache. */
+export function setGitHubHost(host: string): void {
+  if (host === ghHost) return;
+  ghHost = host;
+  snapshots.clear();
+  inflight.clear();
+}
+
+/**
+ * Called when a PR in the default window newly needs the viewer. While set, that window keeps
+ * refreshing with no client asking, so a closed app still gets the notification.
+ */
+export function setNeedsYouListener(listener: NeedsYouListener | null): void {
+  needsYouListener = listener;
+  if (listener && !lastRequested.has(DEFAULT_WINDOW_DAYS)) {
+    lastRequested.set(DEFAULT_WINDOW_DAYS, Date.now());
+  }
+}
+
 /** Single-flight refresh: concurrent callers share one GitHub sweep. */
 function refreshWindow(windowDays: number): Promise<Snapshot> {
   const running = inflight.get(windowDays);
   if (running) return running;
   const started = Date.now();
+  const host = ghHost;
   const promise = fetchSnapshot(windowDays, snapshots.get(windowDays)?.snapshot)
     .then((snapshot) => {
-      snapshots.set(windowDays, { snapshot, at: Date.now() });
+      // A host change while this ran dropped the cache; its answer is for the old host.
+      if (host === ghHost) snapshots.set(windowDays, { snapshot, at: Date.now() });
       console.log(
         `PR Radar: refreshed ${windowDays}d window in ${((Date.now() - started) / 1000).toFixed(1)}s (${snapshot.inboxItems.length} PRs)`,
       );
       return snapshot;
     })
-    .finally(() => inflight.delete(windowDays));
+    .finally(() => {
+      if (inflight.get(windowDays) === promise) inflight.delete(windowDays);
+    });
   inflight.set(windowDays, promise);
   return promise;
 }
@@ -758,7 +819,8 @@ export function startBackgroundRefresh(intervalMs = BACKGROUND_INTERVAL_MS): () 
   const tick = () => {
     const now = Date.now();
     for (const [windowDays, requestedAt] of lastRequested) {
-      if (now - requestedAt > WINDOW_IDLE_MS) {
+      const keepWarm = windowDays === DEFAULT_WINDOW_DAYS && needsYouListener !== null;
+      if (!keepWarm && now - requestedAt > WINDOW_IDLE_MS) {
         lastRequested.delete(windowDays);
         continue;
       }
@@ -804,6 +866,8 @@ export async function resetViewerScopeCache(): Promise<void> {
   inflight.clear();
   lastRequested.clear();
   lastRequested.set(DEFAULT_WINDOW_DAYS, Date.now());
+  ghHost = "";
+  needsYouListener = null;
 }
 
 export async function acknowledgeViewerUpdates({
@@ -811,7 +875,7 @@ export async function acknowledgeViewerUpdates({
 }: z.output<typeof acknowledgeViewerScope.input>): Promise<
   z.input<typeof acknowledgeViewerScope.output>
 > {
-  const key = String(windowDays);
+  const key = windowKey(ghHost, windowDays);
   const acknowledgedAt = new Date().toISOString();
   await updateState((state) => {
     const current = state.windows[key] ?? { items: {}, pendingChanges: {}, acknowledgedAt: null };
