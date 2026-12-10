@@ -1,20 +1,23 @@
 import {
   type PluginPopoverProps,
   type PluginSidebarItemProps,
+  type PluginWorkspaceRowBadgeItemProps,
   usePaseo,
   useRpc,
 } from "@getpaseo/plugin/client";
-import { SidebarRow } from "@getpaseo/plugin/client/ui";
+import { ScrollView, SidebarRow, WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { getWorkspaceBeads } from "../shared/beads";
 import { BEAD_SCREEN_ID, describeReadyBeads } from "./beads-view";
-import { errorMessage, ID_FONT_FAMILY, priorityColor } from "./paseo-beads";
+import { countText, errorMessage, ID_FONT_FAMILY, priorityColor } from "./paseo-beads";
 import { READY_LIST_LIMIT, scanReadyBeads } from "./ready-scan";
 
 /** The scan reads every project's Beads, so it runs rarely in the background and on popover open. */
 const READY_REFRESH_INTERVAL_MS = 120_000;
+/** The largest workspace page the daemon serves. */
+const WORKSPACE_PAGE_SIZE = 200;
 
 function useReadyBeads(hostId: string, refetchOnMount: true | "always") {
   const paseo = usePaseo();
@@ -28,7 +31,10 @@ function useReadyBeads(hostId: string, refetchOnMount: true | "always") {
         signal,
         queryClient,
         loadSnapshot,
-        listWorkspaces: async () => (await paseo.workspaces.list()).entries,
+        listWorkspaces: (cursor) =>
+          paseo.workspaces.list({
+            page: cursor ? { limit: WORKSPACE_PAGE_SIZE, cursor } : { limit: WORKSPACE_PAGE_SIZE },
+          }),
       }),
     staleTime: READY_REFRESH_INTERVAL_MS / 2,
     refetchInterval: READY_REFRESH_INTERVAL_MS,
@@ -58,6 +64,33 @@ export function ReadyBeadsItem({
   );
 }
 
+/** Ready and blocked counts on a sidebar workspace row, from the scan every row shares. */
+export function ReadyBeadsRowBadge({ host, workspaceId }: PluginWorkspaceRowBadgeItemProps) {
+  const counts = useReadyBeads(host.id, true).data?.byWorkspace[workspaceId];
+  if (!counts) return null;
+  return (
+    <>
+      {counts.ready > 0 ? (
+        <WorkspaceRowBadge
+          icon="CircleDot"
+          label={String(counts.ready)}
+          tone="info"
+          accessibilityLabel={countText(counts.ready, "ready bead")}
+        />
+      ) : null}
+      {counts.blocked > 0 ? (
+        <WorkspaceRowBadge
+          icon="Ban"
+          label={String(counts.blocked)}
+          tone="warning"
+          accessibilityLabel={countText(counts.blocked, "blocked bead")}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** Popovers get a raw bounded canvas: the list scrolls and its notes stay pinned below it. */
 function ReadyBeadsPopover({ theme, layout, host, openScreen }: PluginPopoverProps) {
   const styles = useMemo(() => createStyles(theme, layout.compact), [layout.compact, theme]);
   const { data, error } = useReadyBeads(host.id, "always");
@@ -74,64 +107,78 @@ function ReadyBeadsPopover({ theme, layout, host, openScreen }: PluginPopoverPro
   }
 
   const { empty, notices } = describeReadyBeads(data, error ? errorMessage(error) : null);
+  const notes =
+    data.count > READY_LIST_LIMIT
+      ? [`Showing ${READY_LIST_LIMIT} of ${data.count} ready beads.`, ...notices]
+      : notices;
 
   return (
-    <View style={styles.list}>
-      {empty ? <Text style={styles.note}>{empty}</Text> : null}
-      {data.groups.map(({ workspace, beads }) => (
-        <View key={workspace.id} style={styles.group}>
-          <View style={styles.groupHeading}>
-            <Text accessibilityRole="header" style={styles.workspace} numberOfLines={1}>
-              {workspace.name}
-            </Text>
-            <Text style={styles.project} numberOfLines={1}>
-              {workspace.projectDisplayName}
-            </Text>
-          </View>
-          {beads.map((bead) => (
-            <Pressable
-              key={bead.id}
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${bead.id}: ${bead.title}. Priority P${bead.priority}.`}
-              onPress={() =>
-                openScreen({
-                  screenId: BEAD_SCREEN_ID,
-                  params: { workspace: workspace.id, bead: bead.id },
-                })
-              }
-              style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-            >
-              <Text
-                style={[styles.priority, { color: priorityColor(bead.priority, theme.colors) }]}
+    <View style={styles.canvas}>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.list}>
+        {empty ? <Text style={styles.note}>{empty}</Text> : null}
+        {data.groups.map(({ workspace, beads }) => (
+          <View key={workspace.id} style={styles.group}>
+            <View style={styles.groupHeading}>
+              <Text accessibilityRole="header" style={styles.workspace} numberOfLines={1}>
+                {workspace.name}
+              </Text>
+              <Text style={styles.project} numberOfLines={1}>
+                {workspace.projectDisplayName}
+              </Text>
+            </View>
+            {beads.map((bead) => (
+              <Pressable
+                key={bead.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${bead.id}: ${bead.title}. Priority P${bead.priority}.`}
+                onPress={() =>
+                  openScreen({
+                    screenId: BEAD_SCREEN_ID,
+                    params: { workspace: workspace.id, bead: bead.id },
+                  })
+                }
+                style={({ pressed }) => [styles.row, pressed && styles.pressed]}
               >
-                P{bead.priority}
-              </Text>
-              <Text style={styles.id}>{bead.id}</Text>
-              <Text style={styles.title} numberOfLines={1}>
-                {bead.title}
-              </Text>
-            </Pressable>
+                <Text
+                  style={[styles.priority, { color: priorityColor(bead.priority, theme.colors) }]}
+                >
+                  P{bead.priority}
+                </Text>
+                <Text style={styles.id}>{bead.id}</Text>
+                <Text style={styles.title} numberOfLines={1}>
+                  {bead.title}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        ))}
+      </ScrollView>
+      {notes.length > 0 ? (
+        <View style={styles.footer}>
+          {notes.map((note) => (
+            <Text key={note} style={styles.note}>
+              {note}
+            </Text>
           ))}
         </View>
-      ))}
-      {data.count > READY_LIST_LIMIT ? (
-        <Text style={styles.note}>
-          Showing {READY_LIST_LIMIT} of {data.count} ready beads.
-        </Text>
       ) : null}
-      {notices.map((notice) => (
-        <Text key={notice} style={styles.note}>
-          {notice}
-        </Text>
-      ))}
     </View>
   );
 }
 
 function createStyles(theme: PluginPopoverProps["theme"], compact: boolean) {
   return StyleSheet.create({
-    list: { gap: 12 },
-    state: { alignItems: "center", gap: 8, paddingVertical: 12 },
+    canvas: { flex: 1, minHeight: 0 },
+    scroll: { flex: 1 },
+    list: { gap: 12, padding: 12 },
+    state: { alignItems: "center", gap: 8, padding: 16 },
+    footer: {
+      gap: 4,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+    },
     group: { gap: 2 },
     groupHeading: {
       flexDirection: "row",
