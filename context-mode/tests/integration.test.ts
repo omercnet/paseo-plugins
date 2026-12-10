@@ -171,6 +171,29 @@ describe("provider-aware Context Mode activation", () => {
       expect(result.mcpServers).toHaveProperty("context-mode");
     }
   });
+
+  test("waits for a cold Claude Code version before deciding", async () => {
+    const cold = (result: Promise<string | null>, claudeVersionTimeoutMs = 1_000) => ({
+      ...noNative,
+      claudeVersionTimeoutMs,
+      claudeVersion: () => ({ version: undefined, result }),
+    });
+    const request = open("claude");
+
+    expect(
+      await injectContextModeOnOpen(request, settings, launch, cold(Promise.resolve("2.1.300"))),
+    ).toBe(request);
+    const current = await injectContextModeOnOpen(
+      request,
+      settings,
+      launch,
+      cold(Promise.resolve("2.1.400")),
+    );
+    expect(current.mcpServers).toHaveProperty("context-mode");
+    expect(
+      await injectContextModeOnOpen(request, settings, launch, cold(new Promise(() => {}), 10)),
+    ).toBe(request);
+  });
 });
 
 describe("Claude Code version check", () => {
