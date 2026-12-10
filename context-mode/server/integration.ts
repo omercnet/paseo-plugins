@@ -55,6 +55,8 @@ export interface IntegrationDependencies {
   env?: NodeJS.ProcessEnv;
   providers?: ProviderOverrides;
   claudeVersion?: (provider: string) => ClaudeVersionCheck;
+  /** How long an open waits for an unknown Claude Code version before skipping the injection. */
+  claudeVersionTimeoutMs?: number;
 }
 
 export type ProviderOverrides = Readonly<
@@ -126,6 +128,24 @@ export function createClaudeVersionCheck(ttlMs = 5 * 60_000, now = Date.now): Cl
     checks.set(provider, { at: now(), check });
     return check;
   };
+}
+
+const CLAUDE_VERSION_WAIT_MS = 5_000;
+
+/** The version once known, null when Paseo reports none, undefined when it did not arrive in time. */
+async function claudeVersionWithin(
+  check: ClaudeVersionCheck | undefined,
+  timeoutMs: number,
+): Promise<string | null | undefined> {
+  if (!check) return null;
+  if (check.version !== undefined) return check.version;
+  const { promise: timeout, resolve } = Promise.withResolvers<void>();
+  const timer = setTimeout(resolve, timeoutMs);
+  try {
+    return await Promise.race([check.result, timeout.then(() => undefined)]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -501,9 +521,13 @@ export async function injectContextModeOnOpen<T extends OpenRequest>(
   const { platform, env } = resolveProvider(request.provider, dependencies.providers ?? {});
   if (platform === null) return request;
   if (platform === "claude-code") {
-    // Read from the cache only: the open waits on this hook, and an unknown version is let through.
-    const version = dependencies.claudeVersion?.(request.provider).version;
-    if (version && claudeVersionOutdated(version)) return request;
+    // A cold cache must not let an old Claude Code through (Paseo refuses its MCP servers and the
+    // open fails), so wait for the version, briefly. A timeout skips the injection.
+    const version = await claudeVersionWithin(
+      dependencies.claudeVersion?.(request.provider),
+      dependencies.claudeVersionTimeoutMs ?? CLAUDE_VERSION_WAIT_MS,
+    );
+    if (version === undefined || (version && claudeVersionOutdated(version))) return request;
   }
   if (
     settings.preferNativeIntegrations &&

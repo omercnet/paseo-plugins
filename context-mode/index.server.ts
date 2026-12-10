@@ -50,15 +50,20 @@ export default function contribute(server: PluginServerContext) {
     markForLaunchInjection(request),
   );
   const stopOpen = server.addHook("agent.open.before", async ({ request }, { paseo }) => {
-    if (!launchInjectionCandidate(request)) return;
-    const current = await settings.read();
-    if (current.status !== "ready" || !current.values.autoInject) return;
-    const binary = await resolveContextModeBinary(current.values, { paseo });
-    if (binary.state !== "found") return;
-    return injectContextModeOnOpen(request, current.values, binary.launch, {
-      providers: await readProviderOverrides(paseo),
-      claudeVersion: (provider) => claudeVersion(paseo, provider),
-    });
+    // Runs on every open of a marked agent: a failure here must skip the injection, not fail the open.
+    try {
+      if (!launchInjectionCandidate(request)) return;
+      const current = await settings.read();
+      if (current.status !== "ready" || !current.values.autoInject) return;
+      const binary = await resolveContextModeBinary(current.values, { paseo });
+      if (binary.state !== "found") return;
+      return await injectContextModeOnOpen(request, current.values, binary.launch, {
+        providers: await readProviderOverrides(paseo),
+        claudeVersion: (provider) => claudeVersion(paseo, provider),
+      });
+    } catch (error) {
+      console.error("[context-mode] skipped injecting on open:", error);
+    }
   });
   return () => {
     stopOpen();
