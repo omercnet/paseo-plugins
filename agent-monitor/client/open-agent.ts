@@ -26,18 +26,23 @@ export function besideNavigation(
       const workspaceId = options.workspaceOf(input.agentId);
       const local = !input.serverId || input.serverId === options.hostId;
       if (workspaceId && local) {
+        let opened = false;
         try {
-          const layout = options.layoutFor(workspaceId);
-          layout.open(
-            { panelId: "paseo/agent", params: { agentId: input.agentId } },
-            { placement: { type: "beside" } },
-          );
+          options
+            .layoutFor(workspaceId)
+            .open(
+              { panelId: "paseo/agent", params: { agentId: input.agentId } },
+              { placement: { type: "beside" } },
+            );
+          opened = true;
+        } catch {
+          // The layout does not know this workspace yet; open the agent the usual way.
+        }
+        if (opened) {
           if (workspaceId !== options.currentWorkspaceId) {
             navigation.openWorkspace({ workspaceId, serverId: input.serverId });
           }
           return;
-        } catch {
-          // The layout does not know this workspace yet; open the agent the usual way.
         }
       }
       navigation.openAgent(input);

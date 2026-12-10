@@ -83,4 +83,23 @@ describe("watchStalls", () => {
     expect(waiting.send).not.toHaveBeenCalled();
     expect(waiting.refresh).toHaveBeenCalledTimes(3);
   });
+
+  test("drops a check that was still refreshing when the turn ended", async () => {
+    const { hooks, send, refresh, agent, startTurn } = setup();
+    let release: (value: unknown) => void = () => {};
+    refresh.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }) as never,
+    );
+    await startTurn(0);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    await hooks.get("agent.turn.after")?.({ agent });
+    release({
+      agent: { status: "running", updatedAt: new Date(0).toISOString(), pendingPermissions: [] },
+    });
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(send).not.toHaveBeenCalled();
+  });
 });

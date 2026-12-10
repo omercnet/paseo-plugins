@@ -19,9 +19,14 @@ export function watchStalls(
   settings: PluginSettings<typeof monitorSettingsSchema>,
 ): () => void {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  // Bumped whenever a turn ends or a new one starts, so a check already awaiting settings or a
+  // refresh drops its result instead of notifying or re-arming for a turn that is over.
+  const generation = new Map<string, number>();
+  let disposed = false;
   const stop = (agentId: string) => {
     clearTimeout(timers.get(agentId));
     timers.delete(agentId);
+    generation.set(agentId, (generation.get(agentId) ?? 0) + 1);
   };
   const minutesIfOn = async () => {
     const state = await settings.read();
@@ -36,9 +41,10 @@ export function watchStalls(
   };
   const check = async (agent: PluginHookAgent, paseo: Paseo) => {
     timers.delete(agent.id);
+    const turn = generation.get(agent.id);
     const minutes = await minutesIfOn();
     const snapshot = minutes > 0 ? (await paseo.agents.ref(agent.id).refresh())?.agent : null;
-    if (snapshot?.status !== "running") return;
+    if (disposed || generation.get(agent.id) !== turn || snapshot?.status !== "running") return;
     const deadline = stalledAt(snapshot, minutes);
     // A pending permission holds the clock; look again once a full window has passed.
     if (deadline === null) return schedule(agent, paseo, minutes * 60_000);
@@ -58,6 +64,7 @@ export function watchStalls(
   });
   const stopAfter = server.addHook("agent.turn.after", async ({ agent }) => stop(agent.id));
   return () => {
+    disposed = true;
     stopBefore();
     stopAfter();
     for (const agentId of [...timers.keys()]) stop(agentId);

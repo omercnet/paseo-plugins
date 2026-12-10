@@ -49,4 +49,13 @@ describe("besideNavigation", () => {
     }
     expect(refused.base.openAgent).toHaveBeenCalledWith({ agentId: "a1" });
   });
+
+  test("does not reopen the agent when showing its workspace fails", () => {
+    const { base, navigation } = setup();
+    base.openWorkspace.mockImplementation(() => {
+      throw new Error("no workspace");
+    });
+    expect(() => navigation.openAgent({ agentId: "a1" })).toThrow("no workspace");
+    expect(base.openAgent).not.toHaveBeenCalled();
+  });
 });
