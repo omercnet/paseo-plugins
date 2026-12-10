@@ -3,8 +3,18 @@ import {
   usePaseo,
   useTabState,
   useWorkspace,
+  useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
-import { FlatList, Icon, Modal, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import {
+  AgentChat,
+  FlatList,
+  Icon,
+  Modal,
+  ProviderIcon,
+  ScrollView,
+  TextInput,
+  useToast,
+} from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { type ListRenderItemInfo, Pressable, StyleSheet, Text, View } from "react-native";
@@ -21,33 +31,37 @@ import {
   crewCounts,
   crewState,
   type DeliveryChoice,
+  finishedSubagents,
+  focusCrewNodes,
   formatAge,
   isWorking,
   listenToCrewDirectory,
-  type PaseoApi,
-  type PaseoWorkspace,
+  loadCrewData,
+  MAX_PAGES,
+  PAGE_LIMIT,
   parentAgentId,
   sendOptions,
 } from "./crew";
-import { DEFAULT_PANEL_STATE, panelStateSchema } from "./panel-state";
+import { type CrewPanelParams, DEFAULT_PANEL_STATE, panelStateSchema } from "./panel-state";
 
-const PAGE_LIMIT = 200;
-const MAX_PAGES = 10;
 const REFRESH_DEBOUNCE_MS = 500;
 const BACKSTOP_REFRESH_MS = 30_000;
 const CLOCK_INTERVAL_MS = 15_000;
 const QUERY_PERSIST_DELAY_MS = 300;
+/** Panel width from which the chat sits beside the tree instead of under it. */
+const SIDE_BY_SIDE_WIDTH = 720;
 
-type CrewData = {
-  entries: AgentEntry[];
-  workspaceNames: ReadonlyMap<string, string>;
-  truncated: boolean;
-};
+const DELIVERY_OPTIONS: ReadonlyArray<readonly [DeliveryChoice, string]> = [
+  ["steer", "Steer"],
+  ["queue", "Queue"],
+  ["interrupt", "Interrupt"],
+];
 
 type CrewAction =
   | { kind: "send"; agentId: string; text: string; running: boolean; choice: DeliveryChoice }
   | { kind: "detach"; agentId: string }
-  | { kind: "archive"; agentId: string };
+  | { kind: "archive"; agentId: string }
+  | { kind: "archive-finished"; agentIds: string[] };
 
 type PermissionRequest = AgentEntry["agent"]["pendingPermissions"][number];
 
@@ -58,47 +72,10 @@ type PermissionActionInput = {
 };
 
 type PermissionDialogState = { node: CrewNode; request: PermissionRequest } | null;
-type DialogState = { kind: "message" | "detach" | "archive"; node: CrewNode } | null;
-
-async function loadAgents(paseo: PaseoApi): Promise<{ entries: AgentEntry[]; truncated: boolean }> {
-  const entries: AgentEntry[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const result = await paseo.agents.list({
-      filter: { includeBackground: true },
-      sort: [{ key: "updated_at", direction: "desc" }],
-      page: { limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) },
-    });
-    entries.push(...result.entries);
-    cursor = result.pageInfo.hasMore ? (result.pageInfo.nextCursor ?? undefined) : undefined;
-    if (!cursor) return { entries, truncated: false };
-  }
-  return { entries, truncated: true };
-}
-
-async function loadWorkspaces(paseo: PaseoApi): Promise<PaseoWorkspace[]> {
-  const workspaces: PaseoWorkspace[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const result = await paseo.workspaces.list({
-      filter: { includeBackground: true },
-      page: { limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) },
-    });
-    workspaces.push(...result.entries);
-    cursor = result.pageInfo.hasMore ? (result.pageInfo.nextCursor ?? undefined) : undefined;
-    if (!cursor) break;
-  }
-  return workspaces;
-}
-
-async function loadCrewData(paseo: PaseoApi): Promise<CrewData> {
-  const [agents, workspaces] = await Promise.all([loadAgents(paseo), loadWorkspaces(paseo)]);
-  return {
-    entries: agents.entries,
-    truncated: agents.truncated,
-    workspaceNames: new Map(workspaces.map((workspace) => [workspace.id, workspace.name])),
-  };
-}
+type DialogState =
+  | { kind: "message" | "detach" | "archive"; node: CrewNode }
+  | { kind: "archive-finished"; nodes: CrewNode[] }
+  | null;
 
 /** Host-wide crew directory, refreshed by agent and workspace subscriptions plus a slow backstop. */
 export function useCrewDirectory(hostId: string) {
@@ -218,11 +195,15 @@ export function AgentCrew({
   workspaceId,
   navigation,
   tab,
-}: PluginWorkspacePanelProps) {
+  params,
+  onOpenSettings,
+}: PluginWorkspacePanelProps<CrewPanelParams> & { onOpenSettings(): void }) {
   const paseo = usePaseo();
   const toast = useToast();
+  const workspaceLayout = useWorkspaceLayout(workspaceId);
   const workspaceTitle = useWorkspace(workspaceId, ({ name, title }) => title?.trim() || name);
   const { data, error, isPending, isFetching, refetch } = useCrewDirectory(host.id);
+  const { rootAgentId } = params;
 
   const [panelState, setPanelState] = useTabState(tab, panelStateSchema, DEFAULT_PANEL_STATE);
   const { state: selectedState } = panelState;
@@ -231,6 +212,11 @@ export function AgentCrew({
     [panelState.collapsedAgentIds],
   );
   const setSelectedState = (state: CrewState | null) => setPanelState({ ...panelState, state });
+  const selectAgent = (agentId: string | null) =>
+    setPanelState({
+      ...panelState,
+      selectedAgentId: agentId === panelState.selectedAgentId ? null : agentId,
+    });
   // The input edits a local draft; only the settled text is written to the persisted tab state.
   const [query, setQuery] = useState(panelState.query);
   useEffect(() => {
@@ -239,40 +225,40 @@ export function AgentCrew({
     return () => clearTimeout(timer);
   }, [query, panelState, setPanelState]);
   const [now, setNow] = useState(() => Date.now());
+  const [width, setWidth] = useState(0);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [permissionDialog, setPermissionDialog] = useState<PermissionDialogState>(null);
   const [message, setMessage] = useState("");
-  const [delivery, setDelivery] = useState<DeliveryChoice>("interrupt");
+  const [delivery, setDelivery] = useState<DeliveryChoice>("steer");
 
   useEffect(() => {
     const clock = setInterval(() => setNow(Date.now()), CLOCK_INTERVAL_MS);
     return () => clearInterval(clock);
   }, []);
 
-  const allNodes = useMemo(
-    () =>
-      buildCrewForest(data?.entries ?? [], workspaceId, {
-        state: null,
-        query: "",
-        workspaceNames: data?.workspaceNames,
-      }),
-    [data, workspaceId],
-  );
-  const nodes = useMemo(
-    () =>
-      buildCrewForest(data?.entries ?? [], workspaceId, {
-        state: selectedState,
-        query,
-        workspaceNames: data?.workspaceNames,
-      }),
-    [data, query, selectedState, workspaceId],
-  );
+  const allNodes = useMemo(() => {
+    const forest = buildCrewForest(data?.entries ?? [], workspaceId, {
+      state: null,
+      query: "",
+      workspaceNames: data?.workspaceNames,
+    });
+    return rootAgentId ? focusCrewNodes(forest, rootAgentId) : forest;
+  }, [data, rootAgentId, workspaceId]);
+  const nodes = useMemo(() => {
+    const forest = buildCrewForest(data?.entries ?? [], workspaceId, {
+      state: selectedState,
+      query,
+      workspaceNames: data?.workspaceNames,
+    });
+    return rootAgentId ? focusCrewNodes(forest, rootAgentId) : forest;
+  }, [data, query, rootAgentId, selectedState, workspaceId]);
   const visibleNodes = useMemo(
     () => collapseCrewNodes(nodes, collapsedAgentIds),
     [collapsedAgentIds, nodes],
   );
   const counts = useMemo(() => crewCounts(allNodes), [allNodes]);
   const memberNodes = useMemo(() => allNodes.filter(({ member }) => member), [allNodes]);
+  const finishedNodes = useMemo(() => finishedSubagents(allNodes), [allNodes]);
   const crewCount = useMemo(
     () =>
       allNodes.filter(({ depth, descendantCount }) => depth === 0 && descendantCount > 0).length,
@@ -285,9 +271,33 @@ export function AgentCrew({
       ).length,
     [memberNodes, workspaceId],
   );
+  const selectedNode = allNodes.find(({ entry }) => entry.agent.id === panelState.selectedAgentId);
+  const focusTitle = rootAgentId
+    ? `Crew: ${allNodes[0] ? agentTitle(allNodes[0].entry) : "agent"}`
+    : null;
+
+  const attention = counts["needs-input"] + counts.failed;
+  const { setTitle } = tab;
+  useEffect(() => {
+    setTitle(
+      attention > 0
+        ? `${focusTitle ?? "Agent Crew"} (${attention} ${attention === 1 ? "needs" : "need"} you)`
+        : focusTitle,
+    );
+  }, [attention, focusTitle, setTitle]);
 
   const action = useMutation({
     mutationFn: async (input: CrewAction) => {
+      if (input.kind === "archive-finished") {
+        const results = await Promise.allSettled(
+          input.agentIds.map((agentId) => paseo.agents.ref(agentId).archive()),
+        );
+        const failed = results.filter(({ status }) => status === "rejected").length;
+        if (failed > 0) {
+          throw new Error(`${failed} of ${input.agentIds.length} subagents could not be archived`);
+        }
+        return;
+      }
       const handle = paseo.agents.ref(input.agentId);
       if (input.kind === "send") {
         await handle.send(input.text, sendOptions(input.running, input.choice));
@@ -303,10 +313,14 @@ export function AgentCrew({
           ? "Nudge sent"
           : input.choice === "interrupt"
             ? "Agent redirected"
-            : "Message sent";
+            : input.choice === "queue"
+              ? "Message queued"
+              : "Message sent";
         toast.show(sent, { variant: "success" });
       } else if (input.kind === "detach") {
         toast.show("Subagent detached", { variant: "success" });
+      } else if (input.kind === "archive-finished") {
+        toast.show(`Archived ${input.agentIds.length} finished subagents`, { variant: "success" });
       } else {
         toast.show("Subagent archived", { variant: "success" });
       }
@@ -410,6 +424,8 @@ export function AgentCrew({
           borderWidth: StyleSheet.hairlineWidth,
           borderColor: theme.colors.border,
           borderRadius: 8,
+          flexDirection: "row",
+          gap: 4,
           alignItems: "center",
           justifyContent: "center",
           backgroundColor: theme.colors.surface1,
@@ -565,17 +581,89 @@ export function AgentCrew({
           fontWeight: "600",
           fontSize: 13,
         },
+        body: { flex: 1, minHeight: 0 },
+        bodyWide: { flexDirection: "row" },
+        list: { flex: 1 },
+        selectedRow: { backgroundColor: theme.colors.surface2 },
+        providerLine: { flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 },
+        focusBar: {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingHorizontal: 16,
+          paddingVertical: 8,
+          backgroundColor: theme.colors.surface1,
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: theme.colors.border,
+        },
+        focusText: { flex: 1, color: theme.colors.foregroundMuted, fontSize: 12 },
+        linkText: { color: theme.colors.accent, fontSize: 12, fontWeight: "600" },
+        preview: {
+          flex: 1.5,
+          minHeight: 0,
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: theme.colors.border,
+        },
+        previewWide: {
+          borderTopWidth: 0,
+          borderStartWidth: StyleSheet.hairlineWidth,
+          borderStartColor: theme.colors.border,
+        },
+        previewHeader: {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingStart: 14,
+          paddingEnd: 6,
+          paddingVertical: 6,
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: theme.colors.border,
+        },
+        previewTitle: {
+          flex: 1,
+          color: theme.colors.foreground,
+          fontSize: 14,
+          fontWeight: "600",
+        },
+        previewPermission: {
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: 8,
+          padding: 10,
+          backgroundColor: theme.colors.surface1,
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: theme.colors.border,
+        },
+        previewPermissionText: {
+          flex: 1,
+          minWidth: 120,
+          color: theme.colors.statusWarning,
+          fontSize: 12,
+          fontWeight: "600",
+        },
+        chat: { flex: 1, minHeight: 0 },
       }),
     [layout.compact, theme],
   );
-  function openDialog(kind: NonNullable<DialogState>["kind"], node: CrewNode) {
+  function openDialog(kind: "message" | "detach" | "archive", node: CrewNode) {
     setMessage("");
-    setDelivery("interrupt");
+    setDelivery("steer");
     setDialog({ kind, node });
   }
 
   function submitDialog() {
     if (!dialog || action.isPending) return;
+    if (dialog.kind === "archive-finished") {
+      action.mutate({
+        kind: "archive-finished",
+        // Only agents that are still finished: one may have resumed since the dialog opened.
+        agentIds: dialog.nodes
+          .map(({ entry }) => entry.agent.id)
+          .filter((id) => finishedNodes.some(({ entry }) => entry.agent.id === id)),
+      });
+      return;
+    }
     const agent = dialog.node.entry.agent;
     if (dialog.kind === "message") {
       const text = message.trim();
@@ -590,6 +678,14 @@ export function AgentCrew({
       return;
     }
     action.mutate({ kind: dialog.kind, agentId: agent.id });
+  }
+
+  function showWholeWorkspace() {
+    try {
+      workspaceLayout.open({ panelId: "crew" }, { placement: { type: "explorer" } });
+    } catch (openError) {
+      toast.error(openError instanceof Error ? openError.message : "Could not open Agent Crew");
+    }
   }
 
   function toggleCollapsed(agentId: string) {
@@ -647,9 +743,17 @@ export function AgentCrew({
             </Text>
           ) : null}
         </View>
-        <Text style={panelStyles.metadata} numberOfLines={1}>
-          {metadata}
-        </Text>
+        <View style={panelStyles.providerLine}>
+          <ProviderIcon
+            provider={agent.provider}
+            hostId={host.id}
+            size={12}
+            color={theme.colors.foregroundMuted}
+          />
+          <Text style={[panelStyles.metadata, { flexShrink: 1 }]} numberOfLines={1}>
+            {metadata}
+          </Text>
+        </View>
         {agent.lastError ? (
           <Text style={panelStyles.lastError} numberOfLines={1}>
             {agent.lastError}
@@ -658,12 +762,14 @@ export function AgentCrew({
       </>
     );
 
+    const selected = agent.id === panelState.selectedAgentId;
     return (
       <View
         style={[
           panelStyles.row,
           item.depth === 0 && panelStyles.rootRow,
           item.contextOnly && panelStyles.contextRow,
+          selected && panelStyles.selectedRow,
           { paddingLeft: 12 + Math.min(item.depth, 6) * 16 },
         ]}
       >
@@ -678,21 +784,15 @@ export function AgentCrew({
         ) : (
           <View style={panelStyles.collapseSpacer} />
         )}
-        {navigation ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Open ${agentTitle(item.entry)}`}
-            onPress={() => {
-              const target = { agentId: agent.id, serverId: host.id };
-              navigation.openAgent(target);
-            }}
-            style={({ pressed }) => [panelStyles.rowBody, pressed && styles.pressed]}
-          >
-            {rowBody}
-          </Pressable>
-        ) : (
-          <View style={panelStyles.rowBody}>{rowBody}</View>
-        )}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${selected ? "Hide" : "Show"} the chat of ${agentTitle(item.entry)}`}
+          accessibilityState={{ selected }}
+          onPress={() => selectAgent(agent.id)}
+          style={({ pressed }) => [panelStyles.rowBody, pressed && styles.pressed]}
+        >
+          {rowBody}
+        </Pressable>
         <View style={panelStyles.statusColumn}>
           <Text
             style={[
@@ -720,7 +820,7 @@ export function AgentCrew({
                 />
               ) : null}
               <ActionButton
-                accessibilityLabel={`${isWorking(agent) ? "Interrupt and redirect" : "Nudge"} ${agentTitle(item.entry)}`}
+                accessibilityLabel={`${isWorking(agent) ? "Redirect" : "Nudge"} ${agentTitle(item.entry)}`}
                 color={isWorking(agent) ? theme.colors.statusWarning : theme.colors.foregroundMuted}
                 disabled={action.isPending}
                 icon={isWorking(agent) ? "CornerDownRight" : "MessageSquareMore"}
@@ -752,31 +852,39 @@ export function AgentCrew({
   let dialogTitle = "";
   let dialogCopy = "";
   let confirmLabel = "";
-  if (dialog) {
+  if (dialog?.kind === "archive-finished") {
+    const count = dialog.nodes.length;
+    dialogTitle = `Archive ${count} finished ${count === 1 ? "subagent" : "subagents"}?`;
+    dialogCopy =
+      "Archives subagents that are ready, idle, or closed, together with their finished descendants. Agents that are working, need input, or failed stay.";
+    confirmLabel = "Archive all";
+  } else if (dialog) {
     const target = agentTitle(dialog.node.entry);
     if (dialog.kind === "message") {
       const state = crewState(dialog.node.entry.agent);
       const running = isWorking(dialog.node.entry.agent);
-      const steer = running && delivery === "steer";
-      dialogTitle = !running
-        ? `Nudge ${target}`
-        : steer
-          ? `Message ${target}`
-          : `Interrupt and redirect ${target}`;
-      dialogCopy = steer
-        ? "This agent is working. The message is delivered to the running turn if the provider supports steering; otherwise it replaces the turn."
-        : running
-          ? "This agent is working. Sending a message stops its current turn and starts the new direction."
-          : state === "needs-input"
+      if (!running) {
+        dialogTitle = `Nudge ${target}`;
+        dialogCopy =
+          state === "needs-input"
             ? "This agent is waiting for a permission decision. Sending a message dismisses that request and starts the new direction."
             : "Send a concise follow-up with the missing context or next step.";
-      confirmLabel = steer
-        ? "Send (prefer steering)"
-        : running
-          ? "Interrupt & redirect"
-          : state === "needs-input"
-            ? "Dismiss request & nudge"
-            : "Send nudge";
+        confirmLabel = state === "needs-input" ? "Dismiss request & nudge" : "Send nudge";
+      } else if (delivery === "steer") {
+        dialogTitle = `Steer ${target}`;
+        dialogCopy =
+          "This agent is working. The message joins the running turn; a provider that cannot steer holds it until the turn ends.";
+        confirmLabel = "Steer";
+      } else if (delivery === "queue") {
+        dialogTitle = `Queue a message for ${target}`;
+        dialogCopy = "This agent is working. The message is sent when the current turn ends.";
+        confirmLabel = "Queue message";
+      } else {
+        dialogTitle = `Interrupt and redirect ${target}`;
+        dialogCopy =
+          "This agent is working. Sending a message stops its current turn and starts the new direction.";
+        confirmLabel = "Interrupt & redirect";
+      }
     } else if (dialog.kind === "detach") {
       dialogTitle = `Detach ${target}?`;
       dialogCopy =
@@ -799,123 +907,269 @@ export function AgentCrew({
     ? `Permission request from ${agentTitle(permissionDialog.node.entry)}`
     : "Permission request";
 
-  return (
-    <View style={panelStyles.screen}>
-      <View style={panelStyles.header}>
-        <View style={panelStyles.titleRow}>
-          <View style={panelStyles.titleBlock}>
-            <Text style={panelStyles.eyebrow}>Agent Crew</Text>
-            <Text style={panelStyles.title} numberOfLines={1}>
-              {currentWorkspaceTitle}
-            </Text>
-            <Text style={panelStyles.summary}>
-              {memberNodes.length} {memberNodes.length === 1 ? "agent" : "agents"} · {crewCount}{" "}
-              {crewCount === 1 ? "crew" : "crews"}
-              {externalCount > 0 ? ` · ${externalCount} elsewhere` : ""}
-            </Text>
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Refresh Agent Crew"
-            onPress={() => void refetch()}
-            style={({ pressed }) => [panelStyles.refreshButton, pressed && styles.pressed]}
-          >
-            <Icon
-              name="RefreshCw"
-              size={16}
-              color={isFetching ? theme.colors.accent : theme.colors.foregroundMuted}
-            />
-          </Pressable>
-        </View>
-        <View style={panelStyles.toolbar}>
-          <TextInput
-            accessibilityLabel="Filter agents"
-            autoCapitalize="none"
-            autoCorrect={false}
-            onChangeText={setQuery}
-            placeholder="Filter by task, model, workspace"
-            placeholderTextColor={theme.colors.foregroundMuted}
-            value={query}
-            style={panelStyles.search}
-          />
-        </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={panelStyles.chipRail}
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: selectedState === null }}
-            onPress={() => setSelectedState(null)}
-            style={[panelStyles.chip, selectedState === null && panelStyles.chipSelected]}
-          >
-            <Text
-              style={[panelStyles.chipText, selectedState === null && panelStyles.chipTextSelected]}
-            >
-              All {memberNodes.length}
-            </Text>
-          </Pressable>
-          {CREW_STATES.map((state) => (
-            <Pressable
-              key={state}
-              accessibilityRole="button"
-              accessibilityState={{ selected: selectedState === state }}
-              onPress={() => setSelectedState(state)}
-              style={[panelStyles.chip, selectedState === state && panelStyles.chipSelected]}
-            >
-              <View
-                style={[panelStyles.dot, { backgroundColor: stateColor(state, theme.colors) }]}
-              />
-              <Text
-                style={[
-                  panelStyles.chipText,
-                  selectedState === state && panelStyles.chipTextSelected,
-                ]}
-              >
-                {CREW_STATE_LABELS[state]} {counts[state]}
-              </Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      </View>
+  const wide = width >= SIDE_BY_SIDE_WIDTH;
+  // Compact layouts give the chat the whole panel, with a close button back to the tree.
+  const previewOnly = layout.compact && selectedNode !== undefined;
+  const selectedAgent = selectedNode?.entry.agent;
+  const selectedRequests = selectedNode?.member ? (selectedAgent?.pendingPermissions ?? []) : [];
+  const selectedRequest = selectedRequests[0];
+  // FlatList re-renders rows only when this changes; rows read selection, time, and pending state.
+  const rowsKey = [panelState.selectedAgentId, now, action.isPending, permissionAction.isPending];
 
-      {data?.truncated ? (
-        <Text style={panelStyles.truncated}>
-          Showing the first {PAGE_LIMIT * MAX_PAGES} daemon agents. Some agents in this workspace or
-          their crew may be missing.
-        </Text>
-      ) : null}
-      {error ? (
-        <Text style={panelStyles.error}>
-          {error instanceof Error ? error.message : "Could not load agents"}
-        </Text>
-      ) : null}
-      <FlatList
-        data={visibleNodes}
-        keyExtractor={(node) => node.entry.agent.id}
-        renderItem={renderRow}
-        keyboardShouldPersistTaps="handled"
-        ListEmptyComponent={
-          <View style={panelStyles.empty}>
-            <Icon name="Network" size={24} color={theme.colors.foregroundMuted} />
-            <Text style={panelStyles.emptyTitle}>
-              {isPending
-                ? "Loading crew"
-                : memberNodes.length === 0
-                  ? "No agents yet"
-                  : "No matches"}
-            </Text>
-            <Text style={panelStyles.emptyBody}>
-              {isPending
-                ? "Reading this workspace’s agents."
-                : memberNodes.length === 0
-                  ? "Start an agent or ask one to delegate. Crews will appear here."
-                  : "Change the status filter or search text."}
-            </Text>
+  return (
+    <View style={panelStyles.screen} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+      {previewOnly ? null : (
+        <>
+          <View style={panelStyles.header}>
+            <View style={panelStyles.titleRow}>
+              <View style={panelStyles.titleBlock}>
+                <Text style={panelStyles.eyebrow}>Agent Crew</Text>
+                <Text style={panelStyles.title} numberOfLines={1}>
+                  {currentWorkspaceTitle}
+                </Text>
+                <Text style={panelStyles.summary}>
+                  {memberNodes.length} {memberNodes.length === 1 ? "agent" : "agents"} · {crewCount}{" "}
+                  {crewCount === 1 ? "crew" : "crews"}
+                  {externalCount > 0 ? ` · ${externalCount} elsewhere` : ""}
+                </Text>
+              </View>
+              {finishedNodes.length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Archive ${finishedNodes.length} finished subagents`}
+                  disabled={action.isPending}
+                  onPress={() => setDialog({ kind: "archive-finished", nodes: finishedNodes })}
+                  style={({ pressed }) => [panelStyles.refreshButton, pressed && styles.pressed]}
+                >
+                  <Icon name="Archive" size={16} color={theme.colors.foregroundMuted} />
+                  <Text style={panelStyles.summary}>{finishedNodes.length}</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Agent Crew settings"
+                onPress={onOpenSettings}
+                style={({ pressed }) => [panelStyles.refreshButton, pressed && styles.pressed]}
+              >
+                <Icon name="Settings" size={16} color={theme.colors.foregroundMuted} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Refresh Agent Crew"
+                onPress={() => void refetch()}
+                style={({ pressed }) => [panelStyles.refreshButton, pressed && styles.pressed]}
+              >
+                <Icon
+                  name="RefreshCw"
+                  size={16}
+                  color={isFetching ? theme.colors.accent : theme.colors.foregroundMuted}
+                />
+              </Pressable>
+            </View>
+            <View style={panelStyles.toolbar}>
+              <TextInput
+                accessibilityLabel="Filter agents"
+                autoCapitalize="none"
+                autoCorrect={false}
+                onChangeText={setQuery}
+                placeholder="Filter by task, model, workspace"
+                placeholderTextColor={theme.colors.foregroundMuted}
+                value={query}
+                style={panelStyles.search}
+              />
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={panelStyles.chipRail}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: selectedState === null }}
+                onPress={() => setSelectedState(null)}
+                style={[panelStyles.chip, selectedState === null && panelStyles.chipSelected]}
+              >
+                <Text
+                  style={[
+                    panelStyles.chipText,
+                    selectedState === null && panelStyles.chipTextSelected,
+                  ]}
+                >
+                  All {memberNodes.length}
+                </Text>
+              </Pressable>
+              {CREW_STATES.map((state) => (
+                <Pressable
+                  key={state}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: selectedState === state }}
+                  onPress={() => setSelectedState(state)}
+                  style={[panelStyles.chip, selectedState === state && panelStyles.chipSelected]}
+                >
+                  <View
+                    style={[panelStyles.dot, { backgroundColor: stateColor(state, theme.colors) }]}
+                  />
+                  <Text
+                    style={[
+                      panelStyles.chipText,
+                      selectedState === state && panelStyles.chipTextSelected,
+                    ]}
+                  >
+                    {CREW_STATE_LABELS[state]} {counts[state]}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
           </View>
-        }
-      />
+
+          {rootAgentId ? (
+            <View style={panelStyles.focusBar}>
+              <Icon name="Crosshair" size={14} color={theme.colors.foregroundMuted} />
+              <Text style={panelStyles.focusText} numberOfLines={1}>
+                {allNodes[0]
+                  ? `Only the crew of ${agentTitle(allNodes[0].entry)}`
+                  : "This agent is not in this workspace's crew."}
+              </Text>
+              <Pressable accessibilityRole="button" onPress={showWholeWorkspace}>
+                <Text style={panelStyles.linkText}>Show all</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {data?.truncated ? (
+            <Text style={panelStyles.truncated}>
+              Showing the first {PAGE_LIMIT * MAX_PAGES} daemon agents. Some agents in this
+              workspace or their crew may be missing.
+            </Text>
+          ) : null}
+          {error ? (
+            <Text style={panelStyles.error}>
+              {error instanceof Error ? error.message : "Could not load agents"}
+            </Text>
+          ) : null}
+        </>
+      )}
+      <View style={[panelStyles.body, wide && panelStyles.bodyWide]}>
+        {previewOnly ? null : (
+          <FlatList
+            style={panelStyles.list}
+            data={visibleNodes}
+            extraData={rowsKey.join("|")}
+            keyExtractor={(node) => node.entry.agent.id}
+            renderItem={renderRow}
+            keyboardShouldPersistTaps="handled"
+            ListEmptyComponent={
+              <View style={panelStyles.empty}>
+                <Icon name="Network" size={24} color={theme.colors.foregroundMuted} />
+                <Text style={panelStyles.emptyTitle}>
+                  {isPending
+                    ? "Loading crew"
+                    : memberNodes.length === 0
+                      ? "No agents yet"
+                      : "No matches"}
+                </Text>
+                <Text style={panelStyles.emptyBody}>
+                  {isPending
+                    ? "Reading this workspace’s agents."
+                    : memberNodes.length === 0
+                      ? "Start an agent or ask one to delegate. Crews will appear here."
+                      : "Change the status filter or search text."}
+                </Text>
+              </View>
+            }
+          />
+        )}
+        {selectedNode && selectedAgent ? (
+          <View
+            style={[
+              panelStyles.preview,
+              wide && panelStyles.previewWide,
+              previewOnly && { borderTopWidth: 0 },
+            ]}
+          >
+            <View style={panelStyles.previewHeader}>
+              <View
+                style={[
+                  panelStyles.dot,
+                  { backgroundColor: stateColor(crewState(selectedAgent), theme.colors) },
+                ]}
+              />
+              <Text style={panelStyles.previewTitle} numberOfLines={1}>
+                {agentTitle(selectedNode.entry)}
+              </Text>
+              {navigation ? (
+                <ActionButton
+                  accessibilityLabel={`Open ${agentTitle(selectedNode.entry)} in a tab`}
+                  color={theme.colors.foregroundMuted}
+                  icon="ExternalLink"
+                  onPress={() =>
+                    navigation.openAgent({ agentId: selectedAgent.id, serverId: host.id })
+                  }
+                />
+              ) : null}
+              <ActionButton
+                accessibilityLabel="Close the chat"
+                color={theme.colors.foregroundMuted}
+                icon="X"
+                onPress={() => selectAgent(null)}
+              />
+            </View>
+            {selectedRequest ? (
+              <View style={panelStyles.previewPermission}>
+                <Text style={panelStyles.previewPermissionText} numberOfLines={2}>
+                  {permissionRequestText(selectedRequest)}
+                  {selectedRequests.length > 1 ? ` (+${selectedRequests.length - 1} more)` : ""}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => openPermissionDialog(selectedNode, selectedRequest)}
+                  style={({ pressed }) => [panelStyles.permissionButton, pressed && styles.pressed]}
+                >
+                  <Text style={panelStyles.permissionButtonText}>Details</Text>
+                </Pressable>
+                {(["deny", "allow"] as const).map((behavior) => (
+                  <Pressable
+                    key={behavior}
+                    accessibilityRole="button"
+                    disabled={permissionAction.isPending}
+                    onPress={() =>
+                      permissionAction.mutate({
+                        agentId: selectedAgent.id,
+                        request: selectedRequest,
+                        behavior,
+                      })
+                    }
+                    style={({ pressed }) => [
+                      panelStyles.permissionButton,
+                      behavior === "allow"
+                        ? panelStyles.permissionPrimary
+                        : panelStyles.permissionDeny,
+                      pressed && styles.pressed,
+                      permissionAction.isPending && styles.disabled,
+                    ]}
+                  >
+                    <Text
+                      style={
+                        behavior === "allow"
+                          ? panelStyles.permissionPrimaryText
+                          : panelStyles.permissionDenyText
+                      }
+                    >
+                      {behavior === "allow" ? "Allow" : "Deny"}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+            <View style={panelStyles.chat}>
+              <AgentChat
+                agentId={selectedAgent.id}
+                hostId={host.id}
+                composer={{ controls: "none" }}
+              />
+            </View>
+          </View>
+        ) : null}
+      </View>
 
       <Modal
         title={dialogTitle}
@@ -938,7 +1192,9 @@ export function AgentCrew({
               }
               size={18}
               color={
-                dialog.kind === "archive" ? theme.colors.statusDanger : theme.colors.foreground
+                dialog.kind === "message" || dialog.kind === "detach"
+                  ? theme.colors.foreground
+                  : theme.colors.statusDanger
               }
             />
           ) : undefined
@@ -949,12 +1205,7 @@ export function AgentCrew({
             <Text style={panelStyles.modalCopy}>{dialogCopy}</Text>
             {dialog?.kind === "message" && isWorking(dialog.node.entry.agent) ? (
               <View style={panelStyles.deliveryRow}>
-                {(
-                  [
-                    ["interrupt", "Interrupt"],
-                    ["steer", "Prefer steering"],
-                  ] as const
-                ).map(([value, label]) => (
+                {DELIVERY_OPTIONS.map(([value, label]) => (
                   <Pressable
                     key={value}
                     accessibilityRole="button"
@@ -1007,7 +1258,7 @@ export function AgentCrew({
                 onPress={submitDialog}
                 style={({ pressed }) => [
                   panelStyles.primaryButton,
-                  dialog?.kind === "archive" && panelStyles.dangerButton,
+                  dialog?.kind.startsWith("archive") && panelStyles.dangerButton,
                   pressed && styles.pressed,
                   (action.isPending || (dialog?.kind === "message" && !message.trim())) &&
                     styles.disabled,

@@ -1,6 +1,13 @@
-import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
+import type {
+  PluginClientContext,
+  PluginSurfaceProps,
+  PluginWorkspacePanelProps,
+} from "@getpaseo/plugin/client";
+import { addCrewActions } from "./client/actions";
 import { createAutoOpenManager } from "./client/auto-open";
+import { createCrewFooter } from "./client/chat-footer";
 import { AgentCrew } from "./client/main";
+import { type CrewPanelParams, crewPanelParams } from "./client/panel-state";
 import { AgentCrewSettingsScreen } from "./client/settings-screen";
 import { createActiveCrewsItem } from "./client/sidebar";
 import { agentCrewSettings } from "./shared/settings";
@@ -10,6 +17,12 @@ export default function contribute(client: PluginClientContext) {
 
   function SettingsSurface(props: PluginSurfaceProps) {
     return <AgentCrewSettingsScreen {...props} onAutoOpenChange={autoOpen.setEnabled} />;
+  }
+
+  function CrewPanel(props: PluginWorkspacePanelProps<CrewPanelParams>) {
+    return (
+      <AgentCrew {...props} onOpenSettings={() => client.openSettings(agentCrewSettings.id)} />
+    );
   }
 
   const removeSettings = client.addSettingsScreen({
@@ -23,17 +36,15 @@ export default function contribute(client: PluginClientContext) {
     title: "Agent Crew",
     icon: "Network",
     locations: ["explorer"],
-    Component: AgentCrew,
+    minWidth: 360,
+    params: crewPanelParams,
+    identity: ({ rootAgentId }) => rootAgentId ?? "",
+    Component: CrewPanel,
   });
-  const removeOpenCrew = client.addCommandCenterItem({
-    id: "open-crew",
-    title: "Open Agent Crew",
-    icon: "Network",
-    keywords: ["agents", "subagents", "orchestration", "delegation", "workers", "workspace"],
-    context: "workspace",
-    onSelect({ openPanel }) {
-      openPanel("crew", { location: "explorer" });
-    },
+  const removeActions = addCrewActions(client);
+  const removeFooter = client.addChatFooterItem({
+    id: "crew-summary",
+    Component: createCrewFooter(client),
   });
   const removeActiveCrews = client.addSidebarHeaderItem({
     id: "active-crews",
@@ -43,7 +54,8 @@ export default function contribute(client: PluginClientContext) {
 
   return () => {
     removeActiveCrews();
-    removeOpenCrew();
+    removeFooter();
+    removeActions();
     removeWorkspacePanel();
     removeSettings();
     autoOpen.dispose();
