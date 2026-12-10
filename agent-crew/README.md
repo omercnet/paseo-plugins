@@ -74,10 +74,10 @@ Each row exposes the operations available through the public Paseo SDK:
   behavior before the action runs.
 - **Archive finished** (header, shown with a count when there is something to archive) archives
   every subagent that is Ready, Idle, or Closed and whose whole branch is too. Root agents and
-  branches with a working, waiting, or failed member stay.
-- **Permission allow / deny** answers the first pending request with `request.id`, from the bar
-  above the selected agent's chat or from the request details modal. No automatic approval policy
-  runs.
+  branches with a working, waiting, or failed member, or with a hidden background helper, stay.
+- **Permission allow / deny** answers the first pending request with `request.id`. Deny in the bar
+  above the selected agent's chat answers at once; Allow opens the request details modal (input
+  and detail), where Allow or Deny decides. No automatic approval policy runs.
 - **Settings** (gear in the header) opens the Agent Crew settings.
 
 Every other mutating control uses a confirmation dialog. Successful actions show a toast; SDK

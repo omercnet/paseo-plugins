@@ -139,6 +139,8 @@ export interface CrewNode {
   descendantCount: number;
   contextOnly: boolean;
   member: boolean;
+  /** True when a hidden background helper sits anywhere below this agent. */
+  hasHiddenDescendants: boolean;
 }
 
 export interface CrewTreeOptions {
@@ -269,6 +271,19 @@ export function buildCrewForest(
       )
       .map((entry) => [entry.agent.id, entry]),
   );
+  // Archiving an agent takes its background helpers with it, so remember which agents have any.
+  const agentsWithHiddenDescendants = new Set<string>();
+  const allById = new Map(entries.map((entry) => [entry.agent.id, entry]));
+  for (const entry of entries) {
+    if (entry.agent.archivedAt || !("background" in entry.agent && entry.agent.background))
+      continue;
+    let parent = parentAgentId(entry.agent);
+    while (parent && !agentsWithHiddenDescendants.has(parent)) {
+      agentsWithHiddenDescendants.add(parent);
+      const next = allById.get(parent);
+      parent = next ? parentAgentId(next.agent) : null;
+    }
+  }
   const childrenByParent = new Map<string, AgentEntry[]>();
   for (const entry of entriesById.values()) {
     const parentId = parentAgentId(entry.agent);
@@ -352,6 +367,7 @@ export function buildCrewForest(
         depth,
         descendantCount: countDescendants(entry.agent.id),
         contextOnly: !selfMatches,
+        hasHiddenDescendants: agentsWithHiddenDescendants.has(entry.agent.id),
         member,
       },
       ...descendants,
@@ -405,6 +421,14 @@ export function focusCrewNodes(nodes: readonly CrewNode[], rootAgentId: string):
 const FINISHED_STATES: Partial<Record<CrewState, true>> = { ready: true, idle: true, closed: true };
 
 /**
+ * What a press on the chat's permission bar does. Allow opens the full request first so a tool
+ * call is never approved from its title alone; Deny answers at once.
+ */
+export function permissionBarPress(behavior: "allow" | "deny"): "review" | "deny" {
+  return behavior === "allow" ? "review" : "deny";
+}
+
+/**
  * Finished subagents to archive in one go. A pick's whole branch must be finished, since archiving
  * takes same-workspace descendants with it, and nothing under a pick is picked again.
  */
@@ -415,9 +439,14 @@ export function finishedSubagents(nodes: readonly CrewNode[]): CrewNode[] {
     if (!node?.member || !parentAgentId(node.entry.agent)) continue;
     let end = index + 1;
     while (end < nodes.length && (nodes[end]?.depth ?? 0) > node.depth) end += 1;
+    // A hidden background helper under the branch would be archived too but is never listed.
     const finished = nodes
       .slice(index, end)
-      .every((item) => !item.member || FINISHED_STATES[crewState(item.entry.agent)]);
+      .every(
+        (item) =>
+          !item.member ||
+          (FINISHED_STATES[crewState(item.entry.agent)] && !item.hasHiddenDescendants),
+      );
     if (!finished) continue;
     picked.push(node);
     index = end - 1;
