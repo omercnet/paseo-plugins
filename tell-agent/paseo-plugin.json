@@ -3,7 +3,7 @@
   "description": "Send messages to agents in other workspaces on the same Paseo host.",
   "icon": "icon.png",
   "requirements": {
-    "paseo": ">=0.20.0",
-    "app": ">=0.20.0"
+    "paseo": ">=0.20.3",
+    "app": ">=0.20.3"
   }
 }
