@@ -1,6 +1,6 @@
 # Top
 
-A Paseo plugin that shows CPU, memory, disk and disk I/O of a host in the sidebar footer, and which agent sessions are responsible. See [OVERVIEW.md](OVERVIEW.md) for behavior.
+A Paseo plugin that shows CPU, memory, disk and disk I/O of a host in the sidebar footer, and which agent sessions are responsible, with a notification when one turns heavy. Requires Paseo >=0.20.3. See [OVERVIEW.md](OVERVIEW.md) for behavior.
 
 ## Screenshots
 
@@ -24,10 +24,13 @@ Verify against an isolated daemon, never the default one:
 ## Layout
 
 - `shared/usage.ts`: the `top.usage` RPC contract and history constants.
+- `shared/settings.ts`: the host settings document (heavy rule, notifications, list length).
+- `shared/format.ts`: number and name formatting used by both runtimes.
 - `server/usage.ts`: CPU, memory, disk and I/O readers, and the sampler with its history ring.
-- `server/processes.ts`: `/proc` scan, attribution of processes to agent sessions, and the session tracker.
+- `server/processes.ts`: `/proc` scan, attribution of processes to agent sessions, the session tracker, and the heavy rule.
 - `server/platform.ts`: the macOS (`ps`) and Windows (PowerShell, PEB environment read) process listers.
-- `server/names.ts`: joins agent and workspace names onto sessions.
-- `index.server.ts`: wires the sampler to the RPC.
-- `client/`, `index.client.tsx`: footer row, Top screen, dials and session list.
+- `server/names.ts`: joins agent, workspace and provider names onto sessions, and caps the list.
+- `server/heavy.ts`: picks sessions that just turned heavy and builds their notification.
+- `index.server.ts`: wires settings, the sampler, the RPC and the heavy-session notifications.
+- `client/`, `index.client.tsx`: footer row and its popover, Top screen and workspace panel, chat footer line, settings screen, dials and session list.
 - `tests/`: unit tests; Linux process tests run against a fake `/proc` tree. `npm run test:platform` also runs on macOS and Windows runners in CI, including a live process tree.

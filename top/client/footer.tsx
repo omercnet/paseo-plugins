@@ -1,7 +1,9 @@
 import type { PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
-import { formatPercent, formatRate, type Level, levelColor, loadLevel } from "./format";
+import { formatPercent, formatRate } from "../shared/format";
+import { type Level, levelColor, loadLevel } from "./format";
+import { TopPopover } from "./popover";
 import { SCREEN_ID, useUsage } from "./usage";
 
 const LEVEL_NAME: Record<Level, string> = { ok: "", warn: ", high", hot: ", critical" };
@@ -11,7 +13,7 @@ function metricLabel(name: string, text: string, level: Level): string {
   return text === "--" ? `${name} unavailable` : `${name} ${text}${LEVEL_NAME[level]}`;
 }
 
-export function TopFooter({ theme, host, currentScreen, openScreen }: PluginSidebarItemProps) {
+export function TopFooter({ theme, host, currentScreen, openPopover }: PluginSidebarItemProps) {
   const usage = useUsage(host.id);
   const heavy = usage.data?.sessions?.filter((session) => session.heavy).length ?? 0;
   const metrics =
@@ -28,7 +30,7 @@ export function TopFooter({ theme, host, currentScreen, openScreen }: PluginSide
       icon="Activity"
       label={host.label}
       active={currentScreen?.screenId === SCREEN_ID}
-      onPress={() => openScreen({ screenId: SCREEN_ID })}
+      onPress={() => openPopover(TopPopover)}
       trailing={
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {usage.isError && (

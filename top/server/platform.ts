@@ -229,14 +229,10 @@ export async function readWindowsProcs(
 }
 
 /**
- * The process lister for this platform. A scan that fails rejects, or returns null. Set
- * `PASEO_TOP_SESSIONS=off` to not list processes at all, which turns per-session load off.
+ * The process lister for this platform. A scan that fails rejects, or returns null. The session
+ * list setting turns scanning off without calling it.
  */
-export function defaultScan(
-  platform: NodeJS.Platform = process.platform,
-  env: NodeJS.ProcessEnv = process.env,
-): Scan {
-  if (env.PASEO_TOP_SESSIONS === "off") return () => null;
+export function defaultScan(platform: NodeJS.Platform = process.platform): Scan {
   if (platform === "darwin") return () => readPsProcs();
   if (platform === "win32") return () => readWindowsProcs();
   return () => {

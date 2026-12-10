@@ -1,15 +1,21 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import type {
+  PluginHostNavigationActions,
+  PluginHostProps,
+  PluginScreenProps,
+  PluginWorkspacePanelProps,
+} from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
+import { formatPercent, formatRate } from "../shared/format";
 import { HISTORY_EVERY_MS, HISTORY_LENGTH, type Sample } from "../shared/usage";
-import { formatPercent, formatRate, zoneColor } from "./format";
+import { zoneColor } from "./format";
 import { Dial, Sparkline } from "./gauge";
-import { Sessions } from "./sessions";
-import { useUsage } from "./usage";
+import { type SessionSort, Sessions, toSessionSort } from "./sessions";
+import { SCREEN_ID, useUsage } from "./usage";
 
-const DIALS = [
+export const DIALS = [
   { label: "CPU", icon: "Cpu", pick: (usage: Sample) => usage.cpu },
   { label: "MEMORY", icon: "MemoryStick", pick: (usage: Sample) => usage.memory },
   { label: "DISK", icon: "HardDrive", pick: (usage: Sample) => usage.disk },
@@ -42,8 +48,39 @@ function Card({
   );
 }
 
-/** The screen header carries Paseo's host picker; the footer follows the host picked here. */
-export function TopScreen({ theme, layout, host, navigation }: PluginScreenProps) {
+export interface TopViewProps extends PluginHostProps {
+  navigation?: PluginHostNavigationActions;
+  sort: SessionSort;
+  onSort(sort: SessionSort): void;
+}
+
+/** The sort rides in the screen's params, so a reload or link keeps it. */
+export function TopScreen({ params, openScreen, ...props }: PluginScreenProps) {
+  return (
+    <TopView
+      {...props}
+      sort={toSessionSort(params.sort)}
+      onSort={(sort) => openScreen({ screenId: SCREEN_ID, params: { sort } })}
+    />
+  );
+}
+
+/** Beside the chat, often in a narrow Explorer column, so it uses the compact dials. */
+export function TopPanel({ theme, host, layout, navigation, tab }: PluginWorkspacePanelProps) {
+  return (
+    <TopView
+      theme={theme}
+      host={host}
+      layout={{ ...layout, compact: true }}
+      navigation={navigation}
+      sort={toSessionSort(tab.state)}
+      onSort={tab.setState}
+    />
+  );
+}
+
+/** Dials, their history and the session list of one host, for both the screen and the panel. */
+export function TopView({ theme, layout, host, navigation, sort, onSort }: TopViewProps) {
   const usage = useUsage(host.id);
   const history = usage.data?.history ?? [];
   const dial = layout.compact ? 156 : 200;
@@ -158,6 +195,8 @@ export function TopScreen({ theme, layout, host, navigation }: PluginScreenProps
           sessions={usage.data.sessions}
           other={usage.data.other}
           onOpenAgent={navigation ? (agentId) => navigation.openAgent({ agentId }) : undefined}
+          sort={sort}
+          onSort={onSort}
         />
       )}
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>

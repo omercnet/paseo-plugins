@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatBytes, formatCores, formatPercent, formatRate, loadLevel } from "../client/format";
+import { loadLevel } from "../client/format";
 import { bytesPerSecond, cpuPercent, startSampler } from "../server/usage";
+import { formatBytes, formatCores, formatPercent, formatRate } from "../shared/format";
 import { getUsage, HISTORY_EVERY_MS, HISTORY_LENGTH } from "../shared/usage";
 
 afterEach(() => vi.useRealTimers());

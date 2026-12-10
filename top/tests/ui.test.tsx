@@ -1,9 +1,15 @@
-import type { PluginScreenProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import type {
+  PluginChatFooterItemProps,
+  PluginScreenProps,
+  PluginSidebarItemProps,
+} from "@getpaseo/plugin/client";
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentLoad } from "../client/chat-footer";
 import { TopFooter } from "../client/footer";
 import { Dial, Sparkline } from "../client/gauge";
-import { TopScreen } from "../client/screen";
+import { TopPopover } from "../client/popover";
+import { TopScreen, TopView, type TopViewProps } from "../client/screen";
 import { Sessions } from "../client/sessions";
 import { useUsage } from "../client/usage";
 import type { Session } from "../shared/usage";
@@ -14,7 +20,12 @@ vi.mock("react-native", () => ({
   ScrollView: "ScrollView",
   Pressable: "Pressable",
 }));
-vi.mock("@getpaseo/plugin/client/ui", () => ({ Icon: "Icon", SidebarRow: "SidebarRow" }));
+vi.mock("@getpaseo/plugin/client/ui", () => ({
+  Icon: "Icon",
+  ProviderIcon: "ProviderIcon",
+  ScrollView: "ScrollView",
+  SidebarRow: "SidebarRow",
+}));
 vi.mock("../client/gauge", () => ({ Dial: () => null, Sparkline: () => null }));
 vi.mock("../client/usage", () => ({ SCREEN_ID: "usage", useUsage: vi.fn() }));
 
@@ -60,11 +71,13 @@ const session = (over: Partial<Session> = {}): Session => ({
   agentId: "5daca96a-8cc2-44fc",
   title: null,
   workspace: null,
+  provider: null,
   cores: 0.2,
   rss: 1024 ** 2,
   command: "node",
   processes: 1,
   heavy: false,
+  history: [],
   ...over,
 });
 
@@ -90,17 +103,19 @@ const footer = (over: Partial<PluginSidebarItemProps> = {}) =>
     host: { id: "a", label: "Box A" },
     currentScreen: null,
     openScreen: vi.fn(),
+    openPopover: vi.fn(),
     ...over,
   } as unknown as PluginSidebarItemProps);
 
-const screen = (over: Partial<PluginScreenProps> = {}) =>
-  TopScreen({
+const screen = (over: object = {}) =>
+  TopView({
     theme,
     layout: { compact: false, platform: "web" },
     host: { id: "a", label: "Box A" },
-    params: {},
+    sort: "cpu",
+    onSort: vi.fn(),
     ...over,
-  } as unknown as PluginScreenProps);
+  } as unknown as TopViewProps);
 
 beforeEach(() => vi.mocked(useUsage).mockReset());
 
@@ -184,16 +199,69 @@ describe("sidebar footer", () => {
     }
   });
 
-  it("follows the host it is given and opens the Top screen when pressed", () => {
+  it("follows the host it is given and opens the Top popover when pressed", () => {
     mockUsage(usage());
-    const openScreen = vi.fn();
-    const row = footer({ host: { id: "b", label: "Box B" }, openScreen });
+    const openPopover = vi.fn();
+    const row = footer({ host: { id: "b", label: "Box B" }, openPopover });
     expect(useUsage).toHaveBeenLastCalledWith("b");
     expect(row.props.label).toBe("Box B");
     expect(row.props.active).toBe(false);
     (row.props.onPress as () => void)();
-    expect(openScreen).toHaveBeenCalledWith({ screenId: "usage" });
+    expect(openPopover).toHaveBeenCalledWith(TopPopover);
     expect(footer({ currentScreen: { screenId: "usage" } } as never).props.active).toBe(true);
+  });
+});
+
+describe("footer popover", () => {
+  const popover = (openScreen = vi.fn()) =>
+    TopPopover({
+      theme,
+      host: { id: "a", label: "Box A" },
+      layout: { compact: false, platform: "web" },
+      close: vi.fn(),
+      openScreen,
+    } as never);
+
+  it("shows the three dials and only the three busiest sessions", () => {
+    const ids = ["s1", "s2", "s3", "s4"];
+    mockUsage(usage({ sessions: ids.map((agentId) => session({ agentId })) }));
+    const found = elements(popover());
+    expect(found.filter((el) => el.type === Dial).map((el) => el.props.label)).toEqual([
+      "CPU",
+      "MEMORY",
+      "DISK",
+    ]);
+    const list = found.find((el) => el.type === Sessions);
+    expect((list?.props.sessions as Session[]).map((s) => s.agentId)).toEqual(ids.slice(0, 3));
+  });
+
+  it("opens the Top screen", () => {
+    mockUsage(usage());
+    const openScreen = vi.fn();
+    const link = elements(popover(openScreen)).find(
+      (el) => el.type === "Pressable" && leafText(el) === "Open Top",
+    );
+    (link?.props.onPress as () => void)();
+    expect(openScreen).toHaveBeenCalledWith({ screenId: "usage" });
+  });
+});
+
+describe("chat footer", () => {
+  const item = (agentId: string) =>
+    AgentLoad({
+      theme,
+      host: { id: "a", label: "Box A" },
+      layout: { compact: false, platform: "web" },
+      agentId,
+      openScreen: vi.fn(),
+    } as unknown as PluginChatFooterItemProps);
+
+  it("shows this agent's load, and nothing for an agent that is not listed", () => {
+    mockUsage(usage({ sessions: [session({ agentId: "a1", cores: 1.5, command: "cargo" })] }));
+    expect(leafText(item("a1"))).toBe("1.5 cores · 1.0M · cargo");
+    expect(item("a2")).toBeNull();
+    mockUsage(usage({ sessions: null }));
+    expect(item("a1")).toBeNull();
   });
 });
 
@@ -294,6 +362,20 @@ describe("Top screen", () => {
     open?.("a1");
     expect(openAgent).toHaveBeenCalledWith({ agentId: "a1" });
   });
+
+  it("keeps the session sort in the screen's params", () => {
+    const openScreen = vi.fn();
+    const view = TopScreen({
+      theme,
+      layout: { compact: false, platform: "web" },
+      host: { id: "a", label: "Box A" },
+      params: { sort: "memory" },
+      openScreen,
+    } as unknown as PluginScreenProps);
+    expect(view.props.sort).toBe("memory");
+    (view.props.onSort as (sort: string) => void)("cpu");
+    expect(openScreen).toHaveBeenCalledWith({ screenId: "usage", params: { sort: "cpu" } });
+  });
 });
 
 describe("sessions list", () => {
@@ -368,5 +450,25 @@ describe("sessions list", () => {
 
     const inert = elements(sessions([session()])).find((el) => el.type === "Pressable");
     expect(inert?.props.disabled).toBe(true);
+  });
+
+  it("orders by memory when asked, and offers the sort only where it can be changed", () => {
+    const list = [session({ agentId: "small", rss: 1 }), session({ agentId: "big", rss: 9 })];
+    const onSort = vi.fn();
+    const other = { cores: 0, rss: 0 };
+    const tree = Sessions({ theme, sessions: list, other, sort: "memory", onSort });
+    const rows = elements(tree).filter((el) => el.type === "Pressable" && el.props.disabled);
+    expect(rows.map((row) => row.key)).toEqual(["big", "small"]);
+    const sortLabel = (el: El) => el.props.accessibilityLabel === "Sort by CPU";
+    (elements(tree).find(sortLabel)?.props.onPress as () => void)();
+    expect(onSort).toHaveBeenCalledWith("cpu");
+    expect(elements(sessions(list)).some(sortLabel)).toBe(false);
+  });
+
+  it("shows the provider's icon where the agent's provider is known", () => {
+    const icons = (provider: string | null) =>
+      elements(sessions([session({ provider })])).filter((el) => el.type === "ProviderIcon");
+    expect(icons("claude").map((el) => el.props.provider)).toEqual(["claude"]);
+    expect(icons(null)).toEqual([]);
   });
 });

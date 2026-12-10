@@ -23,6 +23,8 @@ const session = z.object({
   agentId: z.string(),
   title: z.string().nullable(),
   workspace: z.string().nullable(),
+  /** The agent's provider id, for its icon. */
+  provider: z.string().nullable(),
   /** CPU in cores: 1.5 means one and a half cores busy, summed over the tree. */
   cores: z.number().min(0),
   /** Resident memory in bytes, summed over the tree. */
@@ -31,6 +33,8 @@ const session = z.object({
   command: z.string(),
   processes: z.number().int().min(1),
   heavy: z.boolean(),
+  /** Cores at each scan, oldest first, `HISTORY_EVERY_MS` apart, while the session has had processes. */
+  history: z.array(z.number().min(0)).max(HISTORY_LENGTH),
 });
 
 export type Session = z.infer<typeof session>;
