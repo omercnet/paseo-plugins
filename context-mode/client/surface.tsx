@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { type PluginSurfaceProps, useRpc, useSettings } from "@getpaseo/plugin/client";
-import { Icon, Loading, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, ProviderIcon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
@@ -46,7 +46,7 @@ interface Presentation {
 
 const ACTIVATION: Record<ProviderIntegration["activation"], Presentation> = {
   native: { label: "Native", tone: "success" },
-  mcp: { label: "MCP, new agents", tone: "success" },
+  mcp: { label: "MCP", tone: "success" },
   disabled: { label: "Off", tone: "neutral" },
 };
 
@@ -341,10 +341,17 @@ function HealthStrip({
         <View style={{ gap: 8 }}>
           {mcpCount > 0 ? (
             <Text style={mutedStyle}>
-              MCP coverage applies to new agents. Existing agents may need recreation or manual
-              setup.
+              MCP coverage is added each time an agent opens, for agents created since this plugin
+              version. Older agents keep the MCP setup they were created with.
             </Text>
           ) : null}
+          {audit.providers.map(({ provider, warning }) =>
+            warning ? (
+              <Text key={provider} style={{ color: theme.colors.statusWarning, fontSize: 13 }}>
+                {warning}
+              </Text>
+            ) : null,
+          )}
           <View style={rowStyle}>
             {audit.providers.map((provider) => (
               <ProviderCoverage key={provider.provider} provider={provider} theme={theme} />
@@ -370,8 +377,9 @@ function ProviderCoverage({ provider, theme }: ProviderCoverageProps) {
   return (
     <StatusPill
       theme={theme}
+      icon={<ProviderIcon provider={provider.provider} size={12} />}
       label={`${providerLabel(provider.provider)} · ${activation.label}`}
-      tone={activation.tone}
+      tone={provider.warning ? "warning" : activation.tone}
     />
   );
 }

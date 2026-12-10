@@ -3,7 +3,13 @@ import { createContextModeActionHandlers } from "./server/actions";
 import { collectContextModeAnalytics } from "./server/analytics";
 import { resolveContextModeBinary } from "./server/binary";
 import { createContextModeHandlers } from "./server/handlers";
-import { injectContextModeOnCreate, readProviderOverrides } from "./server/integration";
+import {
+  createClaudeVersionCheck,
+  injectContextModeOnOpen,
+  launchInjectionCandidate,
+  markForLaunchInjection,
+  readProviderOverrides,
+} from "./server/integration";
 import { createContextModeKnowledgeHandlers } from "./server/knowledge";
 import { getContextModeDoctorReport } from "./shared/actions";
 import { getContextModeAnalyticsDashboard } from "./shared/analytics";
@@ -19,9 +25,10 @@ import { contextModeSettings } from "./shared/settings";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(contextModeSettings);
-  const handlers = createContextModeHandlers(settings);
+  const claudeVersion = createClaudeVersionCheck();
+  const handlers = createContextModeHandlers(settings, { claudeVersion });
   const knowledgeHandlers = createContextModeKnowledgeHandlers(settings);
-  const actionHandlers = createContextModeActionHandlers(settings);
+  const actionHandlers = createContextModeActionHandlers(settings, { claudeVersion });
   server.handle(getContextModeStatus, handlers.status);
   server.handle(getContextModeIntegrationAudit, handlers.audit);
   server.handle(getContextModeAnalyticsDashboard, async (_input, context) =>
@@ -39,13 +46,22 @@ export default function contribute(server: PluginServerContext) {
   server.handle(resumeContextModeSession, knowledgeHandlers.resume);
   server.handle(purgeContextModeKnowledge, knowledgeHandlers.purge);
   server.handle(getContextModeDoctorReport, actionHandlers.doctor);
-  server.before("agent.create", async ({ request }, { paseo }) => {
+  const stopCreate = server.addHook("agent.create.before", async ({ request }) =>
+    markForLaunchInjection(request),
+  );
+  const stopOpen = server.addHook("agent.open.before", async ({ request }, { paseo }) => {
+    if (!launchInjectionCandidate(request)) return;
     const current = await settings.read();
-    if (current.status !== "ready") return request;
+    if (current.status !== "ready" || !current.values.autoInject) return;
     const binary = await resolveContextModeBinary(current.values, { paseo });
-    if (binary.state !== "found") return request;
-    const providers = await readProviderOverrides(paseo);
-    return injectContextModeOnCreate(request, current.values, binary.launch, { providers });
+    if (binary.state !== "found") return;
+    return injectContextModeOnOpen(request, current.values, binary.launch, {
+      providers: await readProviderOverrides(paseo),
+      claudeVersion: (provider) => claudeVersion(paseo, provider),
+    });
   });
-  return () => {};
+  return () => {
+    stopOpen();
+    stopCreate();
+  };
 }

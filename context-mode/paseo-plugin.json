@@ -3,6 +3,7 @@
   "description": "Provider-aware Context Mode health, savings, and MCP activation for Paseo.",
   "icon": "icon.png",
   "requirements": {
-    "paseo": ">=0.13.0"
+    "paseo": ">=0.20.3",
+    "app": ">=0.20.0"
   }
 }

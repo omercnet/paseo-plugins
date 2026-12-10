@@ -1,6 +1,7 @@
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
+import { ContextModeChatFooter } from "./client/chat-footer";
 import { ContextModeFooter } from "./client/footer";
-import { contributeContextModeComposerPills } from "./client/pill";
+import { ContextModeComposerPill } from "./client/pill";
 import { ContextModeSettingsScreen } from "./client/settings-screen";
 import { ContextModeSurface } from "./client/surface";
 
@@ -12,7 +13,11 @@ export default function contribute(client: PluginClientContext) {
   }
 
   const cleanups = [
-    contributeContextModeComposerPills(client),
+    client.addComposerPillItem({
+      id: "context-mode",
+      title: "Open Context Mode knowledge",
+      Component: ContextModeComposerPill,
+    }),
     client.addSettingsScreen({
       id: "context-mode",
       title: "Context Mode settings",
@@ -25,17 +30,39 @@ export default function contribute(client: PluginClientContext) {
       title: "Context Mode",
       Component: ContextModeFooter,
     }),
-    client.addCommandCenterItem({
-      id: "open-context-mode",
+    client.addAction({
+      id: "open",
       title: "Open Context Mode",
       icon: "Gauge",
-      keywords: ["context", "savings", "tokens", "knowledge", "search", "doctor", "health"],
       context: "global",
-      onSelect({ openScreen }) {
-        openScreen({ screenId: "context-mode" });
-      },
+      run: ({ openScreen }) => openScreen({ screenId: "context-mode" }),
+    }),
+    client.addAction({
+      id: "search-knowledge",
+      title: "Search Context Mode knowledge",
+      icon: "Search",
+      context: "global",
+      run: ({ openScreen }) =>
+        openScreen({ screenId: "context-mode", params: { section: "knowledge" } }),
+    }),
+    client.addKeybinding({ action: "open", combo: "Mod+Shift+X" }),
+    client.addCommandCenterItem({
+      id: "open-context-mode",
+      action: "open",
+      keywords: ["context", "savings", "tokens", "doctor", "health"],
+    }),
+    client.addCommandCenterItem({
+      id: "search-context-mode-knowledge",
+      action: "search-knowledge",
+      keywords: ["context", "knowledge", "search", "index", "forget"],
     }),
   ];
+  // Apps before 0.20.3 have no chat footer.
+  if (client.addChatFooterItem) {
+    cleanups.push(
+      client.addChatFooterItem({ id: "context-mode", Component: ContextModeChatFooter }),
+    );
+  }
 
   return () => {
     for (const cleanup of cleanups.reverse()) cleanup();

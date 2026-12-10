@@ -93,14 +93,18 @@ interface StatusPillProps {
   theme: PluginTheme;
   label: string;
   tone: StatusTone;
+  icon?: ReactNode;
 }
 
 /** Status text in its status token on the neutral pill shell. */
-export function StatusPill({ theme, label, tone }: StatusPillProps) {
+export function StatusPill({ theme, label, tone, icon }: StatusPillProps) {
   return (
     <View
       style={{
         alignSelf: "flex-start",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
         paddingHorizontal: 8,
         paddingVertical: 4,
         borderWidth: 1,
@@ -109,6 +113,7 @@ export function StatusPill({ theme, label, tone }: StatusPillProps) {
         backgroundColor: theme.colors.surface2,
       }}
     >
+      {icon}
       <Text style={{ color: toneColor(theme, tone), fontSize: 12, fontWeight: "400" }}>
         {label}
       </Text>

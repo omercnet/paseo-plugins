@@ -6,7 +6,14 @@ import { contextModePlatformFor } from "../shared/providers";
 import type { contextModeSettings } from "../shared/settings";
 import { type BinaryResolution, resolveContextModeBinary } from "./binary";
 import { contextModeProbeOptions } from "./handlers";
-import type { ProviderConfigSource } from "./integration";
+import {
+  CLAUDE_MCP_MIN_VERSION,
+  type ClaudeVersionLookup,
+  claudeVersionOutdated,
+  createClaudeVersionCheck,
+  outdatedClaudeWarning,
+  type ProviderConfigSource,
+} from "./integration";
 import { callContextModeTool } from "./mcp-process";
 
 type BinarySource = Extract<BinaryResolution, { state: "found" }>["source"];
@@ -17,6 +24,7 @@ export interface ActionHandlerDependencies {
   resolveBinary?: typeof resolveContextModeBinary;
   callTool?: typeof callContextModeTool;
   probeOptions?: typeof contextModeProbeOptions;
+  claudeVersion?: ClaudeVersionLookup;
 }
 
 type ActionContext = { paseo?: ProviderConfigSource };
@@ -109,6 +117,18 @@ async function discardDoctorReport(output: string, dataDir: string): Promise<voi
   if (DOCTOR_REPORT_NAME.test(name)) await rm(join(dataDir, "reports", name), { force: true });
 }
 
+/** Paseo refuses MCP servers for Claude Code below its minimum, so injected agents would not open. */
+function claudeVersionRow(version: string): DoctorStatusRow {
+  const check = "Claude Code version";
+  if (!claudeVersionOutdated(version)) return { check, status: "ok", detail: version };
+  return {
+    check,
+    status: "error",
+    detail: outdatedClaudeWarning(version),
+    fix: `Update Claude Code to ${CLAUDE_MCP_MIN_VERSION} or later`,
+  };
+}
+
 export function createContextModeActionHandlers(
   settingsHandle: SettingsHandle,
   dependencies: ActionHandlerDependencies = {},
@@ -116,6 +136,7 @@ export function createContextModeActionHandlers(
   const resolveBinary = dependencies.resolveBinary ?? resolveContextModeBinary;
   const callTool = dependencies.callTool ?? callContextModeTool;
   const probeOptions = dependencies.probeOptions ?? contextModeProbeOptions;
+  const claudeVersion = dependencies.claudeVersion ?? createClaudeVersionCheck();
 
   async function resolvedBinary(
     paseo: ProviderConfigSource | undefined,
@@ -135,11 +156,15 @@ export function createContextModeActionHandlers(
       const binary = await resolvedBinary(context?.paseo);
       // ctx_doctor writes a report and index rows, so it runs against the plugin-owned probe store.
       const options = await probeOptions(platform);
-      const rawOutput = await callTool(binary.launch, "ctx_doctor", {}, {}, options);
+      const [rawOutput, version] = await Promise.all([
+        callTool(binary.launch, "ctx_doctor", {}, {}, options),
+        input.provider === "claude" ? claudeVersion(context?.paseo, "claude", true).result : null,
+      ]);
       await discardDoctorReport(rawOutput, options.dataDir);
+      const rows = parseContextModeDoctorOutput(rawOutput, binary.source);
       return {
         platform,
-        rows: parseContextModeDoctorOutput(rawOutput, binary.source),
+        rows: version ? [claudeVersionRow(version), ...rows].slice(0, 64) : rows,
         rawOutput,
       };
     },
