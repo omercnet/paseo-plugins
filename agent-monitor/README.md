@@ -50,19 +50,41 @@ screenshot uses the same synthetic project and agent names.
   (additions in the success color, deletions in danger when color diffs are on).
 - Per row: a status dot that separates errors (danger) from agents waiting on you (warning) and
   running agents (success), state and wait age on a right-aligned rail (`attentionTimestamp`,
-  falling back to `updatedAt`), model, and `lastError` inline.
+  falling back to `updatedAt`), the provider icon with the model, and `lastError` inline.
+- A running agent with no activity for the **Quiet after** window (30 minutes by default, `Off`
+  to disable) reads `quiet 42m` in warning color on its row and graph card. Activity is the
+  agent's `updatedAt`, which the host bumps on every stream event. A pending permission does not
+  count as quiet; it is already in Attention.
+- **Permission actions** (off by default): a pending tool permission shows what it asks to run
+  (the MCP server and tool when named) with **Deny** and **Allow** under the row. Allow needs a
+  second tap. Questions, plans and mode changes still open in the agent.
 - Parent rows show their subagent count; child rows use a left indent guide.
 - Agents delegated from another host (`paseo.parent-server-id` names a different host) are listed as top-level rows with a "Delegated from `<host>`" hint. They are never counted under, or indented below, a local agent that happens to share the parent id.
 - Text filter over title, agent id, provider, model, cwd, project, and workspace.
 - **Graph view**: switch the header between Roster and Graph. Agents sit in compact
   project/workspace panels; provider-native subagents appear as dashed nodes. Edges encode parent
   hand-offs, timeline message provenance, and subagent dispatches, with thickness scaled by message
-  count. Drag cards, pan the canvas, zoom with the wheel or a trackpad pinch, filter by project,
-  workspace, provider, subagents, or connected-only, and select a card or edge to focus its
-  neighbourhood and dim the rest.
+  count. Since Paseo 0.19.1 agent messages steer by default instead of queueing; the daemon
+  records each delivery the same way, so every message counts once on its edge, and finish
+  notices never count as messages. Drag cards, pan the canvas, zoom with the wheel or a trackpad
+  pinch, filter by project, workspace, provider, subagents, or connected-only, and select a card or
+  edge to focus its neighbourhood and dim the rest.
 - Select an agent row to open that agent, or select a workspace header (or its folder button when
-  collapsed) to open its workspace through Paseo's cross-platform navigation API.
+  collapsed) to open its workspace through Paseo's cross-platform navigation API. With **Open
+  agents in: Side pane**, an agent on this host opens in its workspace's side pane through the
+  workspace layout API instead, and the monitor panel stays put when it sits in that workspace.
 - Archive one agent, or sweep every closed agent (two taps).
+- **Panel**: `Agent monitor` is also a workspace panel that can live in the main area or the
+  Explorer (at least 380px wide there). **Open agent monitor in Explorer** in the Command Center
+  puts it there. Its tab title carries the attention count, such as `Agent monitor (3)`. A `view`
+  param (`roster`, `graph`, `overview`) keys the tab, so a roster and a graph can sit side by side,
+  and a `bucket` param retargets an open tab in place.
+- **Composer pill**: above every agent composer on the host, `3 need you` counts the other agents
+  needing attention across hosts and opens the roster filtered to Attention. It hides at zero.
+- **Quiet notifications** (off by default): the host sends one notification per turn when a
+  running agent stays quiet for the window, keyed per agent so one agent never mutes another.
+  Paseo already notifies when an agent finishes, errors or asks for a permission, so the monitor
+  does not repeat those.
 - **Multi-host**: when the client connects to more than one host, the monitor merges every online
   host into one screen. The header counts agents across hosts, host chips filter the roster, rows
   show their host in compact placement lines, and project groups merge by base name so one project
@@ -121,9 +143,14 @@ counted in the graph toolbar. Filters only change the visible graph and do not s
 Each host's timelines are swept through that host's client and merged. Graph filters, selection, and positions
 are temporary; the existing host-scoped monitor settings are unchanged.
 
+The server entry registers the settings and, only while **Notify when quiet** is on, watches turns
+through the `agent.turn.before` and `agent.turn.after` hooks. Each turn arms one timer; when it
+fires, the host re-reads that agent and either notifies or waits for the new deadline.
+
 ## Limits
 
-Interrupting a turn is not part of `PaseoApi`, so archive is the only lifecycle action here.
+Interrupting a turn is not part of `PaseoApi`, so the lifecycle actions here are archiving and,
+when enabled, answering a pending tool permission.
 
 Popovers get no navigation, so a popover row reaches an agent through the monitor screen,
 which hands off to the agent as it mounts. The handoff runs on a tick past the route commit: a
@@ -133,7 +160,10 @@ screen; on hosts without navigation the same tap selects the agent's card in the
 
 ## Install
 
-Requires Paseo `>=0.13.0`, whose background workspaces the monitor lists. Development uses the 0.19 SDK line from the workspace catalog.
+Requires Paseo `>=0.20.3` on the host (per-agent notification keys) and an app at `>=0.20.0`
+(workspace panels with `params`, `identity` and `minWidth`, `tab.setTitle`, composer pill items,
+the workspace layout API and `ProviderIcon`). Development uses the 0.20 SDK line from the
+workspace catalog.
 
 Install the published package on the daemon host:
 
@@ -173,8 +203,9 @@ bun run typecheck
 Release Please maintains the version, changelog, component tag, and GitHub release from
 Conventional Commits in the monorepo.
 
-The project supports Paseo `>=0.13.0` and pins `@getpaseo/plugin`, `@getpaseo/client`,
-`@getpaseo/protocol`, and `@getpaseo/cli` to the 0.19 SDK line through the workspace catalog. Renovate groups `@getpaseo/*`
+The project supports Paseo `>=0.20.3` (app `>=0.20.0`) and pins `@getpaseo/plugin`,
+`@getpaseo/client`, `@getpaseo/protocol`, and `@getpaseo/cli` to the 0.20 SDK line through the
+workspace catalog. Renovate groups `@getpaseo/*`
 updates so the SDKs move together.
 
 React `19.1` and React Native `0.81` intentionally match the versions supplied by Paseo.

@@ -5,6 +5,7 @@ export type GroupingMode = "compact" | "workspace" | "project" | "host" | "provi
 export type AgentSort = "triage" | "updated" | "title";
 export type Density = "comfortable" | "compact";
 export type DefaultBucket = "all" | "attention" | "running" | "idle" | "closed";
+export type OpenAgentIn = "tab" | "beside";
 
 export type MonitorSettings = {
   grouping: GroupingMode;
@@ -22,6 +23,14 @@ export type MonitorSettings = {
   density: Density;
   defaultBucket: DefaultBucket;
   hideClosedUnlessFiltered: boolean;
+  /** "beside" opens an agent in its workspace's side pane through the workspace layout. */
+  openAgentIn: OpenAgentIn;
+  /** Allow and Deny on a pending tool permission, straight from the roster row. */
+  permissionActions: boolean;
+  /** Minutes without activity before a running agent reads as quiet; 0 turns it off. */
+  stallMinutes: number;
+  /** Notify from the host when a running agent goes quiet for `stallMinutes`. */
+  notifyStalled: boolean;
 };
 
 export const DEFAULT_SETTINGS: MonitorSettings = {
@@ -40,6 +49,10 @@ export const DEFAULT_SETTINGS: MonitorSettings = {
   density: "comfortable",
   defaultBucket: "all",
   hideClosedUnlessFiltered: false,
+  openAgentIn: "tab",
+  permissionActions: false,
+  stallMinutes: 30,
+  notifyStalled: false,
 };
 
 export const monitorSettingsSchema = z.object({
@@ -62,6 +75,10 @@ export const monitorSettingsSchema = z.object({
     .enum(["all", "attention", "running", "idle", "closed"])
     .default(DEFAULT_SETTINGS.defaultBucket),
   hideClosedUnlessFiltered: z.boolean().default(DEFAULT_SETTINGS.hideClosedUnlessFiltered),
+  openAgentIn: z.enum(["tab", "beside"]).default(DEFAULT_SETTINGS.openAgentIn),
+  permissionActions: z.boolean().default(DEFAULT_SETTINGS.permissionActions),
+  stallMinutes: z.number().int().min(0).max(1440).default(DEFAULT_SETTINGS.stallMinutes),
+  notifyStalled: z.boolean().default(DEFAULT_SETTINGS.notifyStalled),
 });
 
 export const monitorSettings = defineSettings({
@@ -97,6 +114,34 @@ export const DEFAULT_BUCKET_OPTIONS: readonly { id: DefaultBucket; label: string
   { id: "idle", label: "Idle" },
   { id: "closed", label: "Closed" },
 ];
+
+export const OPEN_AGENT_OPTIONS: readonly { id: OpenAgentIn; label: string }[] = [
+  { id: "tab", label: "Its own tab" },
+  { id: "beside", label: "Side pane" },
+];
+
+export const STALL_OPTIONS: readonly { id: number; label: string }[] = [
+  { id: 0, label: "Off" },
+  { id: 10, label: "10 minutes" },
+  { id: 30, label: "30 minutes" },
+  { id: 60, label: "1 hour" },
+];
+
+/**
+ * When a running agent counts as quiet: its last activity (`updatedAt`, which the host bumps on
+ * every stream event) plus `minutes`. Null when the check is off, the agent is not running, or it
+ * is waiting on a permission, which Paseo already reports as attention.
+ */
+export function stalledAt(
+  agent: { status: string; updatedAt: string; pendingPermissions: readonly unknown[] },
+  minutes: number,
+): number | null {
+  if (minutes <= 0 || agent.status !== "running" || agent.pendingPermissions.length > 0) {
+    return null;
+  }
+  const since = Date.parse(agent.updatedAt);
+  return Number.isNaN(since) ? null : since + minutes * 60_000;
+}
 
 export function initialBucket(settings: MonitorSettings): Exclude<DefaultBucket, "all"> | null {
   return settings.defaultBucket === "all" ? null : settings.defaultBucket;

@@ -1,5 +1,5 @@
 import { getPaseoClient, type PluginSurfaceProps, useSettings } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
@@ -11,7 +11,12 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
-import { initialBucket, type MonitorSettings, monitorSettings } from "../shared/monitor-settings";
+import {
+  initialBucket,
+  type MonitorSettings,
+  monitorSettings,
+  stalledAt,
+} from "../shared/monitor-settings";
 import { DiffStat, type DiffStatStyles } from "./diff-stat";
 import {
   peekAgentFocus,
@@ -44,7 +49,10 @@ import {
   type ProjectGroup,
   parentAgentId,
   parseBucketParam,
+  permissionLabel,
+  permissionResponse,
   placement,
+  quickPermission,
   shouldCollapseWorkspace,
   stateLabel,
   title,
@@ -53,6 +61,7 @@ import {
   waitingSince,
 } from "./monitor";
 import { useAllHostsMonitor } from "./monitor-data";
+import { besideNavigation, type WorkspaceLayoutFor } from "./open-agent";
 import { AgentOverview } from "./overview-screen";
 import { settingsAreReady } from "./settings-state";
 import { useKeyDown, type WebKeyEvent } from "./web-keys";
@@ -80,10 +89,14 @@ type AgentMonitorProps = PluginSurfaceProps & {
   openAgentToken?: string;
   /**
    * A view to show when the screen opens ("overview" for the keyboard-driven
-   * mission control, anything else for the roster). View switches afterwards
-   * are local state.
+   * mission control, "graph", anything else for the roster). View switches
+   * afterwards are local state.
    */
   viewParam?: string;
+  /** The layout of a workspace on this host; with it, "Open agents in: Side pane" works. */
+  workspaceLayout?: WorkspaceLayoutFor;
+  /** The workspace the monitor is mounted in, when it runs as a panel. */
+  workspaceId?: string;
 };
 
 export function AgentMonitor(props: AgentMonitorProps) {
@@ -248,7 +261,10 @@ function KeyBadge({ digit, badge, label }: { digit: string; badge: ViewStyle; la
 function AgentMonitorRoster({
   theme,
   layout,
-  navigation,
+  host,
+  navigation: hostNavigation,
+  workspaceLayout,
+  workspaceId,
   onOpenSettings,
   bucketParam,
   agentParam,
@@ -272,10 +288,12 @@ function AgentMonitorRoster({
   const [needle, setNeedle] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const [sweepArmed, setSweepArmed] = useState(false);
+  /** The permission request whose Allow waits for a second tap. */
+  const [allowArmed, setAllowArmed] = useState<string | null>(null);
   const [collapsedProjects, setCollapsedProjects] = useState<ReadonlySet<string>>(() => new Set());
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [view, setView] = useState<"roster" | "graph" | "overview">(() =>
-    viewParam === "overview" ? "overview" : "roster",
+    viewParam === "overview" || viewParam === "graph" ? viewParam : "roster",
   );
   useKeyDown(
     useCallback(
@@ -330,6 +348,19 @@ function AgentMonitorRoster({
     [allEntries],
   );
 
+  const navigation = useMemo(
+    () =>
+      hostNavigation && workspaceLayout && settings.openAgentIn === "beside"
+        ? besideNavigation(hostNavigation, {
+            hostId: host.id,
+            currentWorkspaceId: workspaceId,
+            workspaceOf: (agentId) => entriesById.get(agentId)?.agent.workspaceId ?? null,
+            layoutFor: workspaceLayout,
+          })
+        : hostNavigation,
+    [entriesById, host.id, hostNavigation, settings.openAgentIn, workspaceId, workspaceLayout],
+  );
+
   const archive = useMutation({
     mutationFn: async (agentIds: readonly string[]) => {
       const byHost = new Map<string, string[]>();
@@ -347,6 +378,23 @@ function AgentMonitorRoster({
       }
     },
     onSettled: () => monitor.refetchAll(),
+  });
+
+  const answer = useMutation({
+    mutationFn: async ({ entry, allow }: { entry: AgentEntry; allow: boolean }) => {
+      const request = quickPermission(entry.agent);
+      const serverId = hostOf(entry)?.serverId;
+      if (!request || !serverId) return;
+      const agent = getPaseoClient(serverId).agents.ref(entry.agent.id);
+      await agent.respondToPermission({
+        requestId: request.id,
+        response: permissionResponse(request, allow),
+      });
+    },
+    onSettled: () => {
+      setAllowArmed(null);
+      monitor.refetchAll();
+    },
   });
 
   const entries = useMemo(
@@ -563,9 +611,25 @@ function AgentMonitorRoster({
         minWidth: 64,
         textAlign: "right" as const,
       },
-      rowMeta: { color: muted, fontSize: 12 },
+      rowMeta: { flexShrink: 1, color: muted, fontSize: 12 },
       childCount: { color: muted, fontSize: 11 },
       rowError: { color: theme.colors.statusDanger, fontSize: 12 },
+      rowQuiet: { color: theme.colors.statusWarning },
+      permissionLine: {
+        ...rowAlign,
+        gap: 8,
+        paddingLeft: gutter + 18,
+        paddingRight: gutter,
+        paddingBottom: rowPad,
+      },
+      permissionText: { flex: 1, color: muted, fontSize: 12 },
+      permissionAction: {
+        paddingVertical: 3,
+        paddingHorizontal: 10,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: border,
+      },
       childRow: {
         paddingLeft: gutter,
         borderLeftWidth: 2,
@@ -653,10 +717,14 @@ function AgentMonitorRoster({
       const bucket = bucketOf(agent);
       const children = childrenByParent.get(agent.id) ?? 0;
       const state = stateLabel(agent);
-      const status =
-        bucket === "running" || !settings.showAge
+      const deadline = stalledAt(agent, settings.stallMinutes);
+      const quiet = deadline !== null && deadline <= now;
+      const status = quiet
+        ? `quiet ${age(Date.parse(agent.updatedAt), now)}`
+        : bucket === "running" || !settings.showAge
           ? state
           : `${state} · ${age(waitingSince(agent), now)}`;
+      const permission = settings.permissionActions ? quickPermission(agent) : null;
       const dotColor =
         agent.status === "error"
           ? theme.colors.statusDanger
@@ -697,9 +765,17 @@ function AgentMonitorRoster({
               </Text>
             ) : null}
             {settings.showModel && meta ? (
-              <Text style={styles.rowMeta} numberOfLines={1} ellipsizeMode="tail">
-                {meta}
-              </Text>
+              <View style={styles.rowTitleLine}>
+                <ProviderIcon
+                  provider={agent.provider}
+                  hostId={hostOf(item)?.serverId}
+                  size={12}
+                  color={theme.colors.foregroundMuted}
+                />
+                <Text style={styles.rowMeta} numberOfLines={1} ellipsizeMode="tail">
+                  {meta}
+                </Text>
+              </View>
             ) : null}
             {settings.showLastError && agent.lastError ? (
               <Text style={styles.rowError} numberOfLines={1}>
@@ -709,7 +785,7 @@ function AgentMonitorRoster({
           </View>
         </>
       );
-      return (
+      const row = (
         <View
           accessibilityState={{ selected: sweepArmed && bucket === "closed" }}
           style={[styles.row, sweepArmed && bucket === "closed" ? styles.rowSweepTarget : null]}
@@ -732,7 +808,7 @@ function AgentMonitorRoster({
             <View style={styles.rowMain}>{body}</View>
           )}
           <View style={styles.rowRight}>
-            <Text style={styles.rowStatus}>{status}</Text>
+            <Text style={[styles.rowStatus, quiet ? styles.rowQuiet : null]}>{status}</Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Archive agent ${title(item)}`}
@@ -751,8 +827,52 @@ function AgentMonitorRoster({
           </View>
         </View>
       );
+      if (!permission) return row;
+      const armed = allowArmed === permission.id;
+      return (
+        <View>
+          {row}
+          <View style={styles.permissionLine}>
+            <Text style={styles.permissionText} numberOfLines={1} ellipsizeMode="tail">
+              Wants {permissionLabel(permission)}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Deny ${permissionLabel(permission)} for ${title(item)}`}
+              disabled={answer.isPending}
+              onPress={() => answer.mutate({ entry: item, allow: false })}
+              style={styles.permissionAction}
+            >
+              <Text style={styles.actionText}>Deny</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Allow ${permissionLabel(permission)} for ${title(item)}`}
+              disabled={answer.isPending}
+              onPress={() =>
+                armed ? answer.mutate({ entry: item, allow: true }) : setAllowArmed(permission.id)
+              }
+              style={styles.permissionAction}
+            >
+              <Text style={styles.actionText}>{armed ? "Confirm allow" : "Allow"}</Text>
+            </Pressable>
+          </View>
+        </View>
+      );
     },
-    [archive, childrenByParent, multiHost, navigation, now, settings, styles, sweepArmed, theme],
+    [
+      allowArmed,
+      answer,
+      archive,
+      childrenByParent,
+      multiHost,
+      navigation,
+      now,
+      settings,
+      styles,
+      sweepArmed,
+      theme,
+    ],
   );
 
   const renderWorkspaceHeader = useCallback(
@@ -1265,6 +1385,7 @@ function AgentMonitorRoster({
           theme={theme}
           navigation={navigation}
           compact={layout.compact}
+          stallMinutes={settings.stallMinutes}
         />
       ) : roster.kind === "compact" ? (
         <FlatList
