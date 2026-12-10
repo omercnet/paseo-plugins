@@ -1,11 +1,13 @@
 import {
   type PluginScreenProps,
   type PluginWorkspacePanelProps,
+  useActionHandler,
   useRpc,
   useTabState,
   useWorkspace,
+  useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
-import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown, Shortcut } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -33,7 +35,11 @@ import {
 import {
   BEAD_LANE_TITLES,
   BEAD_LANES,
+  BEAD_PANEL_ID,
+  BEAD_SCREEN_ID,
+  BEADS_ACTIONS,
   type BeadLane,
+  type BeadPanelParams,
   type BeadSection,
   type BeadsFilter,
   beadsPanelStateSchema,
@@ -42,6 +48,7 @@ import {
   buildBeadsView,
   DEFAULT_BEADS_PANEL_STATE,
   issueAccessibilityLabel,
+  nextBead,
   parseBeadScreenParams,
 } from "./beads-view";
 import { focusWebElement } from "./web";
@@ -69,7 +76,7 @@ function formatUpdatedAt(value: string | null): string {
   return new Date(timestamp).toLocaleString();
 }
 
-function countText(value: number, singular: string, plural = `${singular}s`): string {
+export function countText(value: number, singular: string, plural = `${singular}s`): string {
   return `${value} ${value === 1 ? singular : plural}`;
 }
 
@@ -221,6 +228,8 @@ function DetailPane({
   isDetailPending,
   missing,
   onBack,
+  onOpenScreen,
+  onOpenTab,
   onRetry,
   selectedId,
   showBack,
@@ -234,6 +243,10 @@ function DetailPane({
   isDetailPending: boolean;
   missing: boolean;
   onBack?(): void;
+  /** Opens the bead as a linkable screen. */
+  onOpenScreen?(issueId: string): void;
+  /** Opens the bead in its own workspace tab. */
+  onOpenTab?(issueId: string): void;
   onRetry(): void;
   selectedId: string | null;
   showBack: boolean;
@@ -342,6 +355,32 @@ function DetailPane({
         <Text style={styles.detailRefreshState}>
           {isDetailFetching ? "Refreshing detail…" : `Updated ${formatUpdatedAt(detail.updatedAt)}`}
         </Text>
+        {onOpenTab || onOpenScreen ? (
+          <View style={styles.detailActions}>
+            {onOpenTab ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${detail.id} in a tab`}
+                onPress={() => onOpenTab(detail.id)}
+                style={({ pressed }) => [styles.refreshButton, pressed && styles.pressed]}
+              >
+                <Icon name="PanelRight" size={15} color={theme.colors.foreground} />
+                <Text style={styles.refreshButtonText}>Open in tab</Text>
+              </Pressable>
+            ) : null}
+            {onOpenScreen ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${detail.id} as a screen`}
+                onPress={() => onOpenScreen(detail.id)}
+                style={({ pressed }) => [styles.refreshButton, pressed && styles.pressed]}
+              >
+                <Icon name="Maximize2" size={15} color={theme.colors.foreground} />
+                <Text style={styles.refreshButtonText}>Open as screen</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
       </View>
 
       {detailError ? (
@@ -447,33 +486,52 @@ export function PaseoBeads(props: PluginWorkspacePanelProps) {
   return <WorkspaceBeads key={props.workspaceId} {...props} />;
 }
 
-export function BeadScreen({ theme, layout, host, params }: PluginScreenProps) {
-  const styles = useMemo(() => createStyles(theme, layout.compact), [layout.compact, theme]);
-  const target = parseBeadScreenParams(params);
+/** One bead's detail, polled, filling its screen or tab. */
+function StandaloneBead({
+  hostId,
+  onOpenScreen,
+  styles,
+  target,
+  theme,
+}: {
+  hostId: string;
+  onOpenScreen?(issueId: string): void;
+  styles: PanelStyles;
+  target: { workspaceId: string; issueId: string };
+  theme: PluginWorkspacePanelProps["theme"];
+}) {
   const loadDetail = useRpc(getWorkspaceBead);
   const { data, error, isFetching, isPending, refetch } = useQuery({
-    queryKey: ["paseo-beads", "detail", host.id, target?.workspaceId, target?.issueId],
-    queryFn: () => loadDetail(target as NonNullable<typeof target>),
-    enabled: target !== null,
+    queryKey: ["paseo-beads", "detail", hostId, target.workspaceId, target.issueId],
+    queryFn: () => loadDetail(target),
     refetchInterval: REFRESH_INTERVAL_MS,
   });
 
   return (
     <View style={styles.screen}>
-      {target ? (
-        <DetailPane
-          detail={data?.detail}
-          detailError={error}
-          isDetailFetching={isFetching}
-          isDetailPending={isPending}
-          missing={data?.detail === null}
-          onRetry={() => void refetch()}
-          selectedId={target.issueId}
-          showBack={false}
-          styles={styles}
-          theme={theme}
-        />
-      ) : (
+      <DetailPane
+        detail={data?.detail}
+        detailError={error}
+        isDetailFetching={isFetching}
+        isDetailPending={isPending}
+        missing={data?.detail === null}
+        onOpenScreen={onOpenScreen}
+        onRetry={() => void refetch()}
+        selectedId={target.issueId}
+        showBack={false}
+        styles={styles}
+        theme={theme}
+      />
+    </View>
+  );
+}
+
+export function BeadScreen({ theme, layout, host, params }: PluginScreenProps) {
+  const styles = useMemo(() => createStyles(theme, layout.compact), [layout.compact, theme]);
+  const target = parseBeadScreenParams(params);
+  if (!target) {
+    return (
+      <View style={styles.screen}>
         <StateCard
           body="This link needs a workspace ID and a bead ID."
           icon="AlertTriangle"
@@ -481,12 +539,52 @@ export function BeadScreen({ theme, layout, host, params }: PluginScreenProps) {
           theme={theme}
           title="Invalid bead link"
         />
-      )}
-    </View>
+      </View>
+    );
+  }
+  return <StandaloneBead hostId={host.id} styles={styles} target={target} theme={theme} />;
+}
+
+/** A workspace tab for one bead, titled with its ID. */
+export function BeadPanel({
+  theme,
+  layout,
+  host,
+  workspaceId,
+  params,
+  tab,
+  openScreen,
+}: PluginWorkspacePanelProps<BeadPanelParams>) {
+  const styles = useMemo(() => createStyles(theme, layout.compact), [layout.compact, theme]);
+  const { setTitle } = tab;
+  useEffect(() => {
+    setTitle(params.bead);
+  }, [setTitle, params.bead]);
+
+  return (
+    <StandaloneBead
+      hostId={host.id}
+      onOpenScreen={() =>
+        openScreen({
+          screenId: BEAD_SCREEN_ID,
+          params: { workspace: workspaceId, bead: params.bead },
+        })
+      }
+      styles={styles}
+      target={{ workspaceId, issueId: params.bead }}
+      theme={theme}
+    />
   );
 }
 
-function WorkspaceBeads({ theme, layout, host, workspaceId, tab }: PluginWorkspacePanelProps) {
+function WorkspaceBeads({
+  theme,
+  layout,
+  host,
+  workspaceId,
+  tab,
+  openScreen,
+}: PluginWorkspacePanelProps) {
   const styles = useMemo(() => createStyles(theme, layout.compact), [layout.compact, theme]);
   const workspaceTitle = useWorkspace(workspaceId, ({ name, title }) => title?.trim() || name);
   const loadSnapshot = useRpc(getWorkspaceBeads);
@@ -557,6 +655,24 @@ function WorkspaceBeads({ theme, layout, host, workspaceId, tab }: PluginWorkspa
   const totalCount = snapshot?.issues.length ?? 0;
   const title = workspaceTitle?.trim() || "Current workspace";
   const showListControls = snapshot?.state === "ready" && snapshot.issues.length > 0;
+  const workspaceLayout = useWorkspaceLayout(workspaceId);
+
+  useActionHandler(BEADS_ACTIONS.readyNext, () => {
+    const next = nextBead(view.lanes.ready, selectedId);
+    if (!next) return { handled: false };
+    openIssue(next.id);
+  });
+
+  function openBeadTab(issueId: string) {
+    workspaceLayout.open(
+      { panelId: BEAD_PANEL_ID, params: { bead: issueId } },
+      { placement: { type: "beside" } },
+    );
+  }
+
+  function openBeadScreen(issueId: string) {
+    openScreen({ screenId: BEAD_SCREEN_ID, params: { workspace: workspaceId, bead: issueId } });
+  }
 
   useEffect(() => {
     if (!layout.compact || selectedId === null) return;
@@ -732,6 +848,7 @@ function WorkspaceBeads({ theme, layout, host, workspaceId, tab }: PluginWorkspa
             <Text accessibilityRole="header" style={styles.laneTitle}>
               {section.title}
             </Text>
+            {section.lane === "ready" ? <Shortcut action={BEADS_ACTIONS.readyNext} /> : null}
             <Text style={styles.laneCount}>{section.data.length}</Text>
           </View>
         )}
@@ -812,6 +929,8 @@ function WorkspaceBeads({ theme, layout, host, workspaceId, tab }: PluginWorkspa
         isDetailPending={isDetailPending}
         missing={detailResult?.detail === null}
         onBack={returnToList}
+        onOpenScreen={openBeadScreen}
+        onOpenTab={openBeadTab}
         onRetry={() => void refetchDetail()}
         selectedId={selectedId}
         showBack={layout.compact}
@@ -1191,6 +1310,7 @@ function createStyles(theme: PluginWorkspacePanelProps["theme"], compact: boolea
     },
     backText: { color: theme.colors.foreground, fontSize: 12, fontWeight: "600" },
     detailHeading: { gap: 7 },
+    detailActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
     detailIdRow: {
       flexDirection: "row",
       alignItems: "center",

@@ -57,7 +57,10 @@ describe("scanReadyBeads", () => {
       signal,
       queryClient,
       loadSnapshot,
-      listWorkspaces: async () => workspaceIds.map(workspace),
+      listWorkspaces: async () => ({
+        entries: workspaceIds.map(workspace),
+        pageInfo: { nextCursor: null, hasMore: false },
+      }),
     });
   }
 
@@ -127,6 +130,29 @@ describe("scanReadyBeads", () => {
 
     expect(readIds(env)).toEqual(["wt-1", "other"]);
     expect(summary).toMatchObject({ count: 3, failed: 0 });
+    // A skipped worktree still gets its database's counts for its sidebar row.
+    expect(summary.byWorkspace.main).toEqual(summary.byWorkspace["wt-1"]);
+    expect(summary.byWorkspace.main?.ready).toBe(2);
+  });
+
+  test("scans every page of the workspace list", async () => {
+    const env = setup({ a: snapshot([bead("a-1")]), b: snapshot([bead("b-1")]) });
+    const listWorkspaces = vi.fn(async (cursor: string | null) =>
+      cursor === null
+        ? { entries: [workspace("a")], pageInfo: { nextCursor: "page-2", hasMore: true } }
+        : { entries: [workspace("b")], pageInfo: { nextCursor: null, hasMore: false } },
+    );
+
+    const summary = await scanReadyBeads({
+      hostId: HOST,
+      signal: new AbortController().signal,
+      queryClient: env.queryClient,
+      loadSnapshot: env.loadSnapshot,
+      listWorkspaces,
+    });
+
+    expect(listWorkspaces.mock.calls).toEqual([[null], ["page-2"]]);
+    expect(summary.count).toBe(2);
   });
 
   test("still reads a worktree when the first reader of its database failed", async () => {
