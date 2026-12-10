@@ -131,6 +131,7 @@ function unsafeSshTarget(input: string): boolean {
   const command = /^ssh\s+(?:-p\s*\d+\s+)?(.*)$/is.exec(input);
   const scheme = input.startsWith("ssh://");
   if (!command && !scheme && (input.includes("://") || !input.includes("@"))) return false;
+  if (scheme && unsafeSshUrl(input)) return true;
   const raw = command ? command[1] : (scheme ? input.slice(6) : input).split(/[/?#]/)[0];
   let authority = raw;
   try {
@@ -138,6 +139,23 @@ function unsafeSshTarget(input: string): boolean {
   } catch {}
   const parts = authority.split("@");
   return /\s/.test(authority) || parts.length > 2 || parts.some((part) => part.startsWith("-"));
+}
+
+/** A second, independent check through the WHATWG URL parser, which sees what a URL consumer sees. */
+function unsafeSshUrl(input: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    return true;
+  }
+  let user = url.username;
+  try {
+    user = decodeURIComponent(user);
+  } catch {}
+  return (
+    !url.hostname || url.hostname.startsWith("-") || user.includes("@") || user.startsWith("-")
+  );
 }
 
 export interface AddForm {

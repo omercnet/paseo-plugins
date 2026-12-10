@@ -340,6 +340,11 @@ describe("normalizeConnection", () => {
     "a@b@c",
     "ssh deploy@host -oProxyCommand=x",
     "ssh -p 22 deploy@-x",
+    "SSH://-x",
+    "ssh://host\t@-x",
+    "ssh://host\n@-x",
+    "ssh://user@host\\@-x",
+    "ssh://user\\@-x",
   ])("rejects the option-like ssh target %j", (input) => {
     expect(add(input)).toEqual({ ok: false, error: SSH_TARGET_ERROR });
   });
