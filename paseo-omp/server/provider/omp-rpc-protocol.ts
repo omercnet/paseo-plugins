@@ -84,6 +84,9 @@ export const OMP_SESSION_EVENT_POLICIES = {
   config_warnings_changed: "ignore",
   advisor_cost_changed: "ignore",
   advisor_yielded: "normalize",
+  // Added in OMP 19.4.10; turn-boundary advisor wait status has no conversation payload.
+  advisor_catchup_start: "ignore",
+  advisor_catchup_end: "ignore",
   ttsr_triggered: "ignore",
   cache_warming_start: "ignore",
   cache_warming_end: "ignore",
@@ -285,6 +288,8 @@ export const OMP_PROTOCOL_EVENT_TYPES = [
   "prompt_result",
   "host_tool_call",
   "host_tool_cancel",
+  "advisor_catchup_start",
+  "advisor_catchup_end",
   "tool_approval_request",
   "tool_approval_cancel",
   "advisor_yielded",
@@ -1594,6 +1599,11 @@ const OmpAgentSessionEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("cache_warming_end") }),
   z.object({ type: z.literal("queue_update") }),
   z.object({ type: z.literal("advisor_yielded") }),
+  z.object({
+    type: z.literal("advisor_catchup_start"),
+    advisors: z.array(boundedString(MAX_CONFIG_EVENT_TEXT_BYTES)).max(MAX_ARRAY_ITEMS),
+  }),
+  z.object({ type: z.literal("advisor_catchup_end") }),
   z.object({
     type: z.literal("ttsr_triggered"),
     rules: z.array(BoundedToolPayloadSchema).max(MAX_ARRAY_ITEMS),

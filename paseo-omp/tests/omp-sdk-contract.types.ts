@@ -32,7 +32,10 @@ type _MessageSchemaCoverage = AssertTrue<AssertExact<UpstreamMessageRole, OmpMes
 // the OMP release that added it. Naming them keeps the check exact otherwise: any other event the
 // installed SDK adds or drops still fails here. `omp-sdk-contract.test.ts` fails once the installed
 // SDK reaches an entry's release, so the entry is removed when the pin moves past it.
-export const SESSION_EVENTS_AFTER_PINNED_RUNTIME = {} as const;
+export const SESSION_EVENTS_AFTER_PINNED_RUNTIME = {
+  advisor_catchup_start: "19.4.10",
+  advisor_catchup_end: "19.4.10",
+} as const;
 type SessionEventsAfterPinnedRuntime = keyof typeof SESSION_EVENTS_AFTER_PINNED_RUNTIME;
 type _SessionEventPolicyCoverage = AssertTrue<
   AssertExact<
