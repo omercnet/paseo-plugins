@@ -8,6 +8,7 @@ let latestSummary: ReturnType<typeof createWorkspaceSummary> | undefined;
 
 vi.mock("react-native", () => ({ Text: "Text", View: "View", Pressable: "Pressable" }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({ ScrollView: "ScrollView", SidebarRow: () => null }));
+vi.mock("../client/behind-surfaces", () => ({ registerBehindSurfaces: () => () => {} }));
 vi.mock("../client/workspace-summary", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../client/workspace-summary")>();
   return {
@@ -91,6 +92,48 @@ describe("freshness scheduling", () => {
     );
     expect(list).toHaveBeenCalledTimes(1);
     expect(list).toHaveBeenCalledWith({ subscribe: {} });
+
+    await cleanup();
+  });
+
+  test("checks against the workspace's recorded base when Paseo reports one", async () => {
+    const rpc = vi.fn().mockResolvedValue({ kind: "current", remoteRef: "origin/main" });
+    const client = {
+      paseo: {
+        projects: {
+          list: vi.fn(async () => ({
+            projects: [{ projectId: "project-1", projectRootPath: "/repo" }],
+          })),
+        },
+        workspaces: {
+          list: vi.fn(async () => ({
+            entries: [
+              {
+                id: "workspace-1",
+                projectId: "project-1",
+                workspaceDirectory: "/repo/worktree",
+                baseBranch: "refs/remotes/origin/main",
+              },
+            ],
+            subscription: { release: vi.fn().mockResolvedValue(undefined) },
+          })),
+          subscribe: vi.fn(() => () => {}),
+        },
+      },
+      rpc,
+      addHeaderButton: vi.fn(),
+      addSidebarFooterItem: vi.fn(() => () => {}),
+    } as unknown as PluginClientContext;
+
+    const cleanup = contribute(client);
+
+    await vi.waitFor(() =>
+      expect(rpc).toHaveBeenCalledWith(workspaceFreshness, {
+        projectRootPath: "/repo",
+        workspaceDirectory: "/repo/worktree",
+        baseRef: "refs/remotes/origin/main",
+      }),
+    );
 
     await cleanup();
   });

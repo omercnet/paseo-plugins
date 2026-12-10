@@ -1,8 +1,13 @@
 {
   "id": "fresh-worktrees",
-  "description": "Fast-forwards clean local base branches before Paseo creates branch-off worktrees.",
+  "description": "Shows when worktrees fall behind their base, and fast-forwards clean local bases before Paseo branches off them.",
   "icon": "icon.png",
+  "media": [
+    "https://raw.githubusercontent.com/omercnet/paseo-plugins/main/fresh-worktrees/docs/images/fresh-worktrees-behind.png",
+    "https://raw.githubusercontent.com/omercnet/paseo-plugins/main/fresh-worktrees/docs/images/fresh-worktrees-settings.png"
+  ],
   "requirements": {
-    "paseo": ">=0.13.0"
+    "paseo": ">=0.20.0",
+    "app": ">=0.20.0"
   }
 }

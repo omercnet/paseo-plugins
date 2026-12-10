@@ -1,6 +1,6 @@
 {
   "name": "@omercnet/paseo-fresh-worktrees",
-  "description": "Fast-forwards clean local base branches before Paseo creates branch-off worktrees",
+  "description": "Shows when Paseo worktrees fall behind their base and fast-forwards clean local bases",
   "license": "MIT",
   "author": "Omer Cohen",
   "repository": {

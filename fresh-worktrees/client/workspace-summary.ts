@@ -13,6 +13,8 @@ export interface WorkspaceSummary {
   remove(id: string): void;
   clear(): void;
   refreshAll(): Promise<RefreshReport>;
+  /** Fetches the workspace's base again and recounts. */
+  recheck(id: string): Promise<void>;
 }
 
 export type RefreshOutcome = "updated" | "unchanged" | "dirty" | "unavailable";
@@ -47,6 +49,7 @@ export function createWorkspaceSummary({ refreshRoot, recheck }: RefreshActions)
     for (const listener of listeners) listener();
   }
   return {
+    recheck,
     getSnapshot: () => entries,
     subscribe(listener: () => void) {
       listeners.add(listener);
