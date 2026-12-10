@@ -407,7 +407,7 @@ function ReadyPrRadarSettings({
           />
           <ComboSelect
             label="GitHub host"
-            hint="Set for GitHub Enterprise (passed to gh as GH_HOST). Log in there with gh auth login --hostname <host>."
+            hint="Set for GitHub Enterprise (passed to gh as GH_HOST). Log in there with gh auth login --hostname <host>. Launching agents from pull requests needs this empty or github.com."
             value={settings.values.githubHost}
             placeholder="github.com"
             options={GITHUB_HOST_OPTIONS}

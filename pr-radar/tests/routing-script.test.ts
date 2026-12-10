@@ -59,7 +59,11 @@ describe("runRoutingScriptHandler", () => {
   ) {
     return runRoutingScriptHandler(
       { payload },
-      async () => ({ sourceCodeDir: "/nonexistent-source-dir", routingScriptPath: script }),
+      async () => ({
+        sourceCodeDir: "/nonexistent-source-dir",
+        routingScriptPath: script,
+        githubHost: "",
+      }),
       limits,
     );
   }
@@ -852,7 +856,7 @@ describe("runRoutingScriptHandler", () => {
       await vi.waitFor(() => expect(existsSync(log)).toBe(true));
       const slowSettings = async () => {
         await pause(250);
-        return { sourceCodeDir: "/nonexistent-source-dir", routingScriptPath: b };
+        return { sourceCodeDir: "/nonexistent-source-dir", routingScriptPath: b, githubHost: "" };
       };
       // B arrives first but reads its settings slowly; C and D arrive in the same tick.
       const second = runRoutingScriptHandler({ payload: {} }, slowSettings, LONG);
@@ -906,7 +910,11 @@ describe("runRoutingScriptHandler", () => {
       const hang = writeScript(root, "hang-first.sh", "sleep 30");
       const slowSettings = async () => {
         await pause(600);
-        return { sourceCodeDir: "/nonexistent-source-dir", routingScriptPath: hang };
+        return {
+          sourceCodeDir: "/nonexistent-source-dir",
+          routingScriptPath: hang,
+          githubHost: "",
+        };
       };
       const startedAt = Date.now();
       const failure = await runRoutingScriptHandler({ payload: {} }, slowSettings, {

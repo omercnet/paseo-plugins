@@ -12,7 +12,18 @@ import {
   type SettingsParse,
   syncFieldFromServer,
 } from "../client/settings-save";
-import { DEFAULT_PR_RADAR_SETTINGS, type LabelFallbackRule } from "../shared/settings";
+import {
+  DEFAULT_PR_RADAR_SETTINGS,
+  type LabelFallbackRule,
+  PrRadarSettingsSchema,
+} from "../shared/settings";
+
+describe("needs-you notifications", () => {
+  test("are off until the user turns them on", () => {
+    expect(DEFAULT_PR_RADAR_SETTINGS.notifyNeedsYou).toBe(false);
+    expect(PrRadarSettingsSchema.parse({}).notifyNeedsYou).toBe(false);
+  });
+});
 
 type Doc = { routingLabelFallbacks: LabelFallbackRule[]; routingLabelPrefixes: string };
 

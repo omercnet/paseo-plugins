@@ -13,7 +13,10 @@ const CLONE_TIMEOUT_MS = 120_000;
 const MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 
 /** The server-side settings the handlers trust; RPC input never supplies these paths. */
-export type WorkspaceOpsSettings = Pick<PrRadarSettings, "sourceCodeDir" | "routingScriptPath">;
+export type WorkspaceOpsSettings = Pick<
+  PrRadarSettings,
+  "sourceCodeDir" | "routingScriptPath" | "githubHost"
+>;
 export type ReadWorkspaceSettings = () => Promise<WorkspaceOpsSettings>;
 
 // Environment handed to child processes. Everything else in the daemon's environment (API keys,
@@ -1039,6 +1042,14 @@ async function prepareLockedWorkspaceCwd(
   }
 
   const settings = await readSettings();
+  // Clone, remote matching and fetch are github.com only; a launch would check out the same-named
+  // github.com repository while the prompt cites the Enterprise pull request.
+  const host = settings.githubHost.toLowerCase();
+  if (host && host !== "github.com") {
+    throw new Error(
+      `Cannot launch from ${host}: PR Radar clones and fetches pull requests from github.com only. Clear the GitHub host setting to launch, or open the pull request on ${host} yourself.`,
+    );
+  }
   const sourceDir = await resolveSourceDir(settings.sourceCodeDir);
   let baseRoot = input.targetDir ? expandUserPath(input.targetDir) : "";
   if (input.targetDir) {

@@ -10,4 +10,4 @@ Requires Paseo 0.20.3 or later on the daemon and the app. The GitHub CLI (`gh`) 
 - Runs `gh` on the daemon host, using your `gh` credentials, to get your login, search your authored and review-requested open pull requests, and read review, mergeability and check status from GitHub.
 - Remembers each pull request's last-seen state on the daemon host to show what changed since you last marked updates as seen.
 - On "needs you" rows, an action sends a prompt to an existing agent in the linked workspace or starts a new agent there with one of your configured agent profiles. If there is no workspace but a local project exists, it creates a checkout of the pull request first. The prompt asks the agent to review the pull request or fix its blocker, and not to merge.
-- Sends a notification when a pull request starts to need you (on by default; turn it off in the settings). While on, it keeps checking GitHub every 2 minutes on the daemon host even with no app open.
+- Sends a notification when a pull request starts to need you (off by default; turn it on in the settings). While on, it keeps checking GitHub every 2 minutes on the daemon host even with no app open.

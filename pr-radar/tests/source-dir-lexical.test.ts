@@ -56,7 +56,11 @@ const { listLocalDirsHandler, prepareWorkspaceCwdHandler } = await import(
 const tempRoot = realpathSync(mkdtempSync(join(tmpdir(), "pr-radar-lexical-")));
 const sourceDir = join(tempRoot, "src");
 mkdirSync(sourceDir);
-const readSettings = async () => ({ sourceCodeDir: sourceDir, routingScriptPath: "" });
+const readSettings = async () => ({
+  sourceCodeDir: sourceDir,
+  routingScriptPath: "",
+  githubHost: "",
+});
 
 function outsideSourceDir(paths: readonly string[]): string[] {
   return paths.filter((path) => {
