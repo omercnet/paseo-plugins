@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statfsSync } from "node:fs";
 import os from "node:os";
 import { HISTORY_EVERY_MS, HISTORY_LENGTH, type Sample } from "../shared/usage";
 import { defaultScan } from "./platform";
-import { type Scan, trackSessions } from "./processes";
+import { DEFAULT_RULES, type Scan, type SessionRules, trackSessions } from "./processes";
 
 export interface CpuTimes {
   idle: number;
@@ -109,6 +109,7 @@ interface SamplerOptions {
   readDisk?: () => number | null;
   /** Lists processes, or returns null where that is not possible. */
   scan?: Scan;
+  rules?: () => SessionRules;
   totalMemory?: () => number;
   now?: () => number;
 }
@@ -124,6 +125,7 @@ export function startSampler({
   readMemory = memoryPercent,
   readDisk = diskPercent,
   scan = defaultScan(),
+  rules = () => DEFAULT_RULES,
   totalMemory = os.totalmem,
   now = Date.now,
 }: SamplerOptions = {}) {
@@ -134,7 +136,7 @@ export function startSampler({
   let cpu: number | null = null;
   let io: number | null = null;
   const history: Sample[] = [];
-  const sessions = trackSessions(scan, previousAt);
+  const sessions = trackSessions(scan, previousAt, rules);
   const current = (): Sample => ({ cpu, memory: readMemory(), disk: readDisk(), io });
 
   const timer = setInterval(() => {

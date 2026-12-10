@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   attribute,
+  DEFAULT_RULES,
   HEAVY_MEMORY_SHARE,
   HEAVY_SCANS,
   type Listing,
@@ -14,6 +15,7 @@ import {
   readPageSize,
   readProcs,
   SCAN_EVERY_MS,
+  type SessionRules,
   trackSessions,
 } from "../server/processes";
 
@@ -314,8 +316,13 @@ describe("trackSessions", () => {
   }
 
   /** Runs scans at every interval and reports whether the session is flagged after each. */
-  function flags(scan: () => ProcInfo[] | null, scans: number, total = 16 * GIB) {
-    const tracker = trackSessions(scan, 0);
+  function flags(
+    scan: () => ProcInfo[] | null,
+    scans: number,
+    total = 16 * GIB,
+    rules: SessionRules = DEFAULT_RULES,
+  ) {
+    const tracker = trackSessions(scan, 0, () => rules);
     const out: boolean[] = [];
     for (let n = 1; n <= scans; n++) {
       tracker.update(n * SCAN_EVERY_MS);
@@ -354,6 +361,36 @@ describe("trackSessions", () => {
     const tracker = trackSessions(scripted([0], HEAVY_MEMORY_SHARE * total), 0);
     tracker.update(SCAN_EVERY_MS);
     expect(tracker.read(total).sessions?.[0]?.heavy).toBe(true);
+  });
+
+  it("follows the configured core count, hold time and memory share", () => {
+    const rules = { ...DEFAULT_RULES, heavyCores: 2, heavyScans: 2 };
+    expect(flags(scripted([1.5, 1.5, 1.5]), 3, 16 * GIB, rules)).toEqual([false, false, false]);
+    expect(flags(scripted([2, 2]), 2, 16 * GIB, rules)).toEqual([false, true]);
+    const half = { ...DEFAULT_RULES, heavyMemoryShare: 0.5 };
+    expect(flags(scripted([0], 0.3 * 16 * GIB), 1, 16 * GIB, half)).toEqual([false]);
+  });
+
+  it("keeps each session's cores per scan, oldest first", () => {
+    const tracker = trackSessions(scripted([1, 2, 3]), 0);
+    for (let n = 1; n <= 3; n++) tracker.update(n * SCAN_EVERY_MS);
+    const history = tracker.read(16 * GIB).sessions?.[0]?.history ?? [];
+    expect(history.map((cores) => Math.round(cores))).toEqual([1, 2, 3]);
+  });
+
+  it("scans nothing while scanning is off, and starts over from a baseline when turned on", () => {
+    let rules = { ...DEFAULT_RULES, scan: false };
+    const scan = vi.fn(scripted([1, 1, 1]));
+    const tracker = trackSessions(scan, 0, () => rules);
+    tracker.update(SCAN_EVERY_MS);
+    expect(scan).not.toHaveBeenCalled();
+    expect(tracker.read(GIB).sessions).toBeNull();
+    rules = DEFAULT_RULES;
+    tracker.update(2 * SCAN_EVERY_MS); // the baseline, at once
+    expect(scan).toHaveBeenCalledOnce();
+    expect(tracker.read(GIB).sessions).toEqual([]);
+    tracker.update(3 * SCAN_EVERY_MS);
+    expect(tracker.read(GIB).sessions).toHaveLength(1);
   });
 
   it("forgets a session's history when it disappears for a scan", () => {

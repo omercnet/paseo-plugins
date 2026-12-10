@@ -1,9 +1,10 @@
 {
   "id": "top",
-  "description": "CPU, memory and disk usage of the selected host in the sidebar footer.",
+  "name": "Top",
+  "description": "CPU, memory and disk usage of the selected host, and which agent sessions are responsible.",
   "icon": "icon.png",
   "media": [
     "https://raw.githubusercontent.com/omercnet/paseo-plugins/pr-assets-top/top-screen.jpg"
   ],
-  "requirements": { "paseo": ">=0.13.0" }
+  "requirements": { "paseo": ">=0.20.3", "app": ">=0.20.3" }
 }

@@ -22,7 +22,7 @@ interface Load {
 }
 
 interface Known {
-  agents: Map<string, { title: string | null; workspaceId: string | null }>;
+  agents: Map<string, { title: string | null; workspaceId: string | null; provider: string }>;
   workspaces: Map<string, string>;
 }
 
@@ -114,7 +114,11 @@ export function createOwnership(now = Date.now, firstFetchTimeoutMs = FIRST_FETC
           agents: new Map(
             agents.map(({ agent }) => [
               agent.id,
-              { title: agent.title ?? null, workspaceId: agent.workspaceId ?? null },
+              {
+                title: agent.title ?? null,
+                workspaceId: agent.workspaceId ?? null,
+                provider: agent.provider,
+              },
             ]),
           ),
           workspaces: new Map(
@@ -132,7 +136,13 @@ export function createOwnership(now = Date.now, firstFetchTimeoutMs = FIRST_FETC
     return run.done;
   };
 
-  const ownership = async (paseo: PaseoApi, sessions: Session[], other: Load) => {
+  /** `limit` caps the list; sessions past it are folded into `other`. */
+  const ownership = async (
+    paseo: PaseoApi,
+    sessions: Session[],
+    other: Load,
+    limit = MAX_SESSIONS,
+  ) => {
     if (sessions.length === 0) return { sessions, other };
 
     const ids = sessions.map((session) => session.agentId);
@@ -165,14 +175,15 @@ export function createOwnership(now = Date.now, firstFetchTimeoutMs = FIRST_FETC
         ...session,
         title: agent.title,
         workspace: (agent.workspaceId && known?.workspaces.get(agent.workspaceId)) || null,
+        provider: agent.provider,
       });
     }
     // Callers hand sessions over flagged first, then busiest, so the cap drops the least important.
-    for (const session of own.slice(MAX_SESSIONS)) {
+    for (const session of own.slice(limit)) {
       rest.cores += session.cores;
       rest.rss += session.rss;
     }
-    return { sessions: own.slice(0, MAX_SESSIONS), other: rest };
+    return { sessions: own.slice(0, limit), other: rest };
   };
 
   return Object.assign(ownership, {

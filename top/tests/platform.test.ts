@@ -258,12 +258,6 @@ describe("the platform readers", () => {
       "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
     );
   });
-
-  it("list nothing when per-session load is switched off", async () => {
-    for (const platform of ["linux", "darwin", "win32"] as const) {
-      expect(await defaultScan(platform, { PASEO_TOP_SESSIONS: "off" })()).toBeNull();
-    }
-  });
 });
 
 /**

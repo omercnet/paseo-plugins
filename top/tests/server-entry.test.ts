@@ -2,7 +2,9 @@ import type { PaseoApi } from "@getpaseo/client";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { describe, expect, it, vi } from "vitest";
 import contribute from "../index.server";
+import { SCAN_EVERY_MS } from "../server/processes";
 import { startSampler } from "../server/usage";
+import { topSettings } from "../shared/settings";
 import { getUsage, type Session } from "../shared/usage";
 
 vi.mock("../server/usage", () => ({ startSampler: vi.fn() }));
@@ -21,23 +23,36 @@ const session: Session = {
   agentId: "a1",
   title: null,
   workspace: null,
+  provider: null,
   cores: 1,
   rss: 1,
   command: "x",
   processes: 1,
   heavy: false,
+  history: [],
 };
 
-function setup(sessions: Session[] | null) {
+function setup(sessions: Session[] | null, notify = true) {
   const stop = vi.fn();
   vi.mocked(startSampler).mockReturnValue({ usage: () => ({ ...base, sessions }), stop } as never);
   const handle = vi.fn();
-  const cleanup = contribute({ handle } as unknown as PluginServerContext);
+  const send = vi.fn().mockResolvedValue({ status: "sent", notificationId: "n1" });
+  const values = { ...topSettings.schema.parse({}), notify };
+  const cleanup = contribute({
+    handle,
+    notifications: { send },
+    registerSettings: () => ({
+      read: async () => ({ status: "ready", revision: "r1", values }),
+      subscribe: () => () => {},
+    }),
+  } as unknown as PluginServerContext);
   const list = vi.fn();
   const paseo = {
     agents: {
       list: list.mockResolvedValue({
-        entries: [{ agent: { id: "a1", title: "Fix login", workspaceId: "w1" } }],
+        entries: [
+          { agent: { id: "a1", title: "Fix login", workspaceId: "w1", provider: "codex" } },
+        ],
         pageInfo: { hasMore: false, nextCursor: null },
       }),
     },
@@ -49,7 +64,7 @@ function setup(sessions: Session[] | null) {
     },
   } as unknown as PaseoApi;
   const handler = handle.mock.calls[0]?.[1] as (input: object, ctx: { paseo: PaseoApi }) => unknown;
-  return { stop, cleanup, call: () => handler({}, { paseo }), list };
+  return { stop, cleanup, call: () => handler({}, { paseo }), list, send };
 }
 
 describe("server entry", () => {
@@ -72,7 +87,7 @@ describe("server entry", () => {
     const { call } = setup([session]);
     expect(await call()).toMatchObject({
       cpu: 1,
-      sessions: [{ agentId: "a1", title: "Fix login", workspace: "main" }],
+      sessions: [{ agentId: "a1", title: "Fix login", workspace: "main", provider: "codex" }],
     });
   });
 
@@ -99,5 +114,32 @@ describe("server entry", () => {
     cleanup();
     expect(options.signal.aborted).toBe(true);
     expect(await answered).toMatchObject({ sessions: [], other: { cores: 1, rss: 1 } });
+  });
+
+  it("notifies once when one of this daemon's sessions turns heavy, not while it stays heavy", async () => {
+    vi.useFakeTimers();
+    const foreign = { ...session, agentId: "other-daemon", heavy: true };
+    const { call, cleanup, send } = setup([{ ...session, heavy: true }, foreign]);
+    await call();
+    await vi.advanceTimersByTimeAsync(SCAN_EVERY_MS * 3);
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Fix login is heavy",
+        open: { type: "agent", agentId: "a1" },
+      }),
+    );
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("sends nothing when notifications are turned off", async () => {
+    vi.useFakeTimers();
+    const { call, cleanup, send } = setup([{ ...session, heavy: true }], false);
+    await call();
+    await vi.advanceTimersByTimeAsync(SCAN_EVERY_MS * 2);
+    expect(send).not.toHaveBeenCalled();
+    cleanup();
+    vi.useRealTimers();
   });
 });

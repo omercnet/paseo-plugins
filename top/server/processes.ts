@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import os from "node:os";
-import type { Session } from "../shared/usage";
+import type { TopSettings } from "../shared/settings";
+import { HISTORY_LENGTH, type Session } from "../shared/usage";
 
 const CLOCK_TICKS = 100;
 const CPUS = Math.max(1, os.availableParallelism());
@@ -193,10 +194,36 @@ export function attribute(
 }
 
 export const SCAN_EVERY_MS = 10_000;
-/** A session is heavy at one busy core held for three scans (30 seconds), or a quarter of memory. */
+/** By default a session is heavy at one busy core held for three scans (30s), or a quarter of memory. */
 export const HEAVY_CORES = 1;
 export const HEAVY_SCANS = 3;
 export const HEAVY_MEMORY_SHARE = 0.25;
+
+/** Whether processes are scanned at all, and when a session counts as heavy. */
+export interface SessionRules {
+  scan: boolean;
+  heavyCores: number;
+  heavyScans: number;
+  heavyMemoryShare: number;
+}
+
+export const DEFAULT_RULES: SessionRules = {
+  scan: true,
+  heavyCores: HEAVY_CORES,
+  heavyScans: HEAVY_SCANS,
+  heavyMemoryShare: HEAVY_MEMORY_SHARE,
+};
+
+/** Until the settings are read nothing is scanned, so a user who turned scanning off never gets one. */
+export function sessionRules(settings: TopSettings | null): SessionRules {
+  if (!settings) return { ...DEFAULT_RULES, scan: false };
+  return {
+    scan: settings.sessions > 0,
+    heavyCores: settings.heavyCores,
+    heavyScans: Math.max(1, Math.round((settings.heavySeconds * 1000) / SCAN_EVERY_MS)),
+    heavyMemoryShare: settings.heavyMemoryPercent / 100,
+  };
+}
 
 /** A process list read some time after the scan started, which a lister that knows says. */
 export interface Listing {
@@ -215,23 +242,28 @@ const NO_LOAD = { cores: 0, rss: 0 };
 const MAX_RETRY_MS = 5 * 60_000;
 
 /**
- * Rescans every `SCAN_EVERY_MS` and remembers a short window of each session's CPU, so a one-scan
+ * Rescans every `SCAN_EVERY_MS` and remembers a short history of each session's CPU, so a one-scan
  * spike does not flag it. Until a scan has worked there is nothing to diff against, so sessions are
  * unavailable (null) once a scan has failed; they are also unavailable after a lasting failure,
  * never an empty list, which would claim that nothing is running. A failed scan after a good one
  * keeps the last readings for a while. Failures are retried ever more slowly, since a lister that
  * fails three times in a row is usually blocked, not unlucky. One scan runs at a time, timed from
- * when it started plus the delay its lister reports.
+ * when it started plus the delay its lister reports. While `rules` turn scanning off nothing is
+ * scanned, sessions are unavailable, and turning it back on starts from a fresh baseline.
  */
-export function trackSessions(scan: Scan, startedAt: number) {
+export function trackSessions(
+  scan: Scan,
+  startedAt: number,
+  rules: () => SessionRules = () => DEFAULT_RULES,
+) {
   let previous: Map<string, number> | null = null;
   let latest: Pick<Attribution, "sessions" | "other"> = { sessions: [], other: NO_LOAD };
   let scannedAt = startedAt;
-  let triedAt = startedAt;
+  let triedAt = Number.NEGATIVE_INFINITY;
   let failures = 0;
   let pending = false;
   let unavailable = false;
-  let recent = new Map<string, number[]>();
+  let history = new Map<string, number[]>();
 
   const settle = (result: ProcInfo[] | Listing | null, at: number) => {
     if (!result) {
@@ -240,7 +272,7 @@ export function trackSessions(scan: Scan, startedAt: number) {
       if (++failures >= HEAVY_SCANS) {
         unavailable = true;
         latest = { sessions: [], other: NO_LOAD };
-        recent = new Map();
+        history = new Map();
       } else if (!previous) unavailable = true;
       return;
     }
@@ -257,10 +289,10 @@ export function trackSessions(scan: Scan, startedAt: number) {
     }
     previous = next.ticks;
     latest = { sessions: next.sessions, other: next.other };
-    recent = new Map(
+    history = new Map(
       next.sessions.map(({ agentId, cores }) => [
         agentId,
-        [...(recent.get(agentId) ?? []), cores].slice(-HEAVY_SCANS),
+        [...(history.get(agentId) ?? []), cores].slice(-HISTORY_LENGTH),
       ]),
     );
   };
@@ -283,10 +315,17 @@ export function trackSessions(scan: Scan, startedAt: number) {
         pending = false;
       });
   };
-  start(startedAt);
+  if (rules().scan) start(startedAt);
 
   return {
     update(at: number) {
+      if (!rules().scan) {
+        previous = null;
+        latest = { sessions: [], other: NO_LOAD };
+        history = new Map();
+        failures = 0;
+        return;
+      }
       const wait =
         failures < HEAVY_SCANS
           ? SCAN_EVERY_MS
@@ -297,14 +336,23 @@ export function trackSessions(scan: Scan, startedAt: number) {
       sessions: Session[] | null;
       other: { cores: number; rss: number };
     } {
-      if (unavailable) return { sessions: null, other: NO_LOAD };
+      const { scan: scanning, heavyCores, heavyScans, heavyMemoryShare } = rules();
+      if (unavailable || !scanning) return { sessions: null, other: NO_LOAD };
       const sessions = latest.sessions
         .map((session): Session => {
-          const window = recent.get(session.agentId) ?? [];
+          const cores = history.get(session.agentId) ?? [];
+          const window = cores.slice(-heavyScans);
           // Held for the whole window, not averaged, so one burst does not flag a session.
-          const sustained = window.length === HEAVY_SCANS && window.every((c) => c >= HEAVY_CORES);
-          const heavy = sustained || session.rss >= HEAVY_MEMORY_SHARE * totalMemory;
-          return { ...session, title: null, workspace: null, heavy };
+          const sustained = window.length === heavyScans && window.every((c) => c >= heavyCores);
+          const heavy = sustained || session.rss >= heavyMemoryShare * totalMemory;
+          return {
+            ...session,
+            title: null,
+            workspace: null,
+            provider: null,
+            heavy,
+            history: cores,
+          };
         })
         .sort((a, b) => Number(b.heavy) - Number(a.heavy) || b.cores - a.cores || b.rss - a.rss);
       return { sessions, other: latest.other };

@@ -7,11 +7,13 @@ const session = (agentId: string, cores = 1, rss = 10): Session => ({
   agentId,
   title: null,
   workspace: null,
+  provider: null,
   cores,
   rss,
   command: "x",
   processes: 1,
   heavy: false,
+  history: [],
 });
 
 const NONE = { cores: 0, rss: 0 };
@@ -20,6 +22,7 @@ interface Agent {
   id: string;
   title: string | null;
   workspaceId: string | null;
+  provider?: string;
 }
 
 interface Workspace {
@@ -29,7 +32,7 @@ interface Workspace {
 }
 
 const mine = (...ids: string[]): Agent[] =>
-  ids.map((id) => ({ id, title: `Title ${id}`, workspaceId: "w1" }));
+  ids.map((id) => ({ id, title: `Title ${id}`, workspaceId: "w1", provider: "codex" }));
 
 const MAIN: Workspace = { id: "w1", title: null, name: "main" };
 
@@ -85,7 +88,7 @@ describe("createOwnership: who owns a session", () => {
     const { paseo } = fakeDaemon();
     const result = await createOwnership()(paseo, [session("a1")], NONE);
     expect(result.sessions).toMatchObject([
-      { agentId: "a1", title: "Title a1", workspace: "main" },
+      { agentId: "a1", title: "Title a1", workspace: "main", provider: "codex" },
     ]);
   });
 
@@ -113,6 +116,9 @@ describe("createOwnership: who owns a session", () => {
     const result = await createOwnership()(paseo, sessions, NONE);
     expect(result.sessions.map((s) => s.agentId)).toEqual(ids.slice(0, MAX_SESSIONS));
     expect(result.other).toEqual({ cores: 3, rss: 30 });
+    const two = await createOwnership()(paseo, sessions, NONE, 2);
+    expect(two.sessions.map((s) => s.agentId)).toEqual(ids.slice(0, 2));
+    expect(two.other.cores).toBe(ids.length - 2);
   });
 
   it("leaves a session unnamed when its agent has no title or its workspace is unknown", async () => {

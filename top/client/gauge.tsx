@@ -141,23 +141,35 @@ interface SparklineProps {
   values: readonly (number | null)[];
   scale: number;
   width: number;
+  /** Bar height at full scale; 28 by default. */
+  height?: number;
   /** Bars always occupy `slots` positions, so a young history does not stretch. */
   slots: number;
   color: (value: number | null) => string;
 }
 
 /** A strip of bars for the last few minutes, so a spike is still visible after it passes. */
-export function Sparkline({ theme, values, scale, width, slots, color }: SparklineProps) {
+export function Sparkline({
+  theme,
+  values,
+  scale,
+  width,
+  height = 28,
+  slots,
+  color,
+}: SparklineProps) {
   const heights = sparkHeights(values, scale);
   const empty = Math.max(0, slots - values.length);
+  // A narrow strip leaves no room for wide gaps between its bars.
+  const gap = width >= slots * 4 ? 2 : 1;
   return (
     <View
       style={{
         width,
-        height: 28,
+        height,
         flexDirection: "row",
         alignItems: "flex-end",
-        gap: 2,
+        gap,
         borderBottomWidth: 1,
         borderBottomColor: theme.colors.border,
       }}
@@ -176,7 +188,7 @@ export function Sparkline({ theme, values, scale, width, slots, color }: Sparkli
             key={key}
             style={{
               flex: 1,
-              height: Math.max(2, (heights[sample] ?? 0) * 28),
+              height: Math.max(2, (heights[sample] ?? 0) * height),
               borderRadius: 1,
               backgroundColor: color(values[sample] ?? null),
               opacity: 0.35 + 0.65 * ((slot + 1) / slots),
