@@ -7,6 +7,8 @@ import { type ContextModePlatform, PANEL_PLATFORM } from "../shared/providers";
 import type { ContextModeSettings, contextModeSettings } from "../shared/settings";
 import { type BinaryResolution, type LaunchDescriptor, resolveContextModeBinary } from "./binary";
 import {
+  type ClaudeVersionLookup,
+  createClaudeVersionCheck,
   createIntegrationAudit,
   type ProviderConfigSource,
   readProviderOverrides,
@@ -46,6 +48,7 @@ export interface ContextModeHandlerDependencies {
     options: ContextModeProcessOptions,
   ) => Promise<McpInspection>;
   createAudit?: typeof createIntegrationAudit;
+  claudeVersion?: ClaudeVersionLookup;
 }
 
 type HandlerContext = { paseo?: ProviderConfigSource };
@@ -81,6 +84,7 @@ export function createContextModeHandlers(
       inspectContextMode(launch, {}, options));
   const probeOptions = dependencies.probeOptions ?? (() => contextModeProbeOptions());
   const buildAudit = dependencies.createAudit ?? createIntegrationAudit;
+  const claudeVersion = dependencies.claudeVersion ?? createClaudeVersionCheck();
   const cache = new Map<string, CacheEntry<BinaryStatus>>();
 
   async function settingsAndBinary(paseo: ProviderConfigSource | undefined): Promise<
@@ -175,12 +179,16 @@ export function createContextModeHandlers(
     });
   }
 
-  /** Provider activation only: no Context Mode process is started, so polling it is cheap. */
+  /**
+   * Provider activation: no Context Mode process is started. Claude's version comes from Paseo's
+   * provider diagnostic, cached for five minutes.
+   */
   async function audit(context?: HandlerContext): Promise<IntegrationAudit> {
     const resolved = await settingsAndBinary(context?.paseo);
     if (resolved.state === "unavailable") return { providers: [] };
     return buildAudit(resolved.settings, {
       providers: await readProviderOverrides(context?.paseo),
+      claudeVersion: (provider) => claudeVersion(context?.paseo, provider),
     });
   }
 

@@ -118,12 +118,12 @@ function ReadyContextModeSettings({ settings, theme }: ReadyContextModeSettingsP
 
       <SettingsSection
         title="Agent activation"
-        info="Context Mode is added to supported Paseo agents when their sessions are created."
+        info="Context Mode is added to supported Paseo agents each time they open. It is never saved on the agent."
       >
         <SettingsCard>
           <SettingsSwitch
             label="Automatically activate Context Mode"
-            hint="Inject the Context Mode MCP server into new Claude, Codex, Copilot, and OpenCode agents"
+            hint="Add the Context Mode MCP server to Claude, Codex, Copilot, and OpenCode agents created since this plugin version"
             value={settings.values.autoInject}
             disabled={settings.saving}
             onValueChange={(autoInject) => save({ autoInject })}

@@ -751,6 +751,7 @@ describe("RPC behavior", () => {
 
     expect(createAudit).toHaveBeenCalledWith(settings, {
       providers: { "claude-work": { extends: "claude", env: { A: "1" } } },
+      claudeVersion: expect.any(Function),
     });
     expect(inspect).not.toHaveBeenCalled();
   });

@@ -137,6 +137,40 @@ describe("structured actions", () => {
     });
   });
 
+  test("leads a Claude doctor with the Claude Code version Paseo reports", async () => {
+    const doctorWith = (version: string) =>
+      createContextModeActionHandlers(settingsHandle(), {
+        resolveBinary: async () => ({
+          state: "found",
+          path: "/bin/context-mode",
+          source: "bundled",
+          launch: { program: "/bin/context-mode", args: [] },
+        }),
+        probeOptions,
+        callTool: async () => "",
+      }).doctor(
+        { provider: "claude" },
+        {
+          paseo: {
+            config: { get: async () => ({ config: {} }) },
+            providers: {
+              diagnostic: async () => ({
+                diagnostic: `Claude Code\n  Binary: claude\n  Version: ${version} (Claude Code)`,
+              }),
+            },
+          },
+        },
+      );
+
+    expect((await doctorWith("2.1.326")).rows).toEqual([
+      { check: "Claude Code version", status: "ok", detail: "2.1.326" },
+    ]);
+    expect((await doctorWith("2.1.99")).rows[0]).toMatchObject({
+      status: "error",
+      fix: "Update Claude Code to 2.1.326 or later",
+    });
+  });
+
   test("deletes the doctor report even when upstream prints its path with ~", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "paseo-context-mode-doctor-"));
     const reports = join(dataDir, "reports");

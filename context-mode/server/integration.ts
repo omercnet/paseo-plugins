@@ -3,7 +3,11 @@ import { open, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import type { IntegrationAudit, ProviderIntegration } from "../shared/contracts";
+import {
+  type IntegrationAudit,
+  LAUNCH_MARKER,
+  type ProviderIntegration,
+} from "../shared/contracts";
 import {
   CONTEXT_MODE_PROVIDERS,
   type ContextModePlatform,
@@ -31,13 +35,17 @@ type McpServer = {
 };
 
 type CreateRequest = {
-  config: {
-    provider: string;
-    cwd?: string;
-    internal?: boolean;
-    mcpServers?: Readonly<Record<string, unknown>>;
-  };
-  env?: Readonly<Record<string, string>>;
+  config: { provider: string; internal?: boolean; mcpServers?: Readonly<Record<string, unknown>> };
+  metadata?: Readonly<Record<string, unknown>>;
+};
+
+type OpenRequest = {
+  provider: string;
+  cwd: string;
+  purpose: string;
+  env: Readonly<Record<string, string>>;
+  metadata: Readonly<Record<string, unknown>>;
+  mcpServers: Readonly<Record<string, unknown>>;
 };
 
 export interface IntegrationDependencies {
@@ -46,6 +54,7 @@ export interface IntegrationDependencies {
   fileContains?: (path: string, text: string) => Promise<boolean>;
   env?: NodeJS.ProcessEnv;
   providers?: ProviderOverrides;
+  claudeVersion?: (provider: string) => ClaudeVersionCheck;
 }
 
 export type ProviderOverrides = Readonly<
@@ -55,6 +64,68 @@ export type ProviderOverrides = Readonly<
 /** Structural slice of the hook/RPC `paseo` API; avoids a client-package import. */
 export interface ProviderConfigSource {
   config: { get(): Promise<{ config: { providers?: unknown; plugins?: unknown } }> };
+  providers?: { diagnostic(provider: string): Promise<{ diagnostic: string }> };
+}
+
+/** Paseo 0.20 hands MCP servers to Claude Code over stdin, which older Claude Code cannot read. */
+export const CLAUDE_MCP_MIN_VERSION = "2.1.326";
+
+export function claudeVersionOutdated(version: string): boolean {
+  const found = version.split(".").map(Number);
+  const minimum = CLAUDE_MCP_MIN_VERSION.split(".").map(Number);
+  for (let index = 0; index < 3; index++) {
+    if (found[index] !== minimum[index]) return found[index] < minimum[index];
+  }
+  return false;
+}
+
+export function outdatedClaudeWarning(version: string): string {
+  return `Claude Code ${version} cannot load MCP servers from Paseo, so Context Mode is left off. Update Claude Code to ${CLAUDE_MCP_MIN_VERSION} or later.`;
+}
+
+export interface ClaudeVersionCheck {
+  /** Undefined until `result` settles; null when Paseo reports no version. */
+  version: string | null | undefined;
+  result: Promise<string | null>;
+}
+
+export type ClaudeVersionLookup = (
+  paseo: ProviderConfigSource | undefined,
+  provider: string,
+  fresh?: boolean,
+) => ClaudeVersionCheck;
+
+async function readClaudeVersion(
+  paseo: ProviderConfigSource | undefined,
+  provider: string,
+): Promise<string | null> {
+  try {
+    const result = await paseo?.providers?.diagnostic(provider);
+    return /^\s*Version:\s*(\d+\.\d+\.\d+)/m.exec(result?.diagnostic ?? "")?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Claude Code version per provider id, from the `Version:` row of Paseo's provider diagnostic so a
+ * configured command is honored. Cached because each read runs the CLI.
+ */
+export function createClaudeVersionCheck(ttlMs = 5 * 60_000, now = Date.now): ClaudeVersionLookup {
+  const checks = new Map<string, { at: number; check: ClaudeVersionCheck }>();
+  return (paseo, provider, fresh = false) => {
+    const cached = checks.get(provider);
+    if (!fresh && cached && now() - cached.at < ttlMs) return cached.check;
+    const check: ClaudeVersionCheck = {
+      version: undefined,
+      result: readClaudeVersion(paseo, provider),
+    };
+    void check.result.then((version) => {
+      check.version = version;
+    });
+    checks.set(provider, { at: now(), check });
+    return check;
+  };
 }
 
 /**
@@ -342,9 +413,9 @@ async function hostOnlyIntegration(
 const ACTIVATION_DETAIL: Readonly<Record<ProviderIntegration["activation"], string>> = {
   native:
     "Context Mode is already registered natively for this provider, so duplicate MCP injection is disabled. Already-running agents may need a provider refresh or restart to load it.",
-  mcp: "The Context Mode MCP server is injected only when a new Paseo agent is created. Existing agents keep their saved MCP configuration and must be recreated or configured manually to gain its tools.",
+  mcp: "Paseo adds the Context Mode MCP server each time an agent opens, for agents created since this plugin version. It is never saved on the agent, so it follows provider switches and setting changes. Agents created earlier keep the MCP configuration they were created with.",
   disabled:
-    "Automatic activation is disabled. Existing and new agents keep their current MCP configuration.",
+    "Automatic activation is off, so agents open without the Context Mode server. Servers saved on agents by earlier plugin versions stay.",
 };
 
 export async function createIntegrationAudit(
@@ -377,33 +448,70 @@ export async function createIntegrationAudit(
       ));
     let activation: ProviderIntegration["activation"] = "disabled";
     if (settings.autoInject) activation = native ? "native" : "mcp";
-    providers.push({ provider, platform, activation, detail: ACTIVATION_DETAIL[activation] });
+    const row: ProviderIntegration = {
+      provider,
+      platform,
+      activation,
+      detail: ACTIVATION_DETAIL[activation],
+    };
+    if (activation === "mcp" && platform === "claude-code") {
+      const version = await dependencies.claudeVersion?.(provider).result;
+      if (version && claudeVersionOutdated(version)) row.warning = outdatedClaudeWarning(version);
+    }
+    providers.push(row);
   }
   return { providers };
 }
 
-export async function injectContextModeOnCreate<T extends CreateRequest>(
+/**
+ * Marks a new agent for launch injection. Internal helpers are left alone, and so is an agent
+ * created with its own `context-mode` server, which a launch server of that name would collide with.
+ */
+export function markForLaunchInjection<T extends CreateRequest>(request: T): T {
+  if (request.config.internal || Object.hasOwn(request.config.mcpServers ?? {}, "context-mode")) {
+    return request;
+  }
+  return { ...request, metadata: { ...request.metadata, [LAUNCH_MARKER]: true } };
+}
+
+/** A marked agent opened to run, not to read its history. */
+export function launchInjectionCandidate(request: Pick<OpenRequest, "purpose" | "metadata">) {
+  return request.purpose === "interactive" && request.metadata[LAUNCH_MARKER] === true;
+}
+
+/**
+ * Adds the server to the agent's launch, never to its saved config, so it follows resumes,
+ * restarts and provider switches, and goes away with the plugin.
+ */
+export async function injectContextModeOnOpen<T extends OpenRequest>(
   request: T,
   settings: ContextModeSettings,
   launch: LaunchDescriptor,
   dependencies: IntegrationDependencies = {},
 ): Promise<T> {
+  // Newer Paseo releases say whether this open accepts MCP servers; 0.20.3 leaves it out.
+  const { capabilities } = request as T & { capabilities?: { mcpServers?: boolean } };
   if (
     !settings.autoInject ||
-    request.config.internal ||
-    Object.hasOwn(request.config.mcpServers ?? {}, "context-mode")
+    !launchInjectionCandidate(request) ||
+    capabilities?.mcpServers === false
   ) {
     return request;
   }
-  const { platform, env } = resolveProvider(request.config.provider, dependencies.providers ?? {});
+  const { platform, env } = resolveProvider(request.provider, dependencies.providers ?? {});
   if (platform === null) return request;
+  if (platform === "claude-code") {
+    // Read from the cache only: the open waits on this hook, and an unknown version is let through.
+    const version = dependencies.claudeVersion?.(request.provider).version;
+    if (version && claudeVersionOutdated(version)) return request;
+  }
   if (
     settings.preferNativeIntegrations &&
     (await nativeIntegrationDetected(
       platform,
       {
         home: dependencies.home ?? homedir(),
-        cwd: request.config.cwd,
+        cwd: request.cwd,
         env: { ...(dependencies.env ?? process.env), ...env, ...request.env },
       },
       dependencies,
@@ -424,11 +532,5 @@ export async function injectContextModeOnCreate<T extends CreateRequest>(
       ),
     },
   };
-  return {
-    ...request,
-    config: {
-      ...request.config,
-      mcpServers: { ...request.config.mcpServers, "context-mode": server },
-    },
-  };
+  return { ...request, mcpServers: { ...request.mcpServers, "context-mode": server } };
 }

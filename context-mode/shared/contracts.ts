@@ -2,6 +2,12 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { ContextModePlatformSchema } from "./providers";
 
+/**
+ * Agent metadata key set at creation. Only marked agents get the server at launch: an agent made by
+ * an older plugin version may have it saved, and Paseo refuses a launch server with a saved name.
+ */
+export const LAUNCH_MARKER = "context-mode.launch";
+
 const refreshInput = z.object({ fresh: z.boolean().default(false) }).strict();
 /** `settings`: the user's own binary; `bundled`: the runtime shipped with the plugin. */
 const binarySource = z.enum(["settings", "bundled"]);
@@ -39,6 +45,8 @@ export const ProviderIntegrationSchema = z
     platform: ContextModePlatformSchema.nullable(),
     activation: z.enum(["native", "mcp", "disabled"]),
     detail: z.string().max(4_096),
+    /** Set when the provider cannot load the injected server, for example an outdated Claude Code. */
+    warning: z.string().max(4_096).optional(),
   })
   .strict();
 

@@ -1,62 +1,68 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, type Mock, test, vi } from "vitest";
 
+vi.mock("../client/chat-footer", () => ({ ContextModeChatFooter: () => null }));
 vi.mock("../client/footer", () => ({ ContextModeFooter: () => null }));
-vi.mock("../client/pill", () => ({
-  contributeContextModeComposerPills: () => () => {},
-}));
+vi.mock("../client/pill", () => ({ ContextModeComposerPill: () => null }));
 vi.mock("../client/surface", () => ({ ContextModeSurface: () => null }));
 vi.mock("../client/settings-screen", () => ({ ContextModeSettingsScreen: () => null }));
 
 import contribute from "../index.client";
 
+const METHODS = [
+  "addComposerPillItem",
+  "addSettingsScreen",
+  "addScreen",
+  "addSidebarFooterItem",
+  "addAction",
+  "addKeybinding",
+  "addCommandCenterItem",
+  "addChatFooterItem",
+] as const;
+
+function fakeClient(without: readonly string[] = []) {
+  const calls: { method: string; value: Record<string, unknown>; remove: Mock }[] = [];
+  const client: Record<string, unknown> = { openSettings: vi.fn() };
+  for (const method of METHODS) {
+    if (without.includes(method)) continue;
+    client[method] = vi.fn((value: Record<string, unknown>) => {
+      const remove = vi.fn();
+      calls.push({ method, value, remove });
+      return remove;
+    });
+  }
+  return { client, calls };
+}
+
 describe("client contributions", () => {
-  test("registers settings, screen, footer row, and global opener with cleanup", () => {
-    const removed = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
-    const registrations: Record<string, unknown> = {};
-    const client = {
-      addSettingsScreen: vi.fn((value) => {
-        registrations.settings = value;
-        return removed[0];
-      }),
-      addScreen: vi.fn((value) => {
-        registrations.screen = value;
-        return removed[1];
-      }),
-      addSidebarFooterItem: vi.fn((value) => {
-        registrations.sidebar = value;
-        return removed[2];
-      }),
-      addCommandCenterItem: vi.fn((value) => {
-        registrations.command = value;
-        return removed[3];
-      }),
-      openSettings: vi.fn(),
-    };
-
+  test("binds the opener and knowledge search to actions and cleans up in reverse", () => {
+    const { client, calls } = fakeClient();
     const cleanup = contribute(client as never);
+    const actions = calls.filter(({ method }) => method === "addAction").map(({ value }) => value);
 
-    expect(registrations.settings).toMatchObject({
-      id: "context-mode",
-      title: "Context Mode settings",
-    });
-    expect(registrations.screen).toMatchObject({ id: "context-mode", title: "Context Mode" });
-    expect(registrations.sidebar).toMatchObject({ id: "context-mode", title: "Context Mode" });
-    expect(registrations.command).toMatchObject({
-      id: "open-context-mode",
-      title: "Open Context Mode",
-      context: "global",
-    });
-
+    expect(actions.map(({ id }) => id)).toEqual(["open", "search-knowledge"]);
     const openScreen = vi.fn();
-    (registrations.command as { onSelect(input: { openScreen: unknown }): void }).onSelect({
-      openScreen,
+    for (const action of actions) (action.run as (context: unknown) => void)({ openScreen });
+    expect(openScreen.mock.calls).toEqual([
+      [{ screenId: "context-mode" }],
+      [{ screenId: "context-mode", params: { section: "knowledge" } }],
+    ]);
+    const items = calls.filter(({ method }) => method === "addCommandCenterItem");
+    expect(items.map(({ value }) => value.action)).toEqual(["open", "search-knowledge"]);
+    expect(calls.find(({ method }) => method === "addKeybinding")?.value).toEqual({
+      action: "open",
+      combo: "Mod+Shift+X",
     });
-    expect(openScreen).toHaveBeenCalledWith({ screenId: "context-mode" });
 
     cleanup();
-    for (const remove of removed) expect(remove).toHaveBeenCalledOnce();
-    expect(removed[3].mock.invocationCallOrder[0]).toBeLessThan(
-      removed[0].mock.invocationCallOrder[0],
+    for (const { remove } of calls) expect(remove).toHaveBeenCalledOnce();
+    expect(calls.at(-1)?.remove.mock.invocationCallOrder[0]).toBeLessThan(
+      calls[0].remove.mock.invocationCallOrder[0],
     );
+  });
+
+  test("skips the chat footer on apps without it", () => {
+    const { client, calls } = fakeClient(["addChatFooterItem"]);
+    contribute(client as never);
+    expect(calls.some(({ method }) => method === "addChatFooterItem")).toBe(false);
   });
 });

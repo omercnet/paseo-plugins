@@ -1,13 +1,16 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
+  createClaudeVersionCheck,
   createIntegrationAudit,
-  injectContextModeOnCreate,
+  injectContextModeOnOpen,
+  markForLaunchInjection,
   ompPluginEnabled,
   readProviderOverrides,
 } from "../server/integration";
+import { LAUNCH_MARKER } from "../shared/contracts";
 import { ContextModeSettingsSchema } from "../shared/settings";
 
 const launch = {
@@ -32,6 +35,27 @@ function server(platform: string, env: Record<string, string> = {}) {
   };
 }
 
+function open(
+  provider: string,
+  overrides: {
+    cwd?: string;
+    purpose?: string;
+    env?: Record<string, string>;
+    metadata?: Record<string, unknown>;
+    capabilities?: { mcpServers: boolean };
+  } = {},
+) {
+  return {
+    provider,
+    cwd: "/work",
+    purpose: "interactive",
+    env: {},
+    metadata: { [LAUNCH_MARKER]: true },
+    mcpServers: {},
+    ...overrides,
+  };
+}
+
 describe("provider-aware Context Mode activation", () => {
   test.each([
     ["claude", "claude-code"],
@@ -39,35 +63,23 @@ describe("provider-aware Context Mode activation", () => {
     ["copilot", "copilot-cli"],
     ["opencode", "opencode"],
   ])("injects the v2 MCP server for %s as --agent %s", async (provider, platform) => {
-    const result = await injectContextModeOnCreate(
-      { config: { provider, cwd: "/work", mcpServers: {} } },
-      settings,
-      launch,
-      noNative,
-    );
+    const result = await injectContextModeOnOpen(open(provider), settings, launch, noNative);
 
-    expect(result.config.mcpServers).toEqual({ "context-mode": server(platform) });
+    expect(result.mcpServers).toEqual({ "context-mode": server(platform) });
   });
 
   test.each(["cursor", "pi", "omp", "omp-plugin", "omp-plugin-team", "acp"])(
     "leaves %s unchanged",
     async (provider) => {
-      const request = { config: { provider, cwd: "/work", mcpServers: {} } };
+      const request = open(provider);
 
-      expect(await injectContextModeOnCreate(request, settings, launch, noNative)).toBe(request);
+      expect(await injectContextModeOnOpen(request, settings, launch, noNative)).toBe(request);
     },
   );
 
-  test("preserves existing MCP servers, request env, and the launch env", async () => {
-    const request = {
-      config: {
-        provider: "codex",
-        cwd: "/work",
-        mcpServers: { existing: { type: "http", url: "https://example.test/mcp" } },
-      },
-      env: { KEEP: "yes" },
-    };
-    const result = await injectContextModeOnCreate(
+  test("keeps the request env and adds the launch env to the server", async () => {
+    const request = open("codex", { env: { KEEP: "yes" } });
+    const result = await injectContextModeOnOpen(
       request,
       settings,
       { ...launch, env: { ELECTRON_RUN_AS_NODE: "1" } },
@@ -75,35 +87,32 @@ describe("provider-aware Context Mode activation", () => {
     );
 
     expect(result.env).toBe(request.env);
-    expect(result.config.mcpServers).toEqual({
-      existing: { type: "http", url: "https://example.test/mcp" },
+    expect(result.mcpServers).toEqual({
       "context-mode": server("codex", { ELECTRON_RUN_AS_NODE: "1" }),
     });
   });
 
   test("pins the data dir agents write to: the provider's, never a per-request one", async () => {
     const inject = async (
-      env: Record<string, string> | undefined,
+      env: Record<string, string>,
       providers: Record<string, { extends: string; env?: Record<string, string> }>,
     ) => {
-      const result = await injectContextModeOnCreate(
-        { config: { provider: "claude-work", cwd: "/work", mcpServers: {} }, env },
-        settings,
-        launch,
-        { ...noNative, providers },
-      );
-      return (result.config.mcpServers as Record<string, { env: Record<string, string> }>)[
-        "context-mode"
-      ]?.env;
+      const result = await injectContextModeOnOpen(open("claude-work", { env }), settings, launch, {
+        ...noNative,
+        providers,
+      });
+      return (result.mcpServers as Record<string, { env: Record<string, string> }>)["context-mode"]
+        ?.env;
     };
 
-    expect(await inject(undefined, { "claude-work": { extends: "claude" } })).toEqual({
+    expect(await inject({}, { "claude-work": { extends: "claude" } })).toEqual({
       CONTEXT_MODE_DATA_DIR: "/home/test/.context-mode",
     });
     expect(
-      await inject(undefined, {
-        "claude-work": { extends: "claude", env: { CONTEXT_MODE_DATA_DIR: "/srv/work" } },
-      }),
+      await inject(
+        {},
+        { "claude-work": { extends: "claude", env: { CONTEXT_MODE_DATA_DIR: "/srv/work" } } },
+      ),
     ).toEqual({ CONTEXT_MODE_DATA_DIR: "/srv/work" });
     expect(
       await inject(
@@ -113,30 +122,77 @@ describe("provider-aware Context Mode activation", () => {
     ).toEqual({ CONTEXT_MODE_DATA_DIR: "/srv/work" });
   });
 
-  test("never replaces an explicitly configured Context Mode MCP server", async () => {
-    const request = {
+  test("marks new agents, except internal ones and those created with their own server", () => {
+    const plain = { config: { provider: "codex" }, metadata: { other: 1 } };
+    const internal = { config: { provider: "claude", internal: true } };
+    const own = {
       config: {
         provider: "codex",
         mcpServers: { "context-mode": { type: "http", url: "https://context.example.test/mcp" } },
       },
     };
 
-    expect(await injectContextModeOnCreate(request, settings, launch, noNative)).toBe(request);
+    expect(markForLaunchInjection(plain).metadata).toEqual({ other: 1, [LAUNCH_MARKER]: true });
+    expect(markForLaunchInjection(internal)).toBe(internal);
+    expect(markForLaunchInjection(own)).toBe(own);
   });
 
-  test("does nothing for internal agents or when activation is off", async () => {
-    const internal = { config: { provider: "claude", internal: true, mcpServers: {} } };
-    const request = { config: { provider: "claude", mcpServers: {} } };
-
-    expect(await injectContextModeOnCreate(internal, settings, launch, noNative)).toBe(internal);
+  test("skips unmarked agents, history opens, opens without MCP, and activation off", async () => {
+    for (const request of [
+      open("claude", { metadata: {} }),
+      open("claude", { purpose: "history" }),
+      open("claude", { capabilities: { mcpServers: false } }),
+    ]) {
+      expect(await injectContextModeOnOpen(request, settings, launch, noNative)).toBe(request);
+    }
+    const request = open("claude");
     expect(
-      await injectContextModeOnCreate(
+      await injectContextModeOnOpen(
         request,
         ContextModeSettingsSchema.parse({ autoInject: false }),
         launch,
         noNative,
       ),
     ).toBe(request);
+  });
+
+  test("skips Claude Code known to predate MCP over stdin", async () => {
+    const versioned = (version: string | null | undefined) => ({
+      ...noNative,
+      claudeVersion: () => ({ version, result: Promise.resolve(version ?? null) }),
+    });
+    const request = open("claude");
+
+    expect(await injectContextModeOnOpen(request, settings, launch, versioned("2.1.325"))).toBe(
+      request,
+    );
+    for (const version of ["2.1.326", "2.2.0", null, undefined]) {
+      const result = await injectContextModeOnOpen(request, settings, launch, versioned(version));
+      expect(result.mcpServers).toHaveProperty("context-mode");
+    }
+  });
+});
+
+describe("Claude Code version check", () => {
+  test("reads Paseo's diagnostic once per provider until the cache expires", async () => {
+    let time = 0;
+    const diagnostic = vi.fn(async (provider: string) => ({
+      diagnostic: `Claude Code\n  Binary: ${provider}\n  Version: 2.1.300 (Claude Code)\n  Auth: ok`,
+    }));
+    const paseo = { config: { get: async () => ({ config: {} }) }, providers: { diagnostic } };
+    const check = createClaudeVersionCheck(1_000, () => time);
+
+    const first = check(paseo, "claude");
+    expect(first.version).toBeUndefined();
+    expect(await first.result).toBe("2.1.300");
+    expect(check(paseo, "claude").version).toBe("2.1.300");
+    expect(diagnostic).toHaveBeenCalledOnce();
+
+    time = 1_000;
+    await check(paseo, "claude").result;
+    await check(paseo, "claude", true).result;
+    expect(diagnostic).toHaveBeenCalledTimes(3);
+    expect(await check(undefined, "other").result).toBeNull();
   });
 });
 
@@ -146,8 +202,8 @@ describe("native registration detection", () => {
     match: (path: string, marker: string) => boolean,
     options: { cwd?: string; env?: Record<string, string>; exists?: string } = {},
   ) {
-    const request = { config: { provider, cwd: options.cwd, mcpServers: {} } };
-    const result = await injectContextModeOnCreate(request, settings, launch, {
+    const request = open(provider, { cwd: options.cwd ?? "" });
+    const result = await injectContextModeOnOpen(request, settings, launch, {
       home: "/home/test",
       env: options.env ?? {},
       pathExists: async (path) => path === options.exists,
@@ -184,8 +240,8 @@ describe("native registration detection", () => {
   test("finds the Claude user MCP entry at the end of a ~/.claude.json over 1 MiB", async () => {
     const home = await mkdtemp(join(tmpdir(), "paseo-context-mode-home-"));
     const create = () => {
-      const request = { config: { provider: "claude", mcpServers: {} } };
-      return injectContextModeOnCreate(request, settings, launch, { home, env: {} }).then(
+      const request = open("claude");
+      return injectContextModeOnOpen(request, settings, launch, { home, env: {} }).then(
         (result) => result === request,
       );
     };
@@ -253,15 +309,14 @@ describe("native registration detection", () => {
   });
 
   test("is skipped when native integrations are not preferred", async () => {
-    const request = { config: { provider: "claude", mcpServers: {} } };
-    const result = await injectContextModeOnCreate(
-      request,
+    const result = await injectContextModeOnOpen(
+      open("claude"),
       ContextModeSettingsSchema.parse({ preferNativeIntegrations: false }),
       launch,
       { ...noNative, fileContains: async () => true },
     );
 
-    expect(result.config.mcpServers).toEqual({ "context-mode": server("claude-code") });
+    expect(result.mcpServers).toEqual({ "context-mode": server("claude-code") });
   });
 });
 
@@ -292,6 +347,19 @@ describe("integration audit", () => {
       noNative,
     );
     expect(audit.providers.every(({ activation }) => activation === "disabled")).toBe(true);
+  });
+
+  test("warns when the Claude Code that MCP rows rely on is too old", async () => {
+    const claudeRow = async (version: string) => {
+      const audit = await createIntegrationAudit(settings, {
+        ...noNative,
+        claudeVersion: () => ({ version, result: Promise.resolve(version) }),
+      });
+      return audit.providers[0];
+    };
+
+    expect((await claudeRow("2.1.200")).warning).toContain("Claude Code 2.1.200");
+    expect((await claudeRow("2.1.326")).warning).toBeUndefined();
   });
 
   test("reports Pi's own extension and OMP's own server as native, never injected", async () => {
@@ -391,9 +459,9 @@ describe("integration audit", () => {
 
   test("never injects into Pi or OMP agents, even with their own install present", async () => {
     for (const provider of ["pi", "omp", "omp-plugin"]) {
-      const request = { config: { provider, cwd: "/work", mcpServers: {} } };
+      const request = open(provider);
       expect(
-        await injectContextModeOnCreate(request, settings, launch, {
+        await injectContextModeOnOpen(request, settings, launch, {
           ...noNative,
           fileContains: async () => true,
         }),
@@ -411,19 +479,17 @@ describe("providers derived through extends", () => {
   };
 
   test("inject with the parent's agent id", async () => {
-    const result = await injectContextModeOnCreate(
-      { config: { provider: "codex-full-access", cwd: "/work", mcpServers: {} } },
-      settings,
-      launch,
-      { ...noNative, providers },
-    );
+    const result = await injectContextModeOnOpen(open("codex-full-access"), settings, launch, {
+      ...noNative,
+      providers,
+    });
 
-    expect(result.config.mcpServers).toEqual({ "context-mode": server("codex") });
+    expect(result.mcpServers).toEqual({ "context-mode": server("codex") });
   });
 
   test("probe native registrations under the derived provider's config dir", async () => {
-    const request = { config: { provider: "claude-work", cwd: "/work", mcpServers: {} } };
-    const result = await injectContextModeOnCreate(request, settings, launch, {
+    const request = open("claude-work");
+    const result = await injectContextModeOnOpen(request, settings, launch, {
       ...noNative,
       providers,
       fileContains: async (path) =>
@@ -435,9 +501,9 @@ describe("providers derived through extends", () => {
 
   test("leave providers extending an unsupported base unchanged", async () => {
     for (const provider of ["mystery", "pi-work"]) {
-      const request = { config: { provider, cwd: "/work", mcpServers: {} } };
+      const request = open(provider);
       expect(
-        await injectContextModeOnCreate(request, settings, launch, { ...noNative, providers }),
+        await injectContextModeOnOpen(request, settings, launch, { ...noNative, providers }),
       ).toBe(request);
     }
   });
