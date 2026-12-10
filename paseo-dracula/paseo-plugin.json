@@ -2,9 +2,7 @@
   "id": "paseo-dracula",
   "description": "Dracula Classic and Alucard Classic themes for Paseo.",
   "icon": "icon.png",
-  "media": ["screenshot.png", "screenshot-alucard.png"],
   "requirements": {
-    "paseo": ">=0.20.0",
-    "app": ">=0.20.0"
+    "paseo": ">=0.11.0"
   }
 }
