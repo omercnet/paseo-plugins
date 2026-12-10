@@ -3,9 +3,21 @@ import { CityScreen } from "./city-screen";
 import { queueSlingIntent } from "./dispatch-intent";
 import { FactoryPanel } from "./factory-panel";
 import { GasCitySurface } from "./gas-city-surface";
+import { ItemPanel } from "./item-panel";
+import { RigFooter } from "./rig-footer";
+import { RigPill } from "./rig-pill";
 import { GasCitySettingsScreen } from "./settings-screen";
 import { GasCitySidebarItem } from "./sidebar-item";
-import { CITY_SCREEN_ID, cityScreenTitle } from "./view-model";
+import {
+  CITY_SCREEN_ID,
+  cityScreenTitle,
+  FACTORY_PANEL_ID,
+  factoryIdentity,
+  factoryPanelParams,
+  ITEM_PANEL_ID,
+  itemIdentity,
+  itemPanelParams,
+} from "./view-model";
 
 // The main screen keeps the old sidebar item id so saved links keep working.
 function addNavigation(client: PluginClientContext) {
@@ -20,6 +32,65 @@ function addNavigation(client: PluginClientContext) {
   ];
 }
 
+function addPanels(client: PluginClientContext) {
+  return [
+    client.addWorkspacePanel({
+      id: FACTORY_PANEL_ID,
+      title: "Factory",
+      icon: "Factory",
+      locations: ["workspace", "explorer"],
+      minWidth: 360,
+      params: factoryPanelParams,
+      identity: factoryIdentity,
+      Component: FactoryPanel,
+    }),
+    client.addWorkspacePanel({
+      id: ITEM_PANEL_ID,
+      title: "Gas City item",
+      icon: "PanelRight",
+      locations: ["workspace", "explorer"],
+      minWidth: 320,
+      params: itemPanelParams,
+      identity: itemIdentity,
+      Component: ItemPanel,
+    }),
+  ];
+}
+
+function addShortcuts(client: PluginClientContext) {
+  return [
+    client.addAction({
+      id: "open",
+      title: "Open Gas City",
+      icon: "Factory",
+      context: "global",
+      run: ({ openScreen }) => openScreen({ screenId: "gas-city" }),
+    }),
+    client.addAction({
+      id: "sling",
+      title: "Sling work in Gas City",
+      icon: "Send",
+      context: "workspace",
+      run({ workspace, workspaceLayout }) {
+        queueSlingIntent(workspace.id, "");
+        workspaceLayout.open({ panelId: FACTORY_PANEL_ID });
+      },
+    }),
+    client.addKeybinding({ action: "open", combo: "Mod+Alt+G" }),
+    client.addKeybinding({ action: "sling", combo: "Mod+Alt+S" }),
+    client.addCommandCenterItem({
+      id: "open-gas-city",
+      action: "open",
+      keywords: ["gas city", "supervisor", "sessions", "convoys", "operator"],
+    }),
+    client.addCommandCenterItem({
+      id: "sling-gas-city-work",
+      action: "sling",
+      keywords: ["gas city", "dispatch", "bead", "agent role"],
+    }),
+  ];
+}
+
 export function registerGasCityClient(client: PluginClientContext) {
   const cleanups = [
     client.addSettingsScreen({
@@ -29,24 +100,8 @@ export function registerGasCityClient(client: PluginClientContext) {
       Component: GasCitySettingsScreen,
     }),
     ...addNavigation(client),
-    client.addWorkspacePanel({
-      id: "gas-city-factory",
-      title: "Factory",
-      icon: "Factory",
-      context: "workspace",
-      locations: ["workspace", "explorer"],
-      Component: FactoryPanel,
-    }),
-    client.addCommandCenterItem({
-      id: "open-gas-city",
-      title: "Open Gas City",
-      icon: "Factory",
-      keywords: ["gas city", "supervisor", "sessions", "convoys", "operator"],
-      context: "global",
-      onSelect({ openScreen }) {
-        openScreen({ screenId: "gas-city" });
-      },
-    }),
+    ...addPanels(client),
+    ...addShortcuts(client),
     client.addCommandCenterItem({
       id: "configure-gas-city",
       title: "Configure Gas City",
@@ -63,19 +118,8 @@ export function registerGasCityClient(client: PluginClientContext) {
       icon: "Factory",
       keywords: ["gas city", "workspace", "rig", "sessions", "convoys"],
       context: "workspace",
-      onSelect({ openPanel }) {
-        openPanel("gas-city-factory");
-      },
-    }),
-    client.addCommandCenterItem({
-      id: "sling-gas-city-work",
-      title: "Sling work in Gas City",
-      icon: "Send",
-      keywords: ["gas city", "dispatch", "bead", "agent role"],
-      context: "workspace",
-      onSelect({ workspace, openPanel }) {
-        queueSlingIntent(workspace.id, "");
-        openPanel("gas-city-factory");
+      onSelect({ workspaceLayout }) {
+        workspaceLayout.open({ panelId: FACTORY_PANEL_ID });
       },
     }),
     client.addCommandCenterItem({
@@ -84,8 +128,8 @@ export function registerGasCityClient(client: PluginClientContext) {
       icon: "Factory",
       keywords: ["gas city", "workspace", "agent", "session"],
       context: "agent",
-      onSelect({ openPanel }) {
-        openPanel("gas-city-factory");
+      onSelect({ workspaceLayout }) {
+        workspaceLayout.open({ panelId: FACTORY_PANEL_ID });
       },
     }),
     client.addSlashCommand({
@@ -93,11 +137,13 @@ export function registerGasCityClient(client: PluginClientContext) {
       description: "Confirm and dispatch a Gas City bead to an agent role",
       argumentHint: "<bead-id> [agent-role]",
       context: "workspace",
-      onSubmit({ workspace, args, openPanel }) {
+      onSubmit({ workspace, args, workspaceLayout }) {
         queueSlingIntent(workspace.id, args);
-        openPanel("gas-city-factory");
+        workspaceLayout.open({ panelId: FACTORY_PANEL_ID });
       },
     }),
+    client.addComposerPillItem({ id: "gas-city-rig", title: "Gas City rig", Component: RigPill }),
+    client.addChatFooterItem({ id: "gas-city-rig-health", Component: RigFooter }),
   ];
 
   return () => {

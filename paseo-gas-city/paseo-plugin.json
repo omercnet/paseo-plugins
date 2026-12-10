@@ -3,6 +3,7 @@
   "description": "A Paseo control plane for observing and operating Gas City supervisors.",
   "icon": "icon.png",
   "requirements": {
-    "paseo": ">=0.11.0"
+    "paseo": ">=0.20.3",
+    "app": ">=0.20.3"
   }
 }

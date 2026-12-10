@@ -9,12 +9,15 @@ export function CityScreen(props: PluginScreenProps) {
   const settings = useSettings(gasCitySettings);
   const discovery = useDiscovery(props.host.id);
   const city = parseCityParam(props.params);
+  const openGasCity = () => props.openScreen({ screenId: "gas-city" });
   if (!city) {
     return (
       <SurfaceState
         {...props}
         title="No city selected"
-        body="Open a city from the Gas City sidebar menu."
+        body="Pick a city on the Gas City screen."
+        onRetry={openGasCity}
+        actionLabel="Open Gas City"
       />
     );
   }
@@ -57,7 +60,8 @@ export function CityScreen(props: PluginScreenProps) {
         {...props}
         title="City not found"
         body={`The supervisor does not report a city named ${city}.`}
-        onRetry={discovery.refetch}
+        onRetry={openGasCity}
+        actionLabel="Open Gas City"
       />
     );
   }
