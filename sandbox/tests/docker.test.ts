@@ -107,6 +107,7 @@ const spec = {
   revision: "r1",
   env: { PASEO_PASSWORD: "pw-secret", GITHUB_TOKEN: "gh-secret" },
   mounts: [],
+  limits: {},
 };
 const phases = () => undefined;
 
@@ -156,6 +157,15 @@ describe("up", () => {
       "type=bind,source=/h/.codex/config.toml,target=/home/paseo/.codex/config.toml,readonly",
     ]);
     expect(argv).not.toContain("--volume-driver");
+  });
+
+  test("passes only the resource limits that were set", async () => {
+    const limits = { cpus: 1.5, pids: 512 };
+    await createDockerProvider(docker.cli).up({ ...spec, limits }, phases);
+    const argv = docker.calls.find((call) => call.args[0] === "run")?.args.join(" ") ?? "";
+    expect(argv).toContain("--cpus 1.5");
+    expect(argv).toContain("--pids-limit 512");
+    expect(argv).not.toContain("--memory");
   });
 
   test("builds the image from stdin only when it is missing", async () => {

@@ -12,11 +12,13 @@ import {
   createSandbox,
   listSandboxes,
   removeSandbox,
+  sandboxLogs,
   startSandbox,
   stopSandbox,
 } from "../shared/sandbox";
 
 export const SCREEN_ID = "sandboxes";
+export const DETAIL_SCREEN_ID = "sandbox";
 export const SETTINGS_ID = "sandbox";
 export const POLL_MS = 3000;
 
@@ -27,6 +29,16 @@ export function useSandboxes(hostId: string) {
     queryKey: ["sandbox", hostId, "list"],
     queryFn: () => load({}),
     refetchInterval: POLL_MS,
+  });
+}
+
+export function useSandboxLogs(hostId: string, id: string, enabled: boolean) {
+  const load = useRpc(sandboxLogs);
+  return useQuery({
+    queryKey: ["sandbox", hostId, "logs", id],
+    queryFn: () => load({ id }),
+    refetchInterval: POLL_MS,
+    enabled,
   });
 }
 

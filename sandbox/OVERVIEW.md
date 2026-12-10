@@ -1,18 +1,22 @@
-Sandbox runs one project in its own Docker container. The container holds a complete Paseo daemon, so the project's workspaces, agents, terminals and Git commands all execute inside it instead of on your machine. Paseo shows the project in the normal sidebar as a connected host, and its agents appear under the Subagents track of any agent that starts them.
+Sandbox runs one project in its own Docker container. The container holds a complete Paseo daemon, so the project's workspaces, agents, terminals and Git commands all execute inside it instead of on your machine. Paseo shows the project in the normal sidebar as a connected host, and its agents appear under the Subagents track of any agent that starts them. Agents inside a sandbox talk to the sandbox's own daemon, so Paseo's agent and workspace tools there list only what runs in that sandbox.
 
-Open **Sandboxes** in the sidebar, enter a project (`owner/repo` on GitHub or an https URL) and press Create. The plugin builds the runtime image the first time, starts the container, clones the project inside it, registers the container as a host and opens the project. Stop keeps the project data. Remove deletes the container and everything stored in it.
+Open **Sandboxes** in the sidebar, or press Cmd+Shift+X (Ctrl+Shift+X on Windows and Linux; change it in Settings, Shortcuts), enter a project (`owner/repo` on GitHub or an https URL) and press Create. The plugin builds the runtime image the first time, starts the container, clones the project inside it, registers the container as a host and opens the project. If you are still on the Sandboxes screen when it is ready, the app takes you to the project's workspace. Stop keeps the project data. Remove deletes the container and everything stored in it.
+
+CPUs, Memory (such as `4g`) and Processes on the create form cap what the container may use. They are optional and fixed for the life of the sandbox.
+
+Each sandbox has a Details screen with its limits, what the plugin did to it (kept until the plugin restarts) and the last 200 lines of its daemon's output, with saved values masked. Open project goes straight to its workspace.
 
 The plugin only provisions. Each sandbox is saved as an ordinary connected host, so its connection status, label and metadata can be inspected and edited in the Connected hosts plugin, or with `paseo host`. Starting a sandbox refreshes only its connection and re-enables it; it never rewrites a label or metadata you changed.
 
 ## Setup
 
-Requires Paseo 0.13 and Docker on the machine that runs the Paseo daemon. The daemon user must be able to run `docker`. The first sandbox builds a runtime image of about 4.3 GB from the official Paseo image plus the Claude Code, Codex, OpenCode and OMP CLIs (OMP alone is about 1.2 GB with its bundled models and bun runtime), so it needs network access and a few minutes.
+Requires Paseo 0.20 or later, in the daemon and the app, and Docker on the machine that runs the Paseo daemon. The daemon user must be able to run `docker`. The app asks once per host before it runs the plugin's code. The first sandbox builds a runtime image of about 4.3 GB from the official Paseo image plus the Claude Code, Codex, OpenCode and OMP CLIs and `gh` (OMP alone is about 1.2 GB with its bundled models and bun runtime), so it needs network access and a few minutes. A plugin update that changes the image builds it once; each sandbox moves to it on its next Start, keeping its project data.
 
 Credentials are a one-time setup. Save what your agents need under Settings, Sandbox credentials (the Sandboxes screen links there):
 
 - **Claude subscription token** from `claude setup-token`. It is valid for one year, and the plugin warns 30 days before it expires.
 - **Anthropic API key**, **OpenAI API key for Codex** and **OpenAI API key for OpenCode**.
-- **GitHub token** for cloning private repositories and pushing over https.
+- **GitHub token** for cloning private repositories, pushing over https, and `gh` (pull request status, review and creation).
 - Any other environment variable, such as a different provider's key.
 
 Or share this host's own logins instead of saving values (Settings, Shared logins, off by default). Each switch covers one tool: Claude, Codex, OpenCode, OMP or GitHub.
@@ -29,15 +33,16 @@ Every sandbox receives the saved values when it starts. Changing a value marks r
 
 Credentials and sandbox records live in a private file under the daemon's Paseo home, `plugin-data/sandbox/state.json`, readable only by the daemon user. They are never sent to the app, never shown again after saving, and are written only to the sandboxes that start afterwards. The daemon also stores each sandbox's random connection password, as Paseo does for any connected host.
 
-The app reaches a sandbox through Paseo's relay over TLS with end-to-end encryption and that password. The container publishes no ports, mounts only its own volume unless you share a host login, has no Docker socket, drops all but four Linux capabilities and runs agents as a non-root user.
+The app reaches a sandbox through Paseo's relay over TLS with end-to-end encryption and that password. The container publishes no ports, mounts only its own volume unless you share a host login, has no Docker socket, drops all but four Linux capabilities and runs agents as a non-root user. A dev server started inside a sandbox is therefore not on your machine's `localhost`.
+
+The sandbox daemon gets its password from `PASEO_PASSWORD`, so it refuses live password changes from Devices or the CLI, and the password stays valid for the life of the sandbox. Changing your own daemon's password does not affect it. The sandbox's daemon identity lives in its volume, so Stop, Start and credential changes keep it. Every Start pairs again and replaces the stored connection and identity, so a recreated sandbox daemon never trips Paseo's changed-identity check.
 
 ## Limits
 
 - Docker is the only sandbox provider. A container limits what an agent can reach on your machine, but it is not a hard security boundary, and agents inside have outbound network access and the credentials you saved.
-- Containers have no CPU, memory or process limits, and the default Docker network lets them reach the host's LAN.
+- CPU, memory and process limits are opt-in at creation; without them a sandbox can use all of the host's. The default Docker network lets containers reach the host's LAN.
 - A saved value is visible to anyone who can run `docker inspect` on the daemon host, and to every process inside that sandbox.
 - A ChatGPT, Claude or OpenCode login that rotates tokens must not be copied: two holders of one refresh token can log each other out. Share the host's login with the switches above (one file, one lineage), or sign in inside one sandbox: `docker exec -it -u paseo paseo-sandbox-<id> codex login`. That login persists in that sandbox's volume.
 - On macOS Claude keeps its login in the Keychain, not in a folder, so there is nothing to mount.
-- The image has no `gh` CLI, so pull request status and creation are unavailable inside a sandbox. Agents can still push with the GitHub token.
 - A rejected or revoked key shows up as an error in the agent's conversation. Only the Claude token has a known lifetime.
 - Clients that were already open when a sandbox was removed can keep showing its projects until their cached host data is cleared.

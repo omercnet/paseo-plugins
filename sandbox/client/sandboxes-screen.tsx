@@ -6,29 +6,40 @@ import {
   SettingsAction,
   SettingsCard,
   SettingsInput,
-  type SettingsInputHandle,
   SettingsRow,
   SettingsSection,
 } from "@getpaseo/plugin/client/ui";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Text } from "react-native";
 import type { Sandbox } from "../shared/sandbox";
-import { useCredentials, useSandboxActions, useSandboxes } from "./queries";
-import { describeSandbox, hasModelCredential, needsRestart, repositoryName } from "./view-model";
+import { DETAIL_SCREEN_ID, useCredentials, useSandboxActions, useSandboxes } from "./queries";
+import {
+  describeSandbox,
+  hasModelCredential,
+  needsRestart,
+  projectLocation,
+  repositoryName,
+} from "./view-model";
+
+type Navigation = PluginScreenProps["navigation"];
 
 interface SandboxCardProps {
   hostId: string;
   theme: PluginTheme;
   sandbox: Sandbox;
+  navigation: Navigation;
+  /** Absent on the sandbox's own screen. */
+  openDetails?: () => void;
 }
 
-function SandboxCard({ hostId, theme, sandbox }: SandboxCardProps) {
+export function SandboxCard({ hostId, theme, sandbox, navigation, openDetails }: SandboxCardProps) {
   const actions = useSandboxActions(hostId);
   const [confirming, setConfirming] = useState(false);
   const running = sandbox.runtime === "running";
   const failure = [actions.start, actions.stop, actions.remove].find((action) => action.error);
   const toggle = running ? actions.stop : actions.start;
   const toggleLabel = running ? "Stop" : "Start";
+  const project = projectLocation(sandbox);
   return (
     <SettingsSection title={sandbox.name}>
       <SettingsCard>
@@ -37,6 +48,14 @@ function SandboxCard({ hostId, theme, sandbox }: SandboxCardProps) {
           hint={describeSandbox(sandbox)}
           error={failure?.error?.message}
         />
+        {project && navigation ? (
+          <SettingsAction
+            label="Open project"
+            hint="Its workspace on the sandbox host"
+            actionLabel="Open"
+            onPress={() => navigation.openWorkspace(project)}
+          />
+        ) : null}
         {needsRestart(sandbox) ? (
           <SettingsAction
             label="Restart"
@@ -53,6 +72,14 @@ function SandboxCard({ hostId, theme, sandbox }: SandboxCardProps) {
           disabled={Boolean(sandbox.busy) || toggle.isPending}
           onPress={() => toggle.mutate({ id: sandbox.id })}
         />
+        {openDetails ? (
+          <SettingsAction
+            label="Details"
+            hint="Limits, activity and the daemon log"
+            actionLabel="Open"
+            onPress={openDetails}
+          />
+        ) : null}
         <SettingsAction
           label="Remove"
           hint="Deletes the sandbox and its project data"
@@ -96,47 +123,90 @@ function SandboxCard({ hostId, theme, sandbox }: SandboxCardProps) {
   );
 }
 
-function CreateSandbox({ hostId }: { hostId: string }) {
+const EMPTY_FORM = { project: "", name: "", cpus: "", memory: "", pids: "" };
+
+interface CreateSandboxProps {
+  hostId: string;
+  sandboxes: readonly Sandbox[] | undefined;
+  navigation: Navigation;
+}
+
+function CreateSandbox({ hostId, sandboxes, navigation }: CreateSandboxProps) {
   const { create } = useSandboxActions(hostId);
-  const nameInput = useRef<SettingsInputHandle>(null);
-  const projectInput = useRef<SettingsInputHandle>(null);
-  const [name, setName] = useState("");
-  const [project, setProject] = useState("");
+  const [form, setForm] = useState(EMPTY_FORM);
+  // The inputs keep their own text, so a new generation remounts them empty after a create.
+  const [generation, setGeneration] = useState(0);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const opening = sandboxes?.find((sandbox) => sandbox.id === openingId);
+
+  // Takes the user to the new project once it is ready, unless they left this screen meanwhile.
+  useEffect(() => {
+    if (!opening) return;
+    if (opening.error) {
+      setOpeningId(null);
+      return;
+    }
+    const project = opening.busy ? null : projectLocation(opening);
+    if (!project) return;
+    setOpeningId(null);
+    navigation?.openWorkspace(project);
+  }, [opening, navigation]);
+
+  function edit(field: keyof typeof EMPTY_FORM) {
+    return (text: string) => setForm((current) => ({ ...current, [field]: text }));
+  }
+
   function submit() {
     create.mutate(
-      { name: name.trim() || repositoryName(project), repoUrl: project.trim() },
       {
-        onSuccess: () => {
-          nameInput.current?.replaceText("");
-          projectInput.current?.replaceText("");
-          setName("");
-          setProject("");
+        name: form.name.trim() || repositoryName(form.project),
+        repoUrl: form.project.trim(),
+        limits: {
+          cpus: form.cpus.trim() ? Number(form.cpus) : undefined,
+          memory: form.memory.trim() || undefined,
+          pids: form.pids.trim() ? Number(form.pids) : undefined,
+        },
+      },
+      {
+        onSuccess: ({ id }) => {
+          setForm(EMPTY_FORM);
+          setGeneration((current) => current + 1);
+          setOpeningId(id);
         },
       },
     );
   }
   return (
     <SettingsSection title="New sandbox">
-      <SettingsCard>
+      <SettingsCard key={generation}>
         <SettingsInput
-          ref={projectInput}
           label="Project"
           hint="owner/repo on GitHub, or an https URL. It is cloned inside the sandbox."
           placeholder="owner/repo"
-          onChangeText={setProject}
+          onChangeText={edit("project")}
           error={create.error?.message}
         />
         <SettingsInput
-          ref={nameInput}
           label="Name"
           hint="Defaults to the project name"
-          onChangeText={setName}
+          onChangeText={edit("name")}
+        />
+        <SettingsInput
+          label="CPUs"
+          hint="Optional. How many cores it may use, such as 2"
+          onChangeText={edit("cpus")}
+        />
+        <SettingsInput label="Memory" hint="Optional, such as 4g" onChangeText={edit("memory")} />
+        <SettingsInput
+          label="Processes"
+          hint="Optional. The most processes it may run, such as 1024"
+          onChangeText={edit("pids")}
         />
         <SettingsAction
           label="Create sandbox"
           hint="Runs the project's workspaces, agents and terminals in their own sandbox"
           actionLabel={create.isPending ? "Creating..." : "Create"}
-          disabled={!project.trim() || create.isPending}
+          disabled={!form.project.trim() || create.isPending}
           onPress={submit}
         />
       </SettingsCard>
@@ -148,7 +218,14 @@ export interface SandboxesScreenProps extends PluginScreenProps {
   openCredentials(): void;
 }
 
-export function SandboxesScreen({ theme, layout, host, openCredentials }: SandboxesScreenProps) {
+export function SandboxesScreen({
+  theme,
+  layout,
+  host,
+  navigation,
+  openScreen,
+  openCredentials,
+}: SandboxesScreenProps) {
   const sandboxes = useSandboxes(host.id);
   const credentials = useCredentials(host.id);
   const styles = useMemo(() => createStyles(theme, layout.compact), [theme, layout.compact]);
@@ -168,9 +245,25 @@ export function SandboxesScreen({ theme, layout, host, openCredentials }: Sandbo
         </Text>
       ) : null}
       {sandboxes.data?.sandboxes.map((sandbox) => (
-        <SandboxCard key={sandbox.id} hostId={host.id} theme={theme} sandbox={sandbox} />
+        <SandboxCard
+          key={sandbox.id}
+          hostId={host.id}
+          theme={theme}
+          sandbox={sandbox}
+          navigation={navigation}
+          openDetails={() =>
+            openScreen({
+              screenId: DETAIL_SCREEN_ID,
+              params: { id: sandbox.id, name: sandbox.name },
+            })
+          }
+        />
       ))}
-      <CreateSandbox hostId={host.id} />
+      <CreateSandbox
+        hostId={host.id}
+        sandboxes={sandboxes.data?.sandboxes}
+        navigation={navigation}
+      />
       <SettingsSection title="Credentials">
         <SettingsCard>
           <SettingsAction
@@ -189,7 +282,7 @@ export function SandboxesScreen({ theme, layout, host, openCredentials }: Sandbo
   );
 }
 
-function createStyles(theme: PluginTheme, compact: boolean) {
+export function createStyles(theme: PluginTheme, compact: boolean) {
   return {
     screen: {
       padding: compact ? 16 : 24,
@@ -197,5 +290,11 @@ function createStyles(theme: PluginTheme, compact: boolean) {
       backgroundColor: theme.colors.surface0,
     },
     error: { color: theme.colors.statusDanger },
+    log: {
+      fontFamily: "monospace",
+      fontSize: 12,
+      color: theme.colors.foreground,
+      padding: compact ? 12 : 16,
+    },
   };
 }

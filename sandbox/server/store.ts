@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { sandboxLimitsSchema } from "../shared/sandbox";
 
 const sandboxRecordSchema = z.object({
   id: z.string(),
@@ -15,6 +16,10 @@ const sandboxRecordSchema = z.object({
   /** The daemon password. Registered hosts store it too; the sandbox reads it as PASEO_PASSWORD. */
   password: z.string(),
   createdAt: z.string(),
+  /** Records from before limits existed have none. */
+  limits: sandboxLimitsSchema.default({}),
+  /** The project's workspace on the sandbox host, set once a start opened it. */
+  workspaceId: z.string().nullable().default(null),
 });
 export type SandboxRecord = z.infer<typeof sandboxRecordSchema>;
 

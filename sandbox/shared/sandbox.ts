@@ -3,6 +3,18 @@ import { z } from "zod";
 
 export const hostStatusSchema = z.enum(["error", "connecting", "online", "offline", "disabled"]);
 
+/** Docker resource caps, fixed when the sandbox is created. An absent field means no limit. */
+export const sandboxLimitsSchema = z.object({
+  cpus: z.number().positive().max(1024).optional(),
+  /** A byte count with a unit, such as `4g`. */
+  memory: z
+    .string()
+    .regex(/^\d+[kmg]$/i, "Memory is a number and a unit, such as 512m or 4g")
+    .optional(),
+  pids: z.number().int().positive().optional(),
+});
+export type SandboxLimits = z.infer<typeof sandboxLimitsSchema>;
+
 export const sandboxSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -24,6 +36,9 @@ export const sandboxSchema = z.object({
   busy: z.string().nullable(),
   /** The last operation's failure, until the next one starts. */
   error: z.string().nullable(),
+  limits: sandboxLimitsSchema,
+  /** The project's workspace on the sandbox host, once the sandbox opened it. */
+  workspaceId: z.string().nullable(),
 });
 export type Sandbox = z.infer<typeof sandboxSchema>;
 
@@ -48,6 +63,7 @@ export const createSandbox = defineRpc({
   input: z.object({
     name: z.string().trim().min(1).max(64),
     repoUrl: z.string().trim().min(1).max(512),
+    limits: sandboxLimitsSchema.optional(),
   }),
   output: z.object({ id: z.string() }),
 });
@@ -69,4 +85,14 @@ export const removeSandbox = defineRpc({
   name: "sandbox.remove",
   input: idInput,
   output: z.object({}),
+});
+
+/** What the plugin did for one sandbox, and the tail of its daemon's output. Secrets are masked. */
+export const sandboxLogs = defineRpc({
+  name: "sandbox.logs",
+  input: idInput,
+  output: z.object({
+    activity: z.array(z.object({ at: z.string(), text: z.string() })),
+    output: z.string(),
+  }),
 });

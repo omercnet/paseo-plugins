@@ -74,6 +74,8 @@ describe("sandbox environment", () => {
     revision: null,
     password: "pw",
     createdAt: "2026-01-01",
+    limits: {},
+    workspaceId: null,
   };
   const state = (hostLogins: string[]): State => ({
     credentials: {},

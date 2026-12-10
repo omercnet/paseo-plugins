@@ -1,3 +1,5 @@
+import type { SandboxLimits } from "../shared/sandbox";
+
 /**
  * A sandbox provider turns a spec into one running sandbox that holds a Paseo daemon, and
  * nothing else: pairing, credentials and host registration stay in the plugin. Handles are
@@ -21,6 +23,8 @@ export interface SandboxSpec {
   env: Readonly<Record<string, string>>;
   /** Host folders to share. Changing them changes `revision`. */
   mounts: readonly HostMount[];
+  /** Resource caps. They apply when the sandbox is created and do not change afterwards. */
+  limits: SandboxLimits;
 }
 
 export type SandboxRuntimeStatus = "running" | "stopped" | "missing";
@@ -52,6 +56,8 @@ export interface SandboxProvider {
   status(handle: string): Promise<SandboxRuntimeStatus>;
   /** Runs argv as the unprivileged sandbox user and returns stdout. Rejects on a non-zero exit. */
   exec(request: ExecRequest): Promise<string>;
+  /** The last `lines` lines of the daemon's output, or "" when the sandbox is gone. */
+  logs(handle: string, lines: number): Promise<string>;
   /** Stops it and keeps its data. */
   stop(handle: string): Promise<void>;
   /** Removes the sandbox and its data. Idempotent. Finds the sandbox by `key` when it has no handle. */
