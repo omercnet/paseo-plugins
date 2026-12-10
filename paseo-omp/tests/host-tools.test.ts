@@ -649,22 +649,22 @@ describe("OMP host tool bridge", () => {
     expect(connections).toBe(0);
   });
 
-  test("fails closed on missing caller workspace identity", async () => {
+  test("fails closed on missing caller agent identity, but not on a missing workspace", async () => {
     const connector: OmpMcpConnector = async () => new FakeConnection([], { content: [] });
+    const mcpServers = {
+      paseo: {
+        type: "http" as const,
+        url: "http://127.0.0.1:4567/mcp/agents?callerAgentId=agent-1",
+      },
+    };
     await expect(
-      OmpHostToolsBridge.open(
-        sessionConfig({
-          env: { PASEO_AGENT_ID: "agent-1" },
-          mcpServers: {
-            paseo: {
-              type: "http",
-              url: "http://127.0.0.1:4567/mcp/agents?callerAgentId=agent-1",
-            },
-          },
-        }),
-        { connectMcp: connector },
-      ),
-    ).rejects.toThrow("caller agent and workspace identity");
+      OmpHostToolsBridge.open(sessionConfig({ env: {}, mcpServers }), { connectMcp: connector }),
+    ).rejects.toThrow("caller agent identity");
+    const bridge = await OmpHostToolsBridge.open(
+      sessionConfig({ env: { PASEO_AGENT_ID: "agent-1" }, mcpServers }),
+      { connectMcp: connector },
+    );
+    await bridge.close();
   });
 
   test("aborts bounded initialization and cleans admitted and late connections", async () => {

@@ -219,11 +219,11 @@ function classifyServers(config: ProviderSessionConfig): ClassifiedServer[] {
   }));
   const internal = classified.filter((entry) => entry.internal);
   if (internal.length > 0) {
+    // Paseo resumes a session it has no record of without a workspace, and still injects its tools.
     const callerAgentId = config.env.PASEO_AGENT_ID?.trim();
-    const workspaceId = config.env.PASEO_WORKSPACE_ID?.trim();
-    if (!callerAgentId || !workspaceId) {
+    if (!callerAgentId) {
       throw new OmpPublicError(
-        "Paseo host tools require caller agent and workspace identity from the plugin host",
+        "Paseo host tools require caller agent identity from the plugin host",
       );
     }
     for (const entry of internal) {
