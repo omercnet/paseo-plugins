@@ -375,7 +375,7 @@ describe("issues support", () => {
 });
 
 function settingsFor(sourceCodeDir: string) {
-  return async () => ({ sourceCodeDir, routingScriptPath: "" });
+  return async () => ({ sourceCodeDir, routingScriptPath: "", githubHost: "" });
 }
 
 describe("prepareWorkspaceCwdHandler git safety", () => {

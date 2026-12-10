@@ -64,7 +64,7 @@ export const DEFAULT_PR_RADAR_SETTINGS = {
   routingScriptPath: "",
   routingLabelPrefixes: "",
   routingLabelFallbacks: [] as LabelFallbackRule[],
-  notifyNeedsYou: true,
+  notifyNeedsYou: false,
   githubHost: "",
 } as const;
 

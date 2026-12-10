@@ -23,7 +23,8 @@ const tempDirs: string[] = [];
 const NO_SOURCE_DIR = "/nonexistent-source-dir";
 let sourceDir = NO_SOURCE_DIR;
 
-const readSettings = async () => ({ sourceCodeDir: sourceDir, routingScriptPath: "" });
+let githubHost = "";
+const readSettings = async () => ({ sourceCodeDir: sourceDir, routingScriptPath: "", githubHost });
 const prepare = (input: Parameters<typeof prepareWorkspaceCwdHandler>[0]) =>
   prepareWorkspaceCwdHandler(input, readSettings);
 const listDirs = (input: Parameters<typeof listLocalDirsHandler>[0]) =>
@@ -172,6 +173,19 @@ function request(overrides: Partial<PrepareInput>): PrepareInput {
 }
 
 describe("prepareWorkspaceCwdHandler validation", () => {
+  test("refuses to launch when the GitHub host is not github.com", async () => {
+    const root = makeRoot();
+    githubHost = "Ghe.Example.com";
+    try {
+      await expect(
+        prepare(request({ targetDir: join(root, "repo"), allowClone: true })),
+      ).rejects.toThrow("Cannot launch from ghe.example.com");
+      expect(existsSync(join(root, "repo"))).toBe(false);
+    } finally {
+      githubHost = "";
+    }
+  });
+
   test("rejects an invalid repository slug before touching the disk", async () => {
     await expect(prepare(request({ repository: "bad/../repo" }))).rejects.toThrow(
       "Invalid repository name: bad/../repo",
