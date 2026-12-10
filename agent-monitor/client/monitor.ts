@@ -1,4 +1,8 @@
 import type { getPaseoClient } from "@getpaseo/plugin/client";
+import type {
+  AgentPermissionRequest,
+  AgentPermissionResponse,
+} from "@getpaseo/protocol/agent-types";
 import type { AgentSort, MonitorSettings } from "../shared/monitor-settings";
 
 // getPaseoClient() returns the bare client API; usePaseo() returns a superset, so both fit.
@@ -258,6 +262,32 @@ export function stateLabel(agent: AgentSnapshot): string {
   }
   if (agent.requiresAttention) return agent.attentionReason ?? "attention";
   return agent.status === "initializing" ? "starting" : agent.status;
+}
+
+/** The first pending tool permission, the only kind a plain Allow or Deny can answer. */
+export function quickPermission(agent: AgentSnapshot): AgentPermissionRequest | null {
+  const request = agent.pendingPermissions[0];
+  return request?.kind === "tool" ? request : null;
+}
+
+/** What the request asks to run: the MCP server and tool when named, else its title or name. */
+export function permissionLabel(request: AgentPermissionRequest): string {
+  if (request.mcp) return `${request.mcp.server} · ${request.mcp.tool}`;
+  return request.title?.trim() || request.name;
+}
+
+/** Allow or Deny, picking the provider's own matching action when it offers one. */
+export function permissionResponse(
+  request: AgentPermissionRequest,
+  allow: boolean,
+): AgentPermissionResponse {
+  const action = request.actions?.find(
+    (candidate) => candidate.behavior === (allow ? "allow" : "deny"),
+  );
+  const selected = action ? { selectedActionId: action.id } : {};
+  return allow
+    ? { behavior: "allow", ...selected }
+    : { behavior: "deny", message: "Denied from the agent monitor", ...selected };
 }
 
 /** Attention timestamp is when the agent started waiting; updatedAt is the fallback heartbeat. */

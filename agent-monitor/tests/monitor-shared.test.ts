@@ -20,7 +20,10 @@ import {
   PARENT_SERVER_ID_LABEL,
   parentAgentId,
   parseBucketParam,
+  permissionLabel,
+  permissionResponse,
   placement,
+  quickPermission,
   shouldCollapseWorkspace,
   sortEntries,
   stateLabel,
@@ -749,5 +752,37 @@ describe("roster orders", () => {
       HOST,
     );
     expect(providerRoster).toMatchObject({ kind: "provider" });
+  });
+});
+
+describe("permission quick actions", () => {
+  test("answer only the first pending tool permission", () => {
+    expect(quickPermission(entry({ pendingPermissions: [permission] }).agent)).toBe(permission);
+    const question = { ...permission, kind: "question" } as const;
+    expect(quickPermission(entry({ pendingPermissions: [question] }).agent)).toBeNull();
+    expect(quickPermission(entry().agent)).toBeNull();
+  });
+
+  test("label an MCP call by server and tool, anything else by title or name", () => {
+    expect(permissionLabel({ ...permission, mcp: { server: "github", tool: "merge" } })).toBe(
+      "github · merge",
+    );
+    expect(permissionLabel({ ...permission, title: " Run tests " })).toBe("Run tests");
+    expect(permissionLabel(permission)).toBe("run");
+  });
+
+  test("pick the provider's matching action when it offers one", () => {
+    const actions = [
+      { id: "yes", label: "Yes", behavior: "allow" },
+      { id: "no", label: "No", behavior: "deny" },
+    ] as const;
+    expect(permissionResponse({ ...permission, actions: [...actions] }, true)).toEqual({
+      behavior: "allow",
+      selectedActionId: "yes",
+    });
+    expect(permissionResponse(permission, false)).toEqual({
+      behavior: "deny",
+      message: "Denied from the agent monitor",
+    });
   });
 });

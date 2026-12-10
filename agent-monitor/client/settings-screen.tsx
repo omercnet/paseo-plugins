@@ -19,7 +19,10 @@ import {
   type GroupingMode,
   type MonitorSettings,
   monitorSettings,
+  OPEN_AGENT_OPTIONS,
+  type OpenAgentIn,
   SORT_OPTIONS,
+  STALL_OPTIONS,
 } from "../shared/monitor-settings";
 
 type ReadySettings = Extract<SettingsState<typeof monitorSettings.schema>, { status: "ready" }>;
@@ -34,7 +37,9 @@ type ToggleKey =
   | "showSubagentCounts"
   | "showLastError"
   | "showPlacementInCompact"
-  | "hideClosedUnlessFiltered";
+  | "hideClosedUnlessFiltered"
+  | "permissionActions"
+  | "notifyStalled";
 
 const LAYOUT_TOGGLES: readonly { key: ToggleKey; label: string; hint: string }[] = [
   {
@@ -79,10 +84,25 @@ const FILTER_TOGGLES: readonly { key: ToggleKey; label: string; hint: string }[]
   },
 ];
 
+const AGENT_TOGGLES: readonly { key: ToggleKey; label: string; hint: string }[] = [
+  {
+    key: "permissionActions",
+    label: "Permission actions",
+    hint: "Allow or Deny a pending tool permission from its row. Allow asks for a second tap",
+  },
+  {
+    key: "notifyStalled",
+    label: "Notify when quiet",
+    hint: "The host sends a notification once per turn when an agent goes quiet",
+  },
+];
+
 const groupingOptions = GROUPING_OPTIONS.map(({ id, label }) => ({ value: id, label }));
 const densityOptions = DENSITY_OPTIONS.map(({ id, label }) => ({ value: id, label }));
 const sortOptions = SORT_OPTIONS.map(({ id, label }) => ({ value: id, label }));
 const bucketOptions = DEFAULT_BUCKET_OPTIONS.map(({ id, label }) => ({ value: id, label }));
+const openAgentOptions = OPEN_AGENT_OPTIONS.map(({ id, label }) => ({ value: id, label }));
+const stallOptions = STALL_OPTIONS.map(({ id, label }) => ({ value: String(id), label }));
 
 function Controls({
   settings,
@@ -171,6 +191,28 @@ function Controls({
             }
           />
           {renderToggles(FILTER_TOGGLES)}
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title="Agents">
+        <SettingsCard>
+          <SettingsSelect
+            label="Open agents in"
+            hint="Side pane keeps the monitor panel visible next to the chat"
+            value={settings.values.openAgentIn}
+            options={openAgentOptions}
+            disabled={settings.saving}
+            onValueChange={(openAgentIn) => void save({ openAgentIn: openAgentIn as OpenAgentIn })}
+          />
+          <SettingsSelect
+            label="Quiet after"
+            hint="Flag a running agent with no activity for this long"
+            value={String(settings.values.stallMinutes)}
+            options={stallOptions}
+            disabled={settings.saving}
+            onValueChange={(minutes) => void save({ stallMinutes: Number(minutes) })}
+          />
+          {renderToggles(AGENT_TOGGLES)}
         </SettingsCard>
       </SettingsSection>
 

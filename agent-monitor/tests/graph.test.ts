@@ -260,6 +260,28 @@ describe("fetchInteractions", () => {
     expect(data.edges).toEqual([{ from: "a", to: "b", count: 1, kind: "message" }]);
   });
 
+  it("counts each delivered message, steered or queued, and skips finish notices", async () => {
+    // Since 0.19.1 messages steer by default; the daemon projects each delivery the same way.
+    const delivered = (id: string) =>
+      toolCall({
+        callId: `paseo-agent-message:${id}`,
+        name: "agent_message",
+        agentMessage: { event: "message", sender: { id: "a" }, text: "hi" },
+        detail: { type: "plain_text", text: "hi", icon: "bot" },
+      });
+    const finished = toolCall({
+      callId: "paseo-agent-message:m3",
+      name: "agent_finished",
+      detail: { type: "plain_text", label: "a", text: "done", icon: "bot" },
+    });
+    const paseo = fakePaseo({ b: [delivered("m1"), delivered("m2"), finished] });
+
+    const data = await fetchInteractions(paseo, HOST, [entry("a"), entry("b")]);
+
+    expect(data.edges).toEqual([{ from: "a", to: "b", count: 2, kind: "message" }]);
+    expect(data.messagesByAgent.has("b")).toBe(false);
+  });
+
   it("ignores a message sender that lives on another host", async () => {
     const paseo = fakePaseo({
       a: [toolCall({ agentMessage: { sender: { id: "b", serverId: "host-b" } } })],

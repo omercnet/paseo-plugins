@@ -3,8 +3,8 @@ import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { requestAgentOpen, setCycleList } from "./focus-request";
-import { age, attentionCount, attentionItems, hostColor } from "./monitor";
-import { useAllHostsMonitor } from "./monitor-data";
+import { age, hostColor } from "./monitor";
+import { useAllHostsMonitor, useAttentionSummary } from "./monitor-data";
 import { digitIndex, moveSelection, type OverviewItem, overviewItems } from "./overview";
 import { useKeyDown, type WebKeyEvent } from "./web-keys";
 
@@ -17,26 +17,17 @@ const OVERVIEW_LIMIT = 12;
  * load makes the count a lower bound instead of hiding it.
  */
 function useAttention() {
-  const monitor = useAllHostsMonitor();
-  const items = useMemo(() => attentionItems(monitor.entries), [monitor.entries]);
+  const attention = useAttentionSummary();
+  const { entries } = attention.monitor;
   useEffect(() => {
     setCycleList(
-      overviewItems(monitor.entries).map((item) => ({
+      overviewItems(entries).map((item) => ({
         agentId: item.id,
         serverId: item.host?.serverId,
       })),
     );
-  }, [monitor.entries]);
-  return {
-    items,
-    summary: attentionCount({
-      items,
-      truncated: monitor.truncated,
-      failed: monitor.failedHosts.length > 0,
-      // The previous host set's roster stands in while a new one loads; its count is not this one's.
-      loading: monitor.isPending || monitor.isPlaceholderData,
-    }),
-  };
+  }, [entries]);
+  return attention;
 }
 
 export function MonitorSidebarItem({
@@ -45,9 +36,7 @@ export function MonitorSidebarItem({
   openScreen,
   openPopover,
 }: PluginSidebarItemProps) {
-  const { summary } = useAttention();
-  const label =
-    summary && summary.count > 0 ? `${summary.count}${summary.lowerBound ? "+" : ""}` : null;
+  const { label } = useAttention();
   const styles = useMemo(
     () => ({
       badge: {

@@ -5,6 +5,7 @@ import {
   DEFAULT_SETTINGS,
   initialBucket,
   monitorSettings,
+  stalledAt,
 } from "../shared/monitor-settings";
 
 describe("monitor settings document", () => {
@@ -61,5 +62,23 @@ describe("initialBucket", () => {
     expect(initialBucket({ ...DEFAULT_SETTINGS, defaultBucket: "all" })).toBe(null);
     expect(initialBucket({ ...DEFAULT_SETTINGS, defaultBucket: "attention" })).toBe("attention");
     expect(initialBucket({ ...DEFAULT_SETTINGS, defaultBucket: "closed" })).toBe("closed");
+  });
+});
+
+describe("stalledAt", () => {
+  const running = {
+    status: "running",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    pendingPermissions: [],
+  };
+
+  test("adds the quiet window to the last activity of a running agent", () => {
+    expect(stalledAt(running, 10)).toBe(Date.parse(running.updatedAt) + 10 * 60_000);
+  });
+
+  test("is off at 0 minutes, between turns, and while a permission waits", () => {
+    expect(stalledAt(running, 0)).toBeNull();
+    expect(stalledAt({ ...running, status: "idle" }, 10)).toBeNull();
+    expect(stalledAt({ ...running, pendingPermissions: [{}] }, 10)).toBeNull();
   });
 });

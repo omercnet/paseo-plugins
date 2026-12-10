@@ -31,6 +31,7 @@
     "index.client.tsx",
     "index.server.ts",
     "client",
+    "server",
     "shared",
     "paseo-plugin.json",
     "icon.png",

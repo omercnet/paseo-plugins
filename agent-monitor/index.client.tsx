@@ -1,12 +1,21 @@
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 import { AgentMonitor } from "./client/agent-monitor";
+import { AttentionPill } from "./client/attention-pill";
 import { requestAgentOpen, stepCycle } from "./client/focus-request";
+import {
+  MONITOR_PANEL_ID,
+  MonitorPanel,
+  monitorPanelIdentity,
+  monitorPanelParams,
+} from "./client/monitor-panel";
 import { MonitorSettingsScreen } from "./client/settings-screen";
 import { MONITOR_SCREEN_ID, MonitorSidebarItem } from "./client/sidebar";
 
 export const OVERVIEW_VIEW_PARAM = "overview";
 
 export default function contribute(client: PluginClientContext) {
+  const workspaceLayout = (workspaceId: string) => client.workspaceLayout(workspaceId);
+  const openSettings = () => client.openSettings("monitor");
   const removeSettings = client.addSettingsScreen({
     id: "monitor",
     title: "Monitor settings",
@@ -25,9 +34,27 @@ export default function contribute(client: PluginClientContext) {
         agentParam={props.params.agent}
         openAgentToken={props.params.openAgent}
         viewParam={props.params.view}
-        onOpenSettings={() => client.openSettings("monitor")}
+        onOpenSettings={openSettings}
+        workspaceLayout={workspaceLayout}
       />
     ),
+  });
+  const removePanel = client.addWorkspacePanel({
+    id: MONITOR_PANEL_ID,
+    title: "Agent monitor",
+    icon: "Radar",
+    locations: ["workspace", "explorer"],
+    minWidth: 380,
+    params: monitorPanelParams,
+    identity: monitorPanelIdentity,
+    Component: (props) => (
+      <MonitorPanel {...props} onOpenSettings={openSettings} workspaceLayout={workspaceLayout} />
+    ),
+  });
+  const removePill = client.addComposerPillItem({
+    id: "attention",
+    title: "Agents needing attention",
+    Component: AttentionPill,
   });
   const removeSidebarItem = client.addSidebarHeaderItem({
     id: "monitor",
@@ -43,6 +70,17 @@ export default function contribute(client: PluginClientContext) {
     context: "global",
     onSelect({ openScreen }) {
       openScreen({ screenId: MONITOR_SCREEN_ID });
+    },
+  });
+  const removeOpenPanel = client.addCommandCenterItem({
+    id: "open-monitor-panel",
+    title: "Open agent monitor in Explorer",
+    icon: "PanelRight",
+    keywords: ["agents", "monitor", "panel", "explorer", "side"],
+    context: "workspace",
+    onSelect({ workspaceLayout: layout }) {
+      layout.open({ panelId: MONITOR_PANEL_ID }, { placement: { type: "explorer" } });
+      layout.explorer.show();
     },
   });
   const removeNextCommand = client.addCommandCenterItem({
@@ -101,12 +139,15 @@ export default function contribute(client: PluginClientContext) {
   });
 
   return () => {
+    removeOpenPanel();
     removeConfigureMonitor();
     removePreviousCommand();
     removeNextCommand();
     removeOverviewCommand();
     removeOpenMonitor();
     removeSidebarItem();
+    removePill();
+    removePanel();
     removeScreen();
     removeSettings();
   };

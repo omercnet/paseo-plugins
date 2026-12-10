@@ -8,6 +8,13 @@ vi.mock("../client/sidebar", () => ({
   MONITOR_SCREEN_ID: "monitor",
   MonitorSidebarItem: () => null,
 }));
+vi.mock("../client/attention-pill", () => ({ AttentionPill: () => null }));
+vi.mock("../client/monitor-panel", () => ({
+  MONITOR_PANEL_ID: "monitor",
+  MonitorPanel: () => null,
+  monitorPanelIdentity: () => "roster",
+  monitorPanelParams: {},
+}));
 
 function host() {
   const removed: string[] = [];
@@ -20,6 +27,8 @@ function host() {
   const client = {
     addSettingsScreen: register("addSettingsScreen"),
     addScreen: register("addScreen"),
+    addWorkspacePanel: register("addWorkspacePanel"),
+    addComposerPillItem: register("addComposerPillItem"),
     addSidebarHeaderItem: register("addSidebarHeaderItem"),
     addCommandCenterItem: (command: { id: string; onSelect(capabilities: unknown): void }) => {
       commands.push(command);
@@ -37,8 +46,11 @@ describe("client entry", () => {
     expect(registered).toEqual([
       "addSettingsScreen:monitor",
       "addScreen:monitor",
+      "addWorkspacePanel:monitor",
+      "addComposerPillItem:attention",
       "addSidebarHeaderItem:monitor",
       "addCommandCenterItem:open-monitor",
+      "addCommandCenterItem:open-monitor-panel",
       "addCommandCenterItem:cycle-next-agent",
       "addCommandCenterItem:cycle-previous-agent",
       "addCommandCenterItem:open-overview",
@@ -55,6 +67,18 @@ describe("client entry", () => {
     const openScreen = vi.fn();
     commands.find(({ id }) => id === "open-monitor")?.onSelect({ openScreen });
     expect(openScreen).toHaveBeenCalledWith({ screenId: "monitor" });
+  });
+
+  test("Open agent monitor in Explorer opens the panel there and shows the Explorer", () => {
+    const { client, commands } = host();
+    contribute(client);
+    const workspaceLayout = { open: vi.fn(), explorer: { show: vi.fn() } };
+    commands.find(({ id }) => id === "open-monitor-panel")?.onSelect({ workspaceLayout });
+    expect(workspaceLayout.open).toHaveBeenCalledWith(
+      { panelId: "monitor" },
+      { placement: { type: "explorer" } },
+    );
+    expect(workspaceLayout.explorer.show).toHaveBeenCalled();
   });
 
   test("Agent overview opens the monitor in overview mode", () => {

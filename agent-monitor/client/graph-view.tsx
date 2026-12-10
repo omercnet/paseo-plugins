@@ -1,7 +1,8 @@
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { stalledAt } from "../shared/monitor-settings";
 import { createPressGuard, isDrag } from "./gesture";
 import {
   buildClusterBoxes,
@@ -15,6 +16,7 @@ import {
 } from "./graph";
 import {
   type AgentEntry,
+  age,
   baseProjectName,
   bucketOf,
   type HostScope,
@@ -37,6 +39,8 @@ type GraphViewProps = {
   theme: PluginSurfaceProps["theme"];
   navigation: PluginSurfaceProps["navigation"];
   compact: boolean;
+  /** Minutes without activity before a running card reads as quiet; 0 turns it off. */
+  stallMinutes: number;
 };
 
 const PALETTE = ["#7c9cff", "#34d399", "#fbbf24", "#f87171", "#c084fc", "#22d3ee", "#f472b6"];
@@ -74,6 +78,7 @@ export function AgentGraph({
   theme,
   navigation,
   compact,
+  stallMinutes,
 }: GraphViewProps) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [hostFilter, setHostFilter] = useState<string | null>(null);
@@ -774,6 +779,7 @@ export function AgentGraph({
                 selected={selectedId === node.id || edgeEndpoint}
                 theme={theme}
                 onSelect={selectNode}
+                stallMinutes={stallMinutes}
                 onMove={moveNode}
               />
             );
@@ -1011,6 +1017,7 @@ function GraphNodeView({
   theme,
   onSelect,
   onMove,
+  stallMinutes,
 }: {
   node: GraphNode;
   /** Shown as a pill when the graph spans more than one host. */
@@ -1022,6 +1029,7 @@ function GraphNodeView({
   theme: PluginSurfaceProps["theme"];
   onSelect: (id: string) => void;
   onMove: (id: string, position: { x: number; y: number }) => void;
+  stallMinutes: number;
 }) {
   const start = useRef({ x: 0, y: 0 });
   const positionRef = useRef(position);
@@ -1058,6 +1066,10 @@ function GraphNodeView({
     : node.kind === "subagent"
       ? theme.colors.statusWarning
       : PALETTE[colorIndex(node.colorKey)] + "88";
+  const agent = node.entry?.agent;
+  const deadline = agent ? stalledAt(agent, stallMinutes) : null;
+  const quietSince =
+    agent && deadline !== null && deadline <= Date.now() ? Date.parse(agent.updatedAt) : null;
 
   return (
     <View
@@ -1100,6 +1112,11 @@ function GraphNodeView({
           >
             {node.title}
           </Text>
+          {quietSince !== null ? (
+            <Text style={{ color: theme.colors.statusWarning, fontSize: 9 }}>
+              quiet {age(quietSince, Date.now())}
+            </Text>
+          ) : null}
           {host ? (
             <View
               accessibilityLabel={`Host ${host.label}`}
@@ -1124,10 +1141,23 @@ function GraphNodeView({
         <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 10 }}>
           {node.repo}
         </Text>
-        <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 10 }}>
-          {node.meta}
-          {node.messageCount > 0 ? ` · ${node.messageCount} msgs` : ""}
-        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          {agent ? (
+            <ProviderIcon
+              provider={agent.provider}
+              hostId={node.host?.serverId}
+              size={11}
+              color={theme.colors.foregroundMuted}
+            />
+          ) : null}
+          <Text
+            numberOfLines={1}
+            style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: 10 }}
+          >
+            {node.meta}
+            {node.messageCount > 0 ? ` · ${node.messageCount} msgs` : ""}
+          </Text>
+        </View>
         {node.childCount > 0 ? (
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 9 }}>
             {node.childCount} {node.childCount === 1 ? "child" : "children"}

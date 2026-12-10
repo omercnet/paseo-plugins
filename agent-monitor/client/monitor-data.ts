@@ -8,6 +8,8 @@ import {
 } from "./directory-observation";
 import {
   type AgentEntry,
+  attentionCount,
+  attentionItems,
   type HostScope,
   indexProjects,
   isHelper,
@@ -251,4 +253,31 @@ export function useAllHostsMonitor(): MultiHostMonitor {
     isPlaceholderData: query.isPlaceholderData,
     refetchAll: () => void query.refetch(),
   };
+}
+
+/**
+ * Attention across every online host, from the shared roster query. `summary` is null while the
+ * count cannot be trusted. `excludeId` leaves out the agent the caller already shows.
+ */
+export function useAttentionSummary(excludeId?: string) {
+  const monitor = useAllHostsMonitor();
+  const items = useMemo(
+    () => attentionItems(monitor.entries).filter((item) => item.id !== excludeId),
+    [monitor.entries, excludeId],
+  );
+  const summary = attentionCount({
+    items,
+    truncated: monitor.truncated,
+    failed: monitor.failedHosts.length > 0,
+    // The previous host set's roster stands in while a new one loads; its count is not this one's.
+    loading: monitor.isPending || monitor.isPlaceholderData,
+  });
+  return { monitor, items, summary, label: attentionLabel(summary) };
+}
+
+/** "3", "3+" while some may be missing, or null when there is nothing to show. */
+export function attentionLabel(
+  summary: { count: number; lowerBound: boolean } | null,
+): string | null {
+  return summary && summary.count > 0 ? `${summary.count}${summary.lowerBound ? "+" : ""}` : null;
 }
