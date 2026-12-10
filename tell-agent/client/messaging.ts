@@ -1,19 +1,19 @@
-import { type AgentEntry, matches, title } from "./agents";
+import { type AgentEntry, matches, type PaseoApi, title } from "./agents";
 
-export type TellArguments = { target: string; message: string; interrupt: boolean };
-
-// Best effort: the host may still replace the active turn when the provider cannot steer.
-export function sourceSendOptions(interrupt = false) {
-  return { activeTurnBehavior: interrupt ? "interrupt" : "steer" } as const;
-}
+export type TellArguments = {
+  target: string;
+  /** Null when the command names only a target. */
+  message: string | null;
+  interrupt: boolean;
+  open: boolean;
+};
 
 export type TargetResolution =
   | { kind: "match"; entry: AgentEntry }
   | { kind: "none" }
   | { kind: "ambiguous"; entries: AgentEntry[] };
 
-// A closed agent has no live runtime (idle release on Paseo 0.14, daemon restart on 0.13)
-// but is resumable: a send loads it through ensureAgentLoaded. Archived agents are excluded.
+// A closed agent has no live runtime, but a send resumes it. Archived agents are excluded.
 export function isMessageable(entry: AgentEntry, sourceAgentId: string): boolean {
   const agent = entry.agent;
   return agent.id !== sourceAgentId && !agent.archivedAt;
@@ -57,16 +57,56 @@ export function resolveMessageTarget(
   return { kind: "none" };
 }
 
+const FLAG = /^--(interrupt|open)(?:\s+|$)/;
+
 export function parseTellArguments(args: string): TellArguments | null {
-  const flag = /^\s*--interrupt(?=\s)/.exec(args);
-  const rest = flag ? args.slice(flag[0].length) : args;
+  const flags = new Set<string>();
+  let rest = args.trimStart();
+  for (let flag = FLAG.exec(rest); flag; flag = FLAG.exec(rest)) {
+    flags.add(flag[1] as string);
+    rest = rest.slice(flag[0].length);
+  }
   const separator = rest.indexOf("::");
-  if (separator < 1) return null;
-  const target = rest.slice(0, separator).trim();
-  const message = rest.slice(separator + 2).trim();
-  return target && message ? { target, message, interrupt: Boolean(flag) } : null;
+  const target = (separator < 0 ? rest : rest.slice(0, separator)).trim();
+  const message = separator < 0 ? null : rest.slice(separator + 2).trim();
+  if (!target || message === "") return null;
+  return { target, message, interrupt: flags.has("interrupt"), open: flags.has("open") };
 }
 
 export function formatTellInstruction(targetAgentId: string, message: string): string {
   return `tell ${targetAgentId}: ${message.trim()}`;
+}
+
+/**
+ * Asks the source agent to forward `message` to `target`. Refuses while the target has a message
+ * queued for the source: the two are already talking, and a reply now can bounce back and forth.
+ */
+export async function sendTell(
+  paseo: PaseoApi,
+  sourceAgentId: string,
+  target: AgentEntry,
+  message: string,
+  interrupt = false,
+): Promise<void> {
+  const source = paseo.agents.ref(sourceAgentId);
+  const { items } = await source.queue.list();
+  const replying = items.some(
+    (item) => item.sender.kind === "agent_message" && item.sender.agentId === target.agent.id,
+  );
+  if (replying) {
+    throw new Error(
+      `${title(target)} has a message waiting for this agent. Let it arrive before telling ${title(target)} back.`,
+    );
+  }
+  // Steer adds to a running turn; `interrupt` replaces it.
+  await source.send(formatTellInstruction(target.agent.id, message), {
+    activeTurnBehavior: interrupt ? "interrupt" : "steer",
+  });
+}
+
+/** What the source agent does with a steered instruction, from its status when it was sent. */
+export function deliveryNote(targetTitle: string, sourceStatus: string | null | undefined): string {
+  return sourceStatus === "running"
+    ? `Current agent is busy. It tells ${targetTitle} at its next step.`
+    : `Asked current agent to tell ${targetTitle}`;
 }

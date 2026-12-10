@@ -1,46 +1,68 @@
 import {
   type PluginAgentPanelProps,
-  type PluginButtonContentProps,
   type PluginClientContext,
+  type PluginComposerPillItemProps,
+  type PluginComposerPillPopoverProps,
+  type PluginHostProps,
+  useAgent,
   usePaseo,
 } from "@getpaseo/plugin/client";
-import { Icon, useToast } from "@getpaseo/plugin/client/react-native";
+import {
+  AgentChat,
+  ComposerPill,
+  Icon,
+  ScrollView,
+  TextInput,
+  useToast,
+} from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { type ComponentRef, useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { z } from "zod";
 import {
   AGENT_PAGE_LIMIT,
   type AgentEntry,
-  followAgentDirectory,
   loadAgents,
   MAX_AGENT_PAGES,
   placement,
   stateLabel,
   title,
 } from "./agents";
-import { formatTellInstruction, messageTargets, sourceSendOptions } from "./messaging";
-import { handleTellCommand } from "./tell-command";
+import { deliveryNote, messageTargets, sendTell } from "./messaging";
+import { handleTellCommand, TELL_PANEL_ID } from "./tell-command";
 
 const VISIBLE_TARGETS = 8;
 
-type MessageAgentFormProps = {
+function useTargets(hostId: string) {
+  const paseo = usePaseo();
+  return useQuery({
+    queryKey: ["tell-agent", "message-targets", hostId],
+    queryFn: () => loadAgents(paseo),
+  });
+}
+
+type MessageAgentFormProps = Pick<PluginHostProps, "theme" | "host"> & {
   sourceAgentId: string;
-  theme: PluginButtonContentProps["theme"];
-  host: PluginButtonContentProps["host"];
+  targetId: string | null;
+  setTargetId(targetId: string | null): void;
   close?: () => void;
 };
 
-function MessageAgentForm({ sourceAgentId, theme, host, close }: MessageAgentFormProps) {
+function MessageAgentForm({
+  sourceAgentId,
+  theme,
+  host,
+  targetId,
+  setTargetId,
+  close,
+}: MessageAgentFormProps) {
   const paseo = usePaseo();
   const toast = useToast();
+  const sourceStatus = useAgent(sourceAgentId, (agent) => agent.status);
   const [query, setQuery] = useState("");
-  const [targetId, setTargetId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
-  const messageInputRef = useRef<TextInput>(null);
-  const directory = useQuery({
-    queryKey: ["tell-agent", "message-targets", host.id],
-    queryFn: () => loadAgents(paseo),
-  });
+  const messageInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const directory = useTargets(host.id);
   const entries = directory.data?.entries ?? [];
   const target = targetId ? entries.find((entry) => entry.agent.id === targetId) : undefined;
   const matchingTargets = useMemo(
@@ -55,23 +77,20 @@ function MessageAgentForm({ sourceAgentId, theme, host, close }: MessageAgentFor
   }, [targetId]);
   const send = useMutation({
     mutationFn: async ({ entry, text }: { entry: AgentEntry; text: string }) => {
-      await paseo.agents
-        .ref(sourceAgentId)
-        .send(formatTellInstruction(entry.agent.id, text), sourceSendOptions());
+      await sendTell(paseo, sourceAgentId, entry, text);
       return entry;
     },
     onSuccess(entry) {
-      toast.show(`Asked current agent to tell ${title(entry)}`, { variant: "success" });
+      toast.show(deliveryNote(title(entry), sourceStatus), { variant: "success" });
       if (close) close();
-      else {
-        setTargetId(null);
-        setMessage("");
-      }
+      else setMessage("");
     },
   });
   const styles = useMemo(
     () => ({
-      body: { gap: 12 },
+      root: { flex: 1, minHeight: 0 },
+      scroll: { flex: 1 },
+      body: { gap: 12, padding: 16 },
       heading: { color: theme.colors.foreground, fontSize: 18, fontWeight: "600" as const },
       detail: { color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 18 },
       error: { color: theme.colors.statusDanger, fontSize: 13, lineHeight: 18 },
@@ -118,7 +137,14 @@ function MessageAgentForm({ sourceAgentId, theme, host, close }: MessageAgentFor
       rowTitle: { color: theme.colors.foreground, fontWeight: "600" as const, fontSize: 13 },
       rowDetail: { color: theme.colors.foregroundMuted, fontSize: 12 },
       state: { color: theme.colors.foregroundMuted, fontSize: 11 },
-      actions: { flexDirection: "row" as const, justifyContent: "flex-end" as const, gap: 8 },
+      actions: {
+        flexDirection: "row" as const,
+        justifyContent: "flex-end" as const,
+        gap: 8,
+        padding: 12,
+        borderTopWidth: 1,
+        borderTopColor: theme.colors.border,
+      },
       button: {
         minHeight: 36,
         justifyContent: "center" as const,
@@ -138,94 +164,101 @@ function MessageAgentForm({ sourceAgentId, theme, host, close }: MessageAgentFor
   const canSend = Boolean(target && message.trim()) && !send.isPending;
 
   return (
-    <View style={styles.body}>
-      <Text style={styles.heading}>Tell another agent</Text>
-      <Text style={styles.detail}>
-        Search active sessions on {host.label}. Your current agent receives the instruction and can
-        add context before contacting the selected agent.
-      </Text>
-      <TextInput
-        accessibilityLabel="Search message targets"
-        autoCapitalize="none"
-        autoCorrect={false}
-        onChangeText={setQuery}
-        placeholder="Search agent, workspace, project, or model"
-        placeholderTextColor={theme.colors.foregroundMuted}
-        value={query}
-        style={styles.input}
-      />
-      {directory.isPending ? <Text style={styles.detail}>Loading agents…</Text> : null}
-      {directory.error ? (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {directory.error.message}
+    <View style={styles.root}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Text style={styles.heading}>Tell another agent</Text>
+        <Text style={styles.detail}>
+          Search active sessions on {host.label}. Your current agent receives the instruction and
+          can add context before contacting the selected agent.
         </Text>
-      ) : null}
-      {!directory.isPending && !directory.error ? (
-        <View style={styles.results}>
-          {visibleTargets.map((entry) => {
-            const selected = entry.agent.id === targetId;
-            return (
-              <Pressable
-                key={entry.agent.id}
-                accessibilityRole="button"
-                accessibilityLabel={`Select ${title(entry)} in ${placement(entry)}`}
-                accessibilityState={{ selected }}
-                onPress={() => setTargetId(entry.agent.id)}
-                style={({ pressed }) => [
-                  styles.row,
-                  selected && styles.rowSelected,
-                  pressed && styles.disabled,
-                ]}
-              >
-                <Icon
-                  name={selected ? "CircleCheck" : "MessageSquareMore"}
-                  size={16}
-                  color={selected ? theme.colors.accent : theme.colors.foregroundMuted}
-                />
-                <View style={styles.rowText}>
-                  <Text numberOfLines={1} style={styles.rowTitle}>
-                    {title(entry)}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.rowDetail}>
-                    {placement(entry)}
-                  </Text>
-                </View>
-                <Text style={styles.state}>{stateLabel(entry.agent)}</Text>
-              </Pressable>
-            );
-          })}
-          {matchingTargets.length === 0 ? (
-            <Text style={styles.detail}>No active agents match this search.</Text>
-          ) : null}
-          {matchingTargets.length > VISIBLE_TARGETS ? (
-            <Text style={styles.detail}>
-              Showing {VISIBLE_TARGETS} of {matchingTargets.length}. Refine the search to narrow it.
-            </Text>
-          ) : null}
-          {directory.data?.truncated ? (
-            <Text style={styles.warning}>
-              Only the first {AGENT_PAGE_LIMIT * MAX_AGENT_PAGES} agents were searched.
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
-      {target ? (
         <TextInput
-          ref={messageInputRef}
-          accessibilityLabel={`Instruction for ${title(target)}`}
-          multiline
-          onChangeText={setMessage}
-          placeholder="What should your current agent tell this agent?"
+          accessibilityLabel="Search message targets"
+          autoCapitalize="none"
+          autoCorrect={false}
+          onChangeText={setQuery}
+          placeholder="Search agent, workspace, project, or model"
           placeholderTextColor={theme.colors.foregroundMuted}
-          value={message}
-          style={styles.message}
+          value={query}
+          style={styles.input}
         />
-      ) : null}
-      {send.error ? (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {send.error.message}
-        </Text>
-      ) : null}
+        {directory.isPending ? <Text style={styles.detail}>Loading agents…</Text> : null}
+        {directory.error ? (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {directory.error.message}
+          </Text>
+        ) : null}
+        {!directory.isPending && !directory.error ? (
+          <View style={styles.results}>
+            {visibleTargets.map((entry) => {
+              const selected = entry.agent.id === targetId;
+              return (
+                <Pressable
+                  key={entry.agent.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Select ${title(entry)} in ${placement(entry)}`}
+                  accessibilityState={{ selected }}
+                  onPress={() => setTargetId(entry.agent.id)}
+                  style={({ pressed }) => [
+                    styles.row,
+                    selected && styles.rowSelected,
+                    pressed && styles.disabled,
+                  ]}
+                >
+                  <Icon
+                    name={selected ? "CircleCheck" : "MessageSquareMore"}
+                    size={16}
+                    color={selected ? theme.colors.accent : theme.colors.foregroundMuted}
+                  />
+                  <View style={styles.rowText}>
+                    <Text numberOfLines={1} style={styles.rowTitle}>
+                      {title(entry)}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.rowDetail}>
+                      {placement(entry)}
+                    </Text>
+                  </View>
+                  <Text style={styles.state}>{stateLabel(entry.agent)}</Text>
+                </Pressable>
+              );
+            })}
+            {matchingTargets.length === 0 ? (
+              <Text style={styles.detail}>No active agents match this search.</Text>
+            ) : null}
+            {matchingTargets.length > VISIBLE_TARGETS ? (
+              <Text style={styles.detail}>
+                Showing {VISIBLE_TARGETS} of {matchingTargets.length}. Refine the search to narrow
+                it.
+              </Text>
+            ) : null}
+            {directory.data?.truncated ? (
+              <Text style={styles.warning}>
+                Only the first {AGENT_PAGE_LIMIT * MAX_AGENT_PAGES} agents were searched.
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+        {target ? (
+          <TextInput
+            ref={messageInputRef}
+            accessibilityLabel={`Instruction for ${title(target)}`}
+            multiline
+            onChangeText={setMessage}
+            placeholder="What should your current agent tell this agent?"
+            placeholderTextColor={theme.colors.foregroundMuted}
+            value={message}
+            style={styles.message}
+          />
+        ) : null}
+        {send.error ? (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {send.error.message}
+          </Text>
+        ) : null}
+      </ScrollView>
       <View style={styles.actions}>
         <Pressable
           accessibilityRole="button"
@@ -265,99 +298,106 @@ function MessageAgentForm({ sourceAgentId, theme, host, close }: MessageAgentFor
   );
 }
 
-export function MessageAgentPopover(props: PluginButtonContentProps) {
-  if (props.context !== "agent") return null;
-  return <MessageAgentForm {...props} sourceAgentId={props.agentId} />;
+function MessageAgentPopover({ agentId, theme, host, close }: PluginComposerPillPopoverProps) {
+  const [targetId, setTargetId] = useState<string | null>(null);
+  return (
+    <MessageAgentForm
+      sourceAgentId={agentId}
+      theme={theme}
+      host={host}
+      targetId={targetId}
+      setTargetId={setTargetId}
+      close={close}
+    />
+  );
 }
 
-export function TellAgentPanel({ theme, host, layout, agentId }: PluginAgentPanelProps) {
-  const contentStyle = useMemo(
-    () => ({
-      flexGrow: 1,
-      padding: layout.compact ? 14 : 20,
-      backgroundColor: theme.colors.surface0,
-    }),
-    [layout.compact, theme.colors.surface0],
-  );
+function TellAgentPill({ openPopover }: PluginComposerPillItemProps) {
   return (
-    <ScrollView contentContainerStyle={contentStyle} keyboardShouldPersistTaps="handled">
-      <MessageAgentForm sourceAgentId={agentId} theme={theme} host={host} />
-    </ScrollView>
+    <ComposerPill
+      icon="MessagesSquare"
+      label="Tell agent"
+      title="Message another agent"
+      onPress={() => openPopover(MessageAgentPopover)}
+    />
+  );
+}
+
+const panelParams = z.object({ target: z.string().optional() });
+
+function TellAgentPanel({
+  theme,
+  host,
+  params,
+  revision,
+  tab,
+}: PluginAgentPanelProps<z.output<typeof panelParams>>) {
+  const [targetId, setTargetId] = useState(params.target ?? null);
+  // `revision` bumps when the same tab is opened again, so a repeat open restores its target.
+  useEffect(() => setTargetId(params.target ?? null), [params.target, revision]);
+  const entries = useTargets(host.id).data?.entries;
+  const targetTitle = useMemo(() => {
+    const entry = entries?.find((item) => item.agent.id === targetId);
+    return entry ? title(entry) : null;
+  }, [entries, targetId]);
+  const { setTitle } = tab;
+  useEffect(() => setTitle(targetTitle ? `Tell ${targetTitle}` : null), [setTitle, targetTitle]);
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+      <MessageAgentForm
+        sourceAgentId={params.agentId}
+        theme={theme}
+        host={host}
+        targetId={targetId}
+        setTargetId={setTargetId}
+      />
+      {targetId ? (
+        <View
+          style={{ flex: 1, minHeight: 200, borderTopWidth: 1, borderColor: theme.colors.border }}
+        >
+          <AgentChat agentId={targetId} composer={false} />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
 export function contributeAgentMessaging(client: PluginClientContext) {
-  const removePanel = client.addWorkspacePanel({
-    id: "tell-agent",
-    title: "Tell agent",
-    icon: "MessagesSquare",
-    context: "agent",
-    locations: ["workspace", "explorer"],
-    Component: TellAgentPanel,
-  });
-  const pills = new Map<string, { workspaceId: string; remove(): void }>();
-  let stopped = false;
-
-  function removePill(agentId: string) {
-    pills.get(agentId)?.remove();
-    pills.delete(agentId);
-  }
-
-  function syncAgent(agent: {
-    id: string;
-    workspaceId?: string | null;
-    archivedAt?: string | null;
-  }) {
-    if (!agent.workspaceId || agent.archivedAt) {
-      removePill(agent.id);
-      return;
-    }
-    const next = { id: agent.id, workspaceId: agent.workspaceId };
-    const current = pills.get(agent.id);
-    if (current?.workspaceId === next.workspaceId) return;
-    removePill(agent.id);
-    const pill = client.addComposerPill({
+  const cleanups = [
+    client.addAgentPanel({
+      id: TELL_PANEL_ID,
+      title: "Tell agent",
+      icon: "MessagesSquare",
+      locations: ["workspace", "explorer"],
+      params: panelParams,
+      identity: ({ agentId, target }) => `${agentId}:${target ?? ""}`,
+      Component: TellAgentPanel,
+    }),
+    client.addComposerPillItem({
       id: "message-agent",
-      workspaceId: next.workspaceId,
-      agentId: next.id,
-      button: {
-        title: "Message another agent",
-        label: "Tell agent",
-        icon: "MessagesSquare",
-        behavior: { kind: "popover", Content: MessageAgentPopover },
+      title: "Tell agent",
+      Component: TellAgentPill,
+    }),
+    client.addAction({
+      id: "open",
+      title: "Tell another agent",
+      icon: "MessagesSquare",
+      context: "agent",
+      run({ agent, workspaceLayout }) {
+        workspaceLayout.open({ panelId: TELL_PANEL_ID, params: { agentId: agent.id } });
       },
-    });
-    pills.set(agent.id, { workspaceId: next.workspaceId, remove: pill.remove });
-  }
-
-  const unsubscribe = followAgentDirectory(client.paseo, {
-    snapshot(agents, complete) {
-      if (stopped) return;
-      if (complete) {
-        const listed = new Set(agents.map((agent) => agent.id));
-        for (const agentId of [...pills.keys()]) if (!listed.has(agentId)) removePill(agentId);
-      }
-      for (const agent of agents) syncAgent(agent);
-    },
-    upsert: syncAgent,
-    remove: removePill,
-  });
-
-  const removeTellCommand = client.addSlashCommand({
-    name: "tell",
-    description: "Open the agent picker or message another session",
-    argumentHint: "[--interrupt] [agent or workspace :: message]",
-    context: "agent",
-    onSubmit: handleTellCommand,
-  });
-
+    }),
+    client.addKeybinding({ action: "open", combo: "Mod+Shift+M" }),
+    client.addCommandCenterItem({ id: "open", action: "open", keywords: ["tell", "message"] }),
+    client.addSlashCommand({
+      name: "tell",
+      description: "Open the agent picker or message another session",
+      argumentHint: "[--interrupt] [--open] [agent or workspace :: message]",
+      context: "agent",
+      onSubmit: handleTellCommand,
+    }),
+  ];
   return () => {
-    if (stopped) return;
-    stopped = true;
-    removeTellCommand();
-    removePanel();
-    unsubscribe();
-    for (const pill of pills.values()) pill.remove();
-    pills.clear();
+    for (const cleanup of cleanups.splice(0)) cleanup();
   };
 }

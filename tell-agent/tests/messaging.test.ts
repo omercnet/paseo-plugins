@@ -107,21 +107,24 @@ describe("cross-session target search", () => {
 });
 
 describe("tell command", () => {
-  test("requires an explicit target and message separator", () => {
+  test("splits target and message, and allows a target alone", () => {
     expect(parseTellArguments("Payments :: Review the auth change")).toEqual({
       target: "Payments",
       message: "Review the auth change",
       interrupt: false,
+      open: false,
     });
-    expect(parseTellArguments("Payments Review the auth change")).toBeNull();
+    expect(parseTellArguments("Payments")?.message).toBeNull();
     expect(parseTellArguments("Payments ::   ")).toBeNull();
+    expect(parseTellArguments(":: hi")).toBeNull();
   });
 
-  test("parses the --interrupt flag only as a leading token", () => {
-    expect(parseTellArguments("--interrupt Payments :: Stop now")).toEqual({
+  test("parses --interrupt and --open only as leading tokens, in any order", () => {
+    expect(parseTellArguments("--open --interrupt Payments :: Stop now")).toEqual({
       target: "Payments",
       message: "Stop now",
       interrupt: true,
+      open: true,
     });
     expect(parseTellArguments("Payments :: --interrupt keep literal")?.interrupt).toBe(false);
     expect(parseTellArguments("--interruptPayments :: x")?.target).toBe("--interruptPayments");
