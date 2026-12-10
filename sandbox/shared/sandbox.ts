@@ -9,7 +9,7 @@ export const sandboxLimitsSchema = z.object({
   /** A byte count with a unit, such as `4g`. */
   memory: z
     .string()
-    .regex(/^\d{1,15}[kmg]$/i, "Memory is a number and a unit, such as 512m or 4g")
+    .regex(/^\d+[kmg]$/i, "Memory is a number and a unit, such as 512m or 4g")
     .optional(),
   pids: z.number().int().positive().optional(),
 });
@@ -19,7 +19,10 @@ const MEMORY_UNIT = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 } as const;
 /** Docker refuses a memory limit below 6 MiB, and treats 0 as no limit. */
 const MEMORY_FLOOR_BYTES = 6 * 1024 ** 2;
 
-/** Limits for a new sandbox: the stored shape, minus values Docker rejects or ignores. */
+/**
+ * Limits for a new sandbox: the stored shape, minus values Docker rejects or ignores. The stored
+ * shape stays loose so a record saved by an older release still reads.
+ */
 export const newSandboxLimitsSchema = sandboxLimitsSchema.refine(
   ({ memory }) => {
     if (!memory) return true;
@@ -27,7 +30,7 @@ export const newSandboxLimitsSchema = sandboxLimitsSchema.refine(
     const bytes = Number.parseInt(memory, 10) * unit;
     return Number.isSafeInteger(bytes) && bytes >= MEMORY_FLOOR_BYTES;
   },
-  { message: "Memory must be at least 6m", path: ["memory"] },
+  { message: "Memory must be at least 6m and fit in a byte count", path: ["memory"] },
 );
 
 export const sandboxSchema = z.object({

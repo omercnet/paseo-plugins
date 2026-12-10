@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { Store } from "../server/store";
+import { newSandboxLimitsSchema, sandboxLimitsSchema } from "../shared/sandbox";
 
 const temporary = async () =>
   join(await mkdtemp(join(tmpdir(), "sandbox-store-")), "data", "state.json");
@@ -40,4 +41,10 @@ test("an unreadable file is reported and left alone, never replaced by an empty 
   await expect(fresh.read()).rejects.toThrow("unreadable");
   await expect(fresh.update(() => undefined)).rejects.toThrow("unreadable");
   expect(await readFile(path, "utf8")).toBe("{ not json");
+});
+
+test("a stored oversized memory limit still reads; only a new sandbox rejects it", () => {
+  const limits = { memory: `${"9".repeat(20)}g` };
+  expect(sandboxLimitsSchema.safeParse(limits).success).toBe(true);
+  expect(newSandboxLimitsSchema.safeParse(limits).success).toBe(false);
 });
