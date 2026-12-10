@@ -1,6 +1,8 @@
-import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { type PluginSurfaceProps, useActionHandler, useActionScope } from "@getpaseo/plugin/client";
+import { Shortcut } from "@getpaseo/plugin/client/ui";
 import { useMemo } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { QUEENS_SCOPE } from "./actions";
 
 export type GameControlsProps = {
   canUndo: boolean;
@@ -40,6 +42,17 @@ export function GameControls({
   onNext,
 }: GameControlsProps) {
   const styles = useMemo(() => createStyles(theme, dense), [dense, theme]);
+  // Keys reach the latest mounted game; a control that is unavailable swallows its key.
+  useActionScope(QUEENS_SCOPE);
+  useActionHandler("undo", () => {
+    if (!disabled && canUndo) onUndo();
+  });
+  useActionHandler("hint", () => {
+    if (!disabled && canHint) onHint();
+  });
+  useActionHandler("puzzle.next", () => {
+    if (!disabled && canGoNext) onNext();
+  });
   const controls = [
     {
       key: "previous",
@@ -54,6 +67,7 @@ export function GameControls({
       accessibilityLabel: "Undo last move",
       available: canUndo,
       onPress: onUndo,
+      action: "undo",
     },
     {
       key: "hint",
@@ -61,6 +75,7 @@ export function GameControls({
       accessibilityLabel: "Show a hint",
       available: canHint,
       onPress: onHint,
+      action: "hint",
     },
     {
       key: "reset",
@@ -75,6 +90,7 @@ export function GameControls({
       accessibilityLabel: "Go to next puzzle",
       available: canGoNext,
       onPress: onNext,
+      action: "puzzle.next",
     },
   ] as const;
 
@@ -105,6 +121,7 @@ export function GameControls({
                 <Text style={[styles.controlText, controlDisabled && styles.controlTextDisabled]}>
                   {control.label}
                 </Text>
+                {"action" in control && !dense ? <Shortcut action={control.action} /> : null}
               </Pressable>
             );
           })}

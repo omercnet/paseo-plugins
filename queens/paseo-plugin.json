@@ -1,6 +1,12 @@
 {
   "id": "queens",
+  "name": "Queens",
   "description": "A cross-platform Queens logic puzzle for Paseo.",
   "icon": "icon.png",
-  "requirements": { "paseo": ">=0.13.0" }
+  "media": [
+    "https://raw.githubusercontent.com/omercnet/paseo-plugins/main/queens/docs/images/queens-wide.png",
+    "https://raw.githubusercontent.com/omercnet/paseo-plugins/main/queens/docs/images/queens-compact.png",
+    "https://raw.githubusercontent.com/omercnet/paseo-plugins/main/queens/docs/images/queens-composer.png"
+  ],
+  "requirements": { "paseo": ">=0.20.0", "app": ">=0.20.0" }
 }

@@ -1,4 +1,5 @@
-import type { PluginButtonContentProps } from "@getpaseo/plugin/client";
+import type { PluginPopoverProps } from "@getpaseo/plugin/client";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { CompletionFeedback } from "./completion-feedback";
@@ -24,11 +25,19 @@ export function QueenPillIcon({ size, color }: { size: number; color: string }) 
   return <GameMark size={size} color={color} />;
 }
 
-export function QueensPopover(props: PluginButtonContentProps) {
+export function QueensPopover(props: PluginPopoverProps) {
   const catalog = usePuzzleCatalog();
   if (!catalog.deck) {
     return (
-      <View style={{ minHeight: 180, alignItems: "center", justifyContent: "center", gap: 10 }}>
+      <View
+        style={{
+          minHeight: 180,
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 10,
+          padding: 20,
+        }}
+      >
         {catalog.loading ? <ActivityIndicator color={props.theme.colors.accent} /> : null}
         <Text
           style={{
@@ -76,7 +85,7 @@ function QueensPopoverGame({
   layout,
   deck,
   catalog,
-}: PluginButtonContentProps & {
+}: PluginPopoverProps & {
   readonly deck: CuratedPuzzleDeck;
   readonly catalog: PuzzleCatalogState;
 }) {
@@ -151,92 +160,112 @@ function QueensPopoverGame({
 
   return (
     <View style={styles.root}>
-      <View style={styles.metaRow}>
-        <Text style={styles.metaText}>
-          #{puzzleNumber}/{state.puzzles.length}
-        </Text>
-        <Text
-          accessibilityLabel={`Elapsed time ${formatElapsed(progress.timer.elapsedMs)}`}
-          style={styles.timerText}
-        >
-          {formatElapsed(progress.timer.elapsedMs)}
-        </Text>
-        <Text style={styles.metaText}>{session.saving ? "Saving…" : "Saved"}</Text>
-      </View>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.body}>
+        <View style={styles.metaRow}>
+          <Text style={styles.metaText}>
+            #{puzzleNumber}/{state.puzzles.length}
+          </Text>
+          <Text
+            accessibilityLabel={`Elapsed time ${formatElapsed(progress.timer.elapsedMs)}`}
+            style={styles.timerText}
+          >
+            {formatElapsed(progress.timer.elapsedMs)}
+          </Text>
+          <Text style={styles.metaText}>{session.saving ? "Saving…" : "Saved"}</Text>
+        </View>
 
-      <PuzzleSelector
-        size={catalog.size}
-        difficulty={catalog.difficulty}
-        disabled={catalog.loading || session.saving}
-        compact
-        theme={theme}
-        onChange={(size, difficulty) => {
-          void catalog.select(size, difficulty);
-        }}
-      />
-      {catalog.error ? (
-        <Text accessibilityRole="alert" style={styles.errorText}>
-          {catalog.error}
-        </Text>
-      ) : null}
-
-      <CompletionFeedback
-        solved={progress.solved}
-        color={theme.colors.statusSuccess}
-        style={styles.boardFrame}
-      >
-        <QueensBoard
-          key={`${host.id}:${puzzle.id}:popover`}
-          dragEnabled={!layout.compact}
-          maxSize={layout.compact ? 296 : 146}
-          puzzle={puzzle}
-          cells={progress.cells}
-          conflicts={conflicts}
-          solved={progress.solved}
-          disabled={progress.solved || session.saving}
+        <PuzzleSelector
+          size={catalog.size}
+          difficulty={catalog.difficulty}
+          disabled={catalog.loading || session.saving}
           compact
           theme={theme}
-          onGestureActiveChange={IGNORE_GESTURE}
-          onSetCells={(indexes, cellState) => {
-            session.dispatch({ type: "set-cells", indexes, state: cellState, now: Date.now() });
+          onChange={(size, difficulty) => {
+            void catalog.select(size, difficulty);
           }}
         />
-      </CompletionFeedback>
+        {catalog.error ? (
+          <Text accessibilityRole="alert" style={styles.errorText}>
+            {catalog.error}
+          </Text>
+        ) : null}
 
-      <View style={styles.statusCard} accessibilityLiveRegion="polite">
-        <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-        <Text style={[styles.statusText, { color: statusColor }]}>{statusText}</Text>
+        <CompletionFeedback
+          solved={progress.solved}
+          color={theme.colors.statusSuccess}
+          style={styles.boardFrame}
+        >
+          <QueensBoard
+            key={`${host.id}:${puzzle.id}:popover`}
+            dragEnabled={!layout.compact}
+            maxSize={layout.compact ? 296 : 146}
+            puzzle={puzzle}
+            cells={progress.cells}
+            conflicts={conflicts}
+            solved={progress.solved}
+            disabled={progress.solved || session.saving}
+            compact
+            theme={theme}
+            onGestureActiveChange={IGNORE_GESTURE}
+            onSetCells={(indexes, cellState) => {
+              session.dispatch({ type: "set-cells", indexes, state: cellState, now: Date.now() });
+            }}
+          />
+        </CompletionFeedback>
+
+        <View style={styles.statusCard} accessibilityLiveRegion="polite">
+          <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+          <Text style={[styles.statusText, { color: statusColor }]}>{statusText}</Text>
+        </View>
+      </ScrollView>
+
+      <View style={styles.footer}>
+        <GameControls
+          canUndo={progress.history.length > 0}
+          canHint={!progress.solved}
+          canReset={hasProgress}
+          canGoPrevious={state.activePuzzleIndex > 0}
+          canGoNext={state.activePuzzleIndex < state.puzzles.length - 1}
+          saving={session.saving}
+          disabled={session.saving}
+          dense
+          showNavigation
+          showSavingStatus={false}
+          theme={theme}
+          onUndo={() => session.dispatch({ type: "undo", now: Date.now() })}
+          onHint={() => session.dispatch({ type: "hint", now: Date.now() })}
+          onReset={() => session.dispatch({ type: "reset", now: Date.now() })}
+          onPrevious={() => selectPuzzle(state.activePuzzleIndex - 1)}
+          onNext={() => selectPuzzle(state.activePuzzleIndex + 1)}
+        />
       </View>
-
-      <GameControls
-        canUndo={progress.history.length > 0}
-        canHint={!progress.solved}
-        canReset={hasProgress}
-        canGoPrevious={state.activePuzzleIndex > 0}
-        canGoNext={state.activePuzzleIndex < state.puzzles.length - 1}
-        saving={session.saving}
-        disabled={session.saving}
-        dense
-        showNavigation
-        showSavingStatus={false}
-        theme={theme}
-        onUndo={() => session.dispatch({ type: "undo", now: Date.now() })}
-        onHint={() => session.dispatch({ type: "hint", now: Date.now() })}
-        onReset={() => session.dispatch({ type: "reset", now: Date.now() })}
-        onPrevious={() => selectPuzzle(state.activePuzzleIndex - 1)}
-        onNext={() => selectPuzzle(state.activePuzzleIndex + 1)}
-      />
     </View>
   );
 }
 
-function createStyles(theme: PluginButtonContentProps["theme"], compact: boolean) {
+function createStyles(theme: PluginPopoverProps["theme"], compact: boolean) {
   return StyleSheet.create({
+    // The host hands popovers and sheets a raw bounded canvas: scroll the body, pin the controls.
     root: {
-      width: "100%",
-      alignSelf: "center",
+      flex: 1,
+      minHeight: 0,
+    },
+    scroll: {
+      flex: 1,
+    },
+    body: {
       alignItems: "center",
       gap: compact ? 12 : 6,
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      paddingBottom: 8,
+    },
+    footer: {
+      paddingHorizontal: 16,
+      paddingTop: 8,
+      paddingBottom: 12,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
     },
     doneButton: {
       minHeight: 36,
@@ -296,7 +325,7 @@ function createStyles(theme: PluginButtonContentProps["theme"], compact: boolean
       fontWeight: "700",
     },
     stateCard: {
-      width: compact ? "100%" : 252,
+      width: "100%",
       minHeight: 180,
       alignItems: "center",
       justifyContent: "center",
