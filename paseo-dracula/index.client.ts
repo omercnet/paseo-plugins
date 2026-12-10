@@ -10,10 +10,10 @@ export default function contribute(client: PluginClientContext) {
       foreground: "#F8F8F2",
       raised: "#343746",
       control: "#44475A",
-      border: "#424450",
+      border: "#4B4D58",
       accent: "#BD93F9",
-      mutedForeground: "#F8F8F2",
-      ring: "#6272A4",
+      mutedForeground: "#BCC2D3",
+      ring: "#7482AD",
     },
   });
 
@@ -26,9 +26,9 @@ export default function contribute(client: PluginClientContext) {
       foreground: "#1F1F1F",
       raised: "#EFEDDC",
       control: "#CFCFDE",
-      border: "#ECE9DF",
+      border: "#D8D5CC",
       accent: "#644AC9",
-      mutedForeground: "#1F1F1F",
+      mutedForeground: "#55513E",
       ring: "#6C664B",
     },
   });
