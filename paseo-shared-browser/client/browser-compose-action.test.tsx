@@ -1,4 +1,3 @@
-import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserState } from "../shared/browser";
@@ -56,8 +55,11 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({ Modal: {}, Icon: "Icon" }));
 vi.mock("@getpaseo/plugin/client", () => ({
+  useActionHandler: () => {},
+  useActionScope: () => null,
   useRpc: () => vi.fn(),
   useTabState: (_tab: unknown, _schema: unknown, fallback: unknown) => [fallback, vi.fn()],
+  useWorkspaceLayout: () => ({ open: vi.fn() }),
 }));
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({}),
@@ -119,8 +121,11 @@ const props = {
   host: { id: "host", label: "Host" },
   layout: { compact: false, platform: "android" },
   workspaceId: "workspace",
-  tab: {},
-} as PluginWorkspacePanelProps;
+  params: {},
+  revision: 0,
+  tab: { setTitle: vi.fn() },
+  openAgentAccess: vi.fn(),
+} as unknown as Parameters<typeof SharedBrowserPanel>[0];
 const state = {} as BrowserState;
 let tree: ReturnType<typeof SharedBrowserPanel>;
 function render(platform: "android" | "web" = "android") {
@@ -131,10 +136,6 @@ function render(platform: "android" | "web" = "android") {
 }
 
 type TestElement = ReactElement<Record<string, unknown>>;
-function typeName(type: unknown) {
-  return typeof type === "function" ? type.name : type;
-}
-
 function find(node: unknown, label: string, type?: string) {
   const matches: Array<Record<string, unknown>> = [];
   const stack: unknown[] = [node];

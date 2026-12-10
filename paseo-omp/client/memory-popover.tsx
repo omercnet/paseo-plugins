@@ -1,17 +1,24 @@
-import { type PluginButtonContentProps, useAgent, useRpc } from "@getpaseo/plugin/client";
+import { type PluginComposerPillPopoverProps, useAgent, useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { listOmpMemory } from "../shared/memory";
 import { storeForProvider, storeLabel } from "../shared/omp-store";
 import { ompStoreKey } from "./omp-store-state";
+import { PopoverFrame } from "./popover-frame";
 
 const MEMORY_POLL_MS = 15_000;
 const PREVIEW_LIMIT = 20;
 
-export function MemoryPopover(props: PluginButtonContentProps) {
-  const { theme, layout } = props;
-  const agentId = props.context === "agent" ? props.agentId : "";
+export function MemoryPopover(props: PluginComposerPillPopoverProps) {
+  return (
+    <PopoverFrame compact={props.layout.compact}>
+      <MemoryBody {...props} />
+    </PopoverFrame>
+  );
+}
+
+function MemoryBody({ theme, layout, agentId }: PluginComposerPillPopoverProps) {
   const agent = useAgent(agentId, ({ cwd, provider }) => ({ cwd, provider }));
   const cwd = agent?.cwd ?? "";
   const store = storeForProvider(agent?.provider);

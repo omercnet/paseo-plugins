@@ -22,11 +22,11 @@
   ],
   "catalog": {
     "@biomejs/biome": "^2.5.10",
-    "@getpaseo/cli": "0.19.3",
-    "@getpaseo/client": "0.19.3",
-    "@getpaseo/plugin": "0.19.3",
-    "@getpaseo/protocol": "0.19.3",
-    "@getpaseo/server": "0.19.3",
+    "@getpaseo/cli": "0.20.3",
+    "@getpaseo/client": "0.20.3",
+    "@getpaseo/plugin": "0.20.3",
+    "@getpaseo/protocol": "0.20.3",
+    "@getpaseo/server": "0.20.3",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@tanstack/react-query": "^5.102.3",
     "@types/node": "^24.10.1",
@@ -39,7 +39,7 @@
     "typescript": "^7.0.2",
     "vitest": "^5.0.0",
     "pino": "10.4.0",
-    "zod": "4.6.7"
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "release-please": "17.12.0"

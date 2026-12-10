@@ -6,7 +6,9 @@ import {
   loadReadyProviderSnapshot,
   lspTone,
   mcpTone,
+  pluginProviderEnabledFromSnapshot,
   processTone,
+  promptFileNotices,
   refreshProviderDiagnostics,
   rpcUiTone,
   selectKnownOmpProviders,
@@ -204,6 +206,38 @@ describe("hasEnabledPluginProvider", () => {
     expect(
       hasEnabledPluginProvider([entry("omp-plugin", false), entry("omp-plugin-team-beta", true)]),
     ).toBe(true);
+  });
+});
+
+describe("pluginProviderEnabledFromSnapshot", () => {
+  const files = {
+    appendSystemFile: true,
+    systemFile: false,
+    hostAppendPrompt: true,
+  } as Parameters<typeof promptFileNotices>[0];
+
+  // A query that is still loading or has failed both leave `data` undefined.
+  test("a pending snapshot keeps the APPEND_SYSTEM.md notice", () => {
+    const enabled = pluginProviderEnabledFromSnapshot(undefined);
+    expect(enabled).toBe(true);
+    expect(promptFileNotices(files, enabled).map((notice) => notice.file)).toEqual([
+      "APPEND_SYSTEM.md",
+    ]);
+  });
+
+  test("a failed snapshot keeps the APPEND_SYSTEM.md notice", () => {
+    const failed = { data: undefined, error: new Error("providers unavailable") };
+    expect(promptFileNotices(files, pluginProviderEnabledFromSnapshot(failed.data))).toHaveLength(
+      1,
+    );
+  });
+
+  test("a settled snapshot decides from its entries", () => {
+    expect(
+      pluginProviderEnabledFromSnapshot({
+        entries: [{ provider: "omp", status: "ready", enabled: true }],
+      }),
+    ).toBe(false);
   });
 });
 

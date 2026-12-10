@@ -56,6 +56,7 @@ describe("encoded video opt-in", () => {
       const [args] = f.launches;
       expect(args).not.toContain("--extension");
       expect(args?.join(" ")).not.toContain("allowlisted-extension-id");
+      expect(args?.join(" ")).toContain("--deny-permission-prompts");
       expect(await readdir(f.ipcDirectory)).toEqual([]);
     }
   });

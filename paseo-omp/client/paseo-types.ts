@@ -5,5 +5,4 @@ type AsyncResult<Callable> = Callable extends (...args: never[]) => Promise<infe
   : never;
 
 export type PaseoApi = PluginClientContext["paseo"];
-export type PaseoAgentListResult = AsyncResult<PaseoApi["agents"]["list"]>;
 export type PaseoProviderSnapshotResult = AsyncResult<PaseoApi["providers"]["snapshot"]>;

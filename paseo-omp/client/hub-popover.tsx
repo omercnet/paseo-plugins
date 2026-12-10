@@ -1,5 +1,5 @@
 import {
-  type PluginButtonContentProps,
+  type PluginComposerPillPopoverProps,
   type PluginHostProps,
   useAgent,
   useRpc,
@@ -9,6 +9,7 @@ import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type HubProcess, listHubProcesses, tailHubLog } from "../shared/hub";
 import { type HubProcessTone, hubProcessTone } from "./hub-status";
+import { PopoverFrame } from "./popover-frame";
 
 const PROCESS_POLL_MS = 3_000;
 const LOG_POLL_MS = 2_000;
@@ -28,20 +29,20 @@ function command(process: HubProcess): string {
   return [process.application, ...process.args].join(" ");
 }
 
-function toneColor(
-  tone: HubProcessTone,
-  colors: PluginButtonContentProps["theme"]["colors"],
-): string {
+function toneColor(tone: HubProcessTone, colors: PluginHostProps["theme"]["colors"]): string {
   if (tone === "danger") return colors.statusDanger;
   if (tone === "warning") return colors.statusWarning;
   if (tone === "success") return colors.statusSuccess;
   return colors.foregroundMuted;
 }
 
-export function HubPopover(props: PluginButtonContentProps) {
-  const agentId = props.context === "agent" ? props.agentId : "";
-  const cwd = useAgent(agentId, (agent) => agent.cwd) ?? "";
-  return <HubProcessList theme={props.theme} layout={props.layout} cwd={cwd} />;
+export function HubPopover(props: PluginComposerPillPopoverProps) {
+  const cwd = useAgent(props.agentId, (agent) => agent.cwd) ?? "";
+  return (
+    <PopoverFrame compact={props.layout.compact}>
+      <HubProcessList theme={props.theme} layout={props.layout} cwd={cwd} />
+    </PopoverFrame>
+  );
 }
 
 /**

@@ -1,10 +1,11 @@
-import { type PluginButtonContentProps, useAgent, usePaseo } from "@getpaseo/plugin/client";
+import { type PluginComposerPillPopoverProps, useAgent, usePaseo } from "@getpaseo/plugin/client";
 import { TextInput } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { buildOmpMcpServerCommand, type OmpMcpServerAction } from "../shared/mcp";
 
 import { isOmpPluginProvider } from "./omp-store-state";
+import { PopoverFrame } from "./popover-frame";
 
 const GENERAL_ACTIONS = [
   { label: "List servers", command: "/mcp list" },
@@ -22,9 +23,15 @@ const SERVER_ACTIONS: ReadonlyArray<{ label: string; action: OmpMcpServerAction 
   { label: "Disable", action: "disable" },
 ];
 
-export function McpPopover(props: PluginButtonContentProps) {
-  const { theme, layout, close } = props;
-  const agentId = props.context === "agent" ? props.agentId : "";
+export function McpPopover(props: PluginComposerPillPopoverProps) {
+  return (
+    <PopoverFrame compact={props.layout.compact}>
+      <McpBody {...props} />
+    </PopoverFrame>
+  );
+}
+
+function McpBody({ theme, layout, close, agentId }: PluginComposerPillPopoverProps) {
   const agent = useAgent(agentId, ({ provider, status }) => ({ provider, status }));
   const paseo = usePaseo();
   const [serverName, setServerName] = useState("");

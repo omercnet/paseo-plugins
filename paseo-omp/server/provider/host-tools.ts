@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
+  McpToolIdentity,
   ProviderMcpServerConfig,
   ProviderSessionConfig,
 } from "@getpaseo/plugin/server/provider";
@@ -133,6 +134,7 @@ type ClassifiedServer = {
 };
 
 type ToolTarget = {
+  serverName: string;
   toolName: string;
   connection: OmpMcpConnection;
 };
@@ -217,11 +219,11 @@ function classifyServers(config: ProviderSessionConfig): ClassifiedServer[] {
   }));
   const internal = classified.filter((entry) => entry.internal);
   if (internal.length > 0) {
+    // Paseo resumes a session it has no record of without a workspace, and still injects its tools.
     const callerAgentId = config.env.PASEO_AGENT_ID?.trim();
-    const workspaceId = config.env.PASEO_WORKSPACE_ID?.trim();
-    if (!callerAgentId || !workspaceId) {
+    if (!callerAgentId) {
       throw new OmpPublicError(
-        "Paseo host tools require caller agent and workspace identity from the plugin host",
+        "Paseo host tools require caller agent identity from the plugin host",
       );
     }
     for (const entry of internal) {
@@ -549,6 +551,8 @@ export class OmpHostToolsBridge {
   private activeDirectBrowserCalls = 0;
 
   readonly labels: ReadonlyMap<string, string>;
+  /** Exposed tool name to the configured MCP server name and the server's own tool name. */
+  readonly mcpTools: ReadonlyMap<string, McpToolIdentity>;
   private constructor(
     private readonly connections: readonly OmpMcpConnection[],
     private readonly definitions: readonly OmpHostToolDefinition[],
@@ -559,6 +563,12 @@ export class OmpHostToolsBridge {
     readonly degraded: readonly OmpDegradedMcpServer[],
   ) {
     this.labels = new Map(definitions.map(({ name, label }) => [name, label ?? name]));
+    this.mcpTools = new Map(
+      [...targets].map(([name, target]) => [
+        name,
+        { server: target.serverName, tool: target.toolName },
+      ]),
+    );
   }
   static async open(
     config: ProviderSessionConfig,
@@ -680,7 +690,7 @@ export class OmpHostToolsBridge {
                 server.internal || server.config.alwaysLoad === true ? "essential" : "discoverable",
               parameters: structuredClone(tool.inputSchema),
             });
-            targets.set(name, { toolName: tool.name, connection });
+            targets.set(name, { serverName: server.name, toolName: tool.name, connection });
             added.push(name);
           }
           if (

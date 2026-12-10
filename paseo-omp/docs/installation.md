@@ -4,7 +4,9 @@ Paseo plugins are trusted, unsandboxed code. Review this plugin and its package 
 
 ## Requirements
 
-- Paseo daemon and apps: `>=0.14.0`; background-workspace discovery (`includeBackground`) requires the `features.backgroundWorkspaces` host feature, which every 0.14 and later host advertises
+- Paseo daemon: `>=0.20.3`; apps: `>=0.20.0`
+- Node.js 22.18 or newer on the daemon host (Paseo itself needs 22.16 or newer)
+- The app asks once per host before it runs plugin code. Approve the prompt to load the OMP UI; a General setting turns it off
 - OMP: `18.1.15` or newer is the supported floor
 - OMP RPC: protocol v2 must negotiate successfully
 

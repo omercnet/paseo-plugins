@@ -61,6 +61,9 @@ reader.on("line", (line) => {
     case "get_available_commands":
       respond(command, { commands: [] });
       break;
+    case "set_host_tools":
+      respond(command, { toolNames: (command.tools ?? []).map((tool) => tool.name) });
+      break;
     case "get_state":
       respond(command, {
         model: MODEL,

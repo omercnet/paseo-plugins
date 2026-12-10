@@ -1,6 +1,6 @@
 # Gaps: OMP features Paseo users can't get without upstream changes
 
-Known gaps as of 2026-11-05. Each one needs a change outside this plugin; the plugin cannot close it on its own for agents on Paseo's built-in `omp` provider. Feature gaps were not filed upstream (Paseo closes feature requests opened as issues); confirmed bugs were filed, see the last section.
+Known gaps as of 2026-12-10, checked against Paseo 0.20.3. Each one needs a change outside this plugin; the plugin cannot close it on its own for agents on Paseo's built-in `omp` provider. Feature gaps were not filed upstream (Paseo closes feature requests opened as issues); confirmed bugs were filed, see the last section.
 
 ## Gap 1: no live OMP commands from the built-in provider
 
@@ -23,16 +23,14 @@ Our own `omp-plugin` provider could implement these, but it is planned for depre
 
 ## Gap 2: rich tool results reduced to text
 
-The built-in provider keeps only the text of tool results, so images and structured details never reach the client.
+The built-in provider keeps only the text of most tool results, so structured details never reach the client. Since Paseo 0.20.0 (getpaseo/paseo#12058, closing #3244) it does show image blocks from any OMP tool result, `eval` included, live and after history replay.
 
 | Item | What users miss |
 |---|---|
-| 45 | Browser and desktop screenshots from `eval`. Worked around in #525: the plugin reads the images from OMP's session file and shows a Screenshots row under the turn |
-| 44 | `eval` code, table/JSON/Markdown views and images |
+| 45 | Resolved upstream. Paseo 0.20.0 shows browser and desktop screenshots from `eval`, so the plugin's Screenshots row (#525) was removed |
+| 44 | `eval` code and table/JSON/Markdown views (images now show) |
 | 49 | Generated images inline. Worked around in #513: the plugin reads the file named in the text result and shows a thumbnail with Download |
 | 43 | Live CI status card for the github tool |
-
-Related Paseo issue: getpaseo/paseo#3244 (fix PR #3245 was closed unmerged).
 
 ## Gap 3: OMP does not report enough to Paseo
 
@@ -55,7 +53,5 @@ Related Paseo issue: getpaseo/paseo#3244 (fix PR #3245 was closed unmerged).
 
 ## Bugs filed upstream
 
-- [getpaseo/paseo#8915](https://github.com/getpaseo/paseo/issues/8915): Paseo's built-in provider passes `--append-system-prompt` when Paseo's Append system prompt is set, and OMP treats that as a replacement for the user's `APPEND_SYSTEM.md`, so the file silently stops applying (item 25). The plugin warns about it in Diagnostics (#517).
-- [getpaseo/paseo#8914](https://github.com/getpaseo/paseo/issues/8914): the provider `disallowedTools` setting is merged for the built-in `omp` provider but never passed to OMP at launch, so it is silently ignored (items 35 and 40).
-
-Both reproduced on Paseo 0.15.2 and unchanged on Paseo `main` at the time of filing.
+- [getpaseo/paseo#8915](https://github.com/getpaseo/paseo/issues/8915): Paseo's built-in provider passed `--append-system-prompt` when Paseo's Append system prompt was set, and OMP treats that as a replacement for the user's `APPEND_SYSTEM.md` (item 25). Fixed in Paseo 0.20.0 by getpaseo/paseo#12037. The plugin's own `omp-plugin` provider still passes the flag, so Diagnostics now warns only while that provider is enabled.
+- [getpaseo/paseo#8914](https://github.com/getpaseo/paseo/issues/8914): the provider `disallowedTools` setting is merged for the built-in `omp` provider but never passed to OMP at launch, so it is silently ignored (items 35 and 40). Reproduced on Paseo 0.15.2; not rechecked for 0.20.

@@ -21,6 +21,7 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("react-native", () => ({
   Pressable: () => null,
+  ScrollView: () => null,
   StyleSheet: { create: <T>(styles: T) => styles },
   Text: () => null,
   View: () => null,

@@ -2,31 +2,17 @@ import {
   type PluginClientContext,
   type PluginPopoverProps,
   type PluginSidebarItemProps,
-  useRpc,
   useWorkspace,
 } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { listOpenBrowserWorkspacesRpc } from "../shared/browser";
+import { Pressable, ScrollView, StyleSheet, Text } from "react-native";
+import { PANEL_ID } from "./browser-panel-state";
+import { useOpenBrowserWorkspaceIds } from "./browser-presence";
 
-const PANEL_ID = "shared-browser";
-const PRESENCE_POLL_MS = 5_000;
 const TOUCH_TARGET = 44;
 const ROW_HEIGHT = 36;
 const RADIUS = 8;
-
-function useOpenBrowserWorkspaceIds(): readonly string[] {
-  const listOpen = useRpc(listOpenBrowserWorkspacesRpc);
-  const query = useQuery({
-    queryKey: ["shared-browser", "presence"],
-    queryFn: async () => (await listOpen({})).workspaceIds,
-    refetchInterval: PRESENCE_POLL_MS,
-    retry: false,
-  });
-  return query.data ?? [];
-}
 
 function SessionRow({
   workspaceId,
@@ -88,8 +74,9 @@ function createSessionsPopover(client: PluginClientContext) {
         }),
       [theme, layout.compact],
     );
+    // Popovers get a raw bounded canvas, so the list scrolls itself.
     return (
-      <View style={styles.container}>
+      <ScrollView contentContainerStyle={styles.container}>
         <Text style={styles.title}>Open browser sessions</Text>
         {workspaceIds.map((workspaceId) => (
           <SessionRow
@@ -103,7 +90,7 @@ function createSessionsPopover(client: PluginClientContext) {
             }}
           />
         ))}
-      </View>
+      </ScrollView>
     );
   };
 }

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { PluginButtonContentProps } from "@getpaseo/plugin/client";
+import type { PluginComposerPillPopoverProps } from "@getpaseo/plugin/client";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -12,7 +12,10 @@ vi.mock("@getpaseo/plugin/client", () => ({
   useAgent: () => ({ provider: "omp", model: "anthropic/example" }),
   useRpc: () => vi.fn(),
 }));
-vi.mock("@getpaseo/plugin/client/ui", () => ({ Icon: () => null }));
+vi.mock("@getpaseo/plugin/client/ui", () => ({
+  Icon: () => null,
+  ScrollView: (props: { children?: ReactNode }) => <div>{props.children}</div>,
+}));
 vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ data: recorded, isLoading: false, error: null }),
 }));
@@ -33,13 +36,13 @@ vi.mock("react-native", () => ({
   Text: (props: { children?: ReactNode }) => <span>{props.children}</span>,
 }));
 
-const props: PluginButtonContentProps = {
-  context: "agent",
+const props: PluginComposerPillPopoverProps = {
   workspaceId: "synthetic-workspace",
   agentId: "synthetic-agent",
   host: { id: "synthetic-host", label: "Test host" },
   layout: { compact: false, platform: "web" },
   close() {},
+  openScreen() {},
   theme: {
     colors: {
       surface0: "#111111",

@@ -10,7 +10,6 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import type { ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { Pressable, ScrollView, Switch, Text, View } from "react-native";
-import type { ComposerPillSettings } from "../shared/composer-pill-settings";
 import { listOmpAgents } from "../shared/omp-agents";
 import { listOmpConfig, type OmpConfig } from "../shared/omp-config";
 import { listOmpModels } from "../shared/omp-models";
@@ -39,6 +38,7 @@ import { openOmpExternalUrl } from "./external-url";
 import { ActionButton, OmpAccountsSection } from "./omp-accounts-section";
 import { type OmpConfigStyles, useConfigStyles } from "./omp-config-styles";
 import {
+  isOmpConfigSurfaceView,
   resolveSurfaceView,
   type OmpConfigSurfaceView as SurfaceView,
   surfaceViewsForScope,
@@ -71,11 +71,11 @@ import { ToolPolicyCard } from "./omp-tool-policy";
 import { OmpUpdateRow, UPDATE_QUERY_KEY } from "./omp-update-row";
 import {
   type BinaryHealthSummary,
-  hasEnabledPluginProvider,
   loadReadyProviderSnapshot,
   lspTone,
   mcpTone,
   type PathStateSummary,
+  pluginProviderEnabledFromSnapshot,
   processTone,
   promptFileNotices,
   refreshProviderDiagnostics,
@@ -407,10 +407,16 @@ function PromptFilesSection({
     queryKey: [...PROMPT_FILES_QUERY_KEY, ompStoreKey(store), cwd ?? "global"],
     queryFn: () => loadPromptFiles({ store, ...(cwd ? { cwd } : {}) }),
   });
+  const paseo = usePaseo();
+  const providers = useQuery({
+    queryKey: PROVIDERS_QUERY_KEY,
+    queryFn: () => loadReadyProviderSnapshot(paseo.providers),
+  });
+  const pluginProviderEnabled = pluginProviderEnabledFromSnapshot(providers.data);
   if (files.error) {
     return <Text style={styles.error}>Could not read the OMP prompt files. Try refreshing.</Text>;
   }
-  const notices = files.data ? promptFileNotices(files.data) : [];
+  const notices = files.data ? promptFileNotices(files.data, pluginProviderEnabled) : [];
   if (notices.length === 0) return null;
   return (
     <SectionCard styles={styles} title="Prompt files">
@@ -1158,7 +1164,7 @@ function OmpConfigContent({
   store,
   onStoreChange,
   storeInHistory = false,
-  onComposerPillSettingsChange,
+  focusView,
   focusRule,
 }: PluginSurfaceProps & {
   cwd?: string;
@@ -1166,7 +1172,8 @@ function OmpConfigContent({
   onStoreChange(store: OmpStore | undefined): void;
   /** True when each store selection is a separate history entry (0.11 screen params). */
   storeInHistory?: boolean;
-  onComposerPillSettingsChange?: (settings: ComposerPillSettings) => void;
+  /** A view to open on, from a link such as the chat's update notice. */
+  focusView?: string;
   /** A rule to open the Rules tab on, from a rule-fired link. */
   focusRule?: string;
 }) {
@@ -1206,7 +1213,9 @@ function OmpConfigContent({
       ? { error: "Could not list every OMP agent. Typed names remain available." }
       : {}),
   };
-  const [selectedView, setView] = useState<SurfaceView>(focusRule ? "rules" : "overview");
+  const [selectedView, setView] = useState<SurfaceView>(
+    focusRule ? "rules" : focusView && isOmpConfigSurfaceView(focusView) ? focusView : "overview",
+  );
   const [activeCategory, setActiveCategory] = useState<OmpSettingCategory>("appearance");
   const [search, setSearch] = useState("");
   const [drafts, setDrafts] = useState<Record<string, SettingDraft>>({});
@@ -1219,9 +1228,7 @@ function OmpConfigContent({
     queryFn: () => loadReadyProviderSnapshot(paseo.providers),
   });
   // Until the snapshot settles, keep the tab the plugin has always shown.
-  const pluginProviderEnabled = providers.data
-    ? hasEnabledPluginProvider(providers.data.entries)
-    : true;
+  const pluginProviderEnabled = pluginProviderEnabledFromSnapshot(providers.data);
   const surfaceViews = surfaceViewsForScope({
     workspaceScoped: cwd !== undefined,
     pluginProviderEnabled,
@@ -1454,9 +1461,7 @@ function OmpConfigContent({
       {view === "security" && cwd ? (
         <OmpSecuritySection styles={styles} cwd={cwd} store={store} />
       ) : null}
-      {view === "composer" && onComposerPillSettingsChange ? (
-        <ComposerPillSettingsSection theme={theme} onChange={onComposerPillSettingsChange} />
-      ) : null}
+      {view === "composer" ? <ComposerPillSettingsSection theme={theme} /> : null}
 
       {view === "diagnostics" ? (
         <ProviderHealthSection theme={theme} styles={styles} cwd={cwd} store={store} />
@@ -1690,7 +1695,7 @@ function OmpConfigContent({
 function OmpStoreContent(
   props: PluginSurfaceProps & {
     cwd?: string;
-    onComposerPillSettingsChange?: (settings: ComposerPillSettings) => void;
+    focusView?: string;
     focusRule?: string;
     /** Controlled selection (0.11 screen params); omitted, the surface keeps local state. */
     store?: OmpStore;
@@ -1715,7 +1720,7 @@ function OmpStoreContent(
 
 export function OmpConfigSurface(
   props: PluginSurfaceProps & {
-    onComposerPillSettingsChange: (settings: ComposerPillSettings) => void;
+    focusView?: string;
     store?: OmpStore;
     onStoreChange?: (store: OmpStore | undefined) => void;
     focusRule?: string;
@@ -1724,11 +1729,7 @@ export function OmpConfigSurface(
   return <OmpStoreContent {...props} />;
 }
 
-export function OmpWorkspacePanel(
-  props: PluginWorkspacePanelProps & {
-    onComposerPillSettingsChange?: (settings: ComposerPillSettings) => void;
-  },
-) {
+export function OmpWorkspacePanel(props: PluginWorkspacePanelProps) {
   const cwd = useWorkspace(props.workspaceId, (workspace) => workspace.directory);
   if (!cwd) {
     return (

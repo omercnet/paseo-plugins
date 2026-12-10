@@ -317,6 +317,7 @@ async function hydratePersistedMessageImages(
 async function parseDescriptor(
   file: string,
   budget: ScanBudget,
+  expectedCwd?: string,
 ): Promise<OmpSessionDescriptor | undefined> {
   let handle: FileHandle;
   try {
@@ -332,61 +333,72 @@ async function parseDescriptor(
     if (!stat.isFile()) return;
     const prefixBytes = Math.min(MAX_DESCRIPTOR_PREFIX_BYTES, stat.size);
     const suffixBytes = Math.min(MAX_DESCRIPTOR_SUFFIX_BYTES, Math.max(0, stat.size - prefixBytes));
-    if (budget.bytes + prefixBytes + suffixBytes > MAX_SCAN_BYTES) {
+    if (budget.bytes + prefixBytes > MAX_SCAN_BYTES) {
       budget.exhausted = true;
       return;
     }
-    budget.bytes += prefixBytes + suffixBytes;
+    budget.bytes += prefixBytes;
     const prefix = Buffer.allocUnsafe(prefixBytes);
     const { bytesRead: prefixRead } = await handle.read(prefix, 0, prefix.length, 0);
+    const found: {
+      title?: string;
+      id?: string;
+      cwd?: string;
+      firstPromptPreview?: string;
+      lastPromptPreview?: string;
+    } = {};
+    const scan = (lines: readonly Buffer[]): boolean => {
+      for (const bytes of lines) {
+        if (bytes.length === 0) continue;
+        let value: unknown;
+        try {
+          value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+        } catch {
+          continue;
+        }
+        if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+        const record = value as Record<string, unknown>;
+        if (record.type === "title") {
+          found.title = safeText(record.title, 512) ?? found.title;
+          continue;
+        }
+        if (record.type === "session_info") {
+          found.title ??= safeText(record.title ?? record.sessionName ?? record.name, 512);
+          continue;
+        }
+        if (record.type === "session") {
+          found.id = validateNativeSessionId(record.id);
+          found.cwd = validatedCwd(record.cwd);
+          if (!found.cwd) return false;
+          found.title ??= safeText(record.title, 512);
+          continue;
+        }
+        if (record.type !== "message") continue;
+        const message = record.message;
+        if (!message || typeof message !== "object" || Array.isArray(message)) continue;
+        const messageRecord = message as Record<string, unknown>;
+        if (messageRecord.role !== "user") continue;
+        const preview = promptPreview(messageRecord.content);
+        if (!preview) continue;
+        found.firstPromptPreview ??= preview;
+        found.lastPromptPreview = preview;
+      }
+      return true;
+    };
+    if (!scan(completePrefixLines(prefix.subarray(0, prefixRead)))) return;
+    // A session from another workspace is rejected on its header, without reading its tail.
+    if (expectedCwd !== undefined && found.cwd !== undefined && found.cwd !== expectedCwd) return;
+    if (budget.bytes + suffixBytes > MAX_SCAN_BYTES) {
+      budget.exhausted = true;
+      return;
+    }
+    budget.bytes += suffixBytes;
     const suffix = Buffer.allocUnsafe(suffixBytes);
     const { bytesRead: suffixRead } = suffixBytes
       ? await handle.read(suffix, 0, suffix.length, stat.size - suffixBytes)
       : { bytesRead: 0 };
-    let title: string | undefined;
-    let id: string | undefined;
-    let cwd: string | undefined;
-    let firstPromptPreview: string | undefined;
-    let lastPromptPreview: string | undefined;
-    const lines = [
-      ...completePrefixLines(prefix.subarray(0, prefixRead)),
-      ...completeSuffixLines(suffix.subarray(0, suffixRead)),
-    ];
-    for (const bytes of lines) {
-      if (bytes.length === 0) continue;
-      let value: unknown;
-      try {
-        value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-      } catch {
-        continue;
-      }
-      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-      const record = value as Record<string, unknown>;
-      if (record.type === "title") {
-        title = safeText(record.title, 512) ?? title;
-        continue;
-      }
-      if (record.type === "session_info") {
-        title ??= safeText(record.title ?? record.sessionName ?? record.name, 512);
-        continue;
-      }
-      if (record.type === "session") {
-        id = validateNativeSessionId(record.id);
-        cwd = validatedCwd(record.cwd);
-        if (!cwd) return;
-        title ??= safeText(record.title, 512);
-        continue;
-      }
-      if (record.type !== "message") continue;
-      const message = record.message;
-      if (!message || typeof message !== "object" || Array.isArray(message)) continue;
-      const messageRecord = message as Record<string, unknown>;
-      if (messageRecord.role !== "user") continue;
-      const preview = promptPreview(messageRecord.content);
-      if (!preview) continue;
-      firstPromptPreview ??= preview;
-      lastPromptPreview = preview;
-    }
+    if (!scan(completeSuffixLines(suffix.subarray(0, suffixRead)))) return;
+    const { title, id, cwd, firstPromptPreview, lastPromptPreview } = found;
     if (!id || !cwd) return;
     return {
       id,
@@ -490,7 +502,7 @@ export async function listOmpSessionDescriptors(
       const fileName = basename(file);
       const stem = fileName.slice(0, -".jsonl".length);
       if (requestedId && !stem.endsWith(`_${requestedId}`)) return true;
-      const descriptor = await parseDescriptor(file, budget);
+      const descriptor = await parseDescriptor(file, budget, options.cwd);
       if (
         !descriptor ||
         !stem.endsWith(`_${descriptor.id}`) ||

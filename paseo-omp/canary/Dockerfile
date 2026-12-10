@@ -19,7 +19,7 @@ RUN tarball="$(mktemp /tmp/paseo-omp-XXXXXX.tgz)" && \
   bun install --production --ignore-scripts && \
   cp /tmp/package.json package.json
 
-FROM ghcr.io/getpaseo/paseo:0.16.0-beta.2@sha256:6139c4e247e49431a0d54ef01265b874bd91eb35f755088a7f19b31c66eb3d86
+FROM ghcr.io/getpaseo/paseo:0.20.3@sha256:209528e2e725895c05de3948cc78e517f207334b306b4f491567bbaa4b1faeeb
 
 ARG TARGETARCH
 ARG OMP_VERSION=18.1.15

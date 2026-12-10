@@ -4,7 +4,14 @@
  * presentation models live in focused counterpart hooks; this module never
  * replays published mutations or substitutes visible pixels for input authority.
  */
-import { type PluginWorkspacePanelProps, useRpc, useTabState } from "@getpaseo/plugin/client";
+import {
+  type PluginWorkspacePanelProps,
+  useActionHandler,
+  useActionScope,
+  useRpc,
+  useTabState,
+  useWorkspaceLayout,
+} from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -78,7 +85,13 @@ import { type EmulationSelection, matchingResolutionPresetId } from "./browser-e
 import { getFillViewportResolution } from "./browser-fill-viewport";
 import type { FrameCandidate } from "./browser-frame-buffer";
 import { BrowserFrameImage } from "./browser-frame-image";
-import { browserPanelStateSchema, DEFAULT_BROWSER_PANEL_STATE } from "./browser-panel-state";
+import {
+  type BrowserPanelParams,
+  browserPanelStateSchema,
+  DEFAULT_BROWSER_PANEL_STATE,
+  isUrlRequestReady,
+  PANEL_ID,
+} from "./browser-panel-state";
 import { createStyles, DIMENSION, SPACE } from "./browser-panel-styles";
 import { BrowserResolutionPicker } from "./browser-resolution-picker";
 import { BrowserTabs } from "./browser-tabs";
@@ -110,9 +123,6 @@ import { useBrowserScopedMutation } from "./use-browser-scoped-mutation";
 import { useBrowserVideo } from "./use-browser-video";
 import { useBrowserViewerRecovery } from "./use-browser-viewer-recovery";
 import { useResolutionFavorites } from "./use-resolution-favorites";
-
-// Preserve the existing contribution entry/test import while ownership lives in a focused module.
-export { contributeSharedBrowserClient } from "./browser-client-presence";
 
 const MAX_VIEWER_LABEL_LENGTH = 64;
 const MAX_URL_LENGTH = 8_192;
@@ -200,7 +210,10 @@ export function SharedBrowserPanel({
   layout,
   workspaceId,
   tab,
-}: PluginWorkspacePanelProps) {
+  params,
+  revision,
+  openAgentAccess,
+}: PluginWorkspacePanelProps<BrowserPanelParams> & { openAgentAccess(): void }) {
   const queryClient = useQueryClient();
   const styles = useMemo(() => createStyles(theme, layout.compact), [theme, layout.compact]);
   const { scale: screenPixelRatio } = useWindowDimensions();
@@ -1523,6 +1536,44 @@ export function SharedBrowserPanel({
     confirmCloseBrowser: () => void confirmCloseBrowser(),
   };
 
+  // Paseo restores the static panel title when the panel unmounts.
+  const { setTitle } = tab;
+  const pageTitle = state?.title;
+  useEffect(() => setTitle(pageTitle || null), [setTitle, pageTitle]);
+
+  // Same as the toolbar control button: release, take control, or take over.
+  useActionScope("browser");
+  useActionHandler(
+    "control.toggle",
+    () => {
+      if (state?.controller === "self" && controlToken) release();
+      else takeControl(state?.controller === "other");
+    },
+    { enabled: Boolean(viewerToken) && !anyMutationPending },
+  );
+
+  // `params.url` asks this panel to open an address once, through the usual control request.
+  const workspaceLayout = useWorkspaceLayout(workspaceId);
+  const requestedUrl = params.url;
+  const handledUrlRevision = useRef<number | null>(null);
+  const urlRequestReady = isUrlRequestReady({
+    viewerToken,
+    hasState: Boolean(state),
+    mutationPending: anyMutationPending,
+    viewingExpired,
+    selectedTabId,
+    stateTabId: state?.tabId,
+  });
+  useEffect(() => {
+    if (!requestedUrl || !urlRequestReady || handledUrlRevision.current === revision) return;
+    handledUrlRevision.current = revision;
+    // Clear the params so a reload does not open the address again.
+    workspaceLayout.open({ panelId: PANEL_ID }, { intent: "background" });
+    requestControlled("open this address", () =>
+      controlledActionsRef.current?.navigate("goto", requestedUrl),
+    );
+  }, [requestedUrl, urlRequestReady, revision]);
+
   /** Explicit user action is the only way to clear the server's closed fence. */
   const reopenClosedBrowser = async () => {
     if (reopenPending) return;
@@ -2360,6 +2411,16 @@ export function SharedBrowserPanel({
                 onPress={() => {
                   closeToolbarMenu();
                   reconnect();
+                }}
+              />
+              <BrowserMenuItem
+                theme={theme}
+                compact={layout.compact}
+                label="Agent access"
+                icon="Bot"
+                onPress={() => {
+                  closeToolbarMenu(false);
+                  openAgentAccess();
                 }}
               />
               <BrowserMenuSeparator theme={theme} />
