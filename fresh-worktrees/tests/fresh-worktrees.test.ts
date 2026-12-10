@@ -8,12 +8,14 @@ import contributeServer from "../index.server";
 import {
   createLimitedGitRunner,
   createRepositoryRefreshCoordinator,
+  executeGit,
   refreshWorkspaceRequest,
   type WorkspaceCreateRequest,
 } from "../server/fresh-worktrees";
 import {
   createSourceTrackingCache,
   inspectWorkspaceFreshness,
+  listBehindCommits,
   POLL_CACHE_TTL_MS,
   refreshSourceBranch,
 } from "../server/workspace-freshness";
@@ -86,7 +88,7 @@ async function createStaleRepository() {
 }
 
 describe("worktree refresh", () => {
-  test("fast-forwards the clean local default branch before creating a worktree", async () => {
+  test("fast-forwards an explicit clean local base before creating a worktree", async () => {
     const { root, source, currentRemoteHead } = await createStaleRepository();
     const worktree = join(root, "worktree");
 
@@ -96,6 +98,7 @@ describe("worktree refresh", () => {
         projectId: "project-1",
         action: "branch-off",
         branchName: "feature/fresh",
+        refName: "refs/heads/main",
       },
     };
     const refreshed = await refreshWorkspaceRequest(request, {
@@ -133,6 +136,7 @@ describe("worktree refresh", () => {
         cwd: source,
         action: "branch-off",
         branchName: "feature/dirty",
+        refName: "refs/heads/main",
       },
     };
 
@@ -201,6 +205,35 @@ describe("worktree refresh", () => {
     expect(await refreshSourceBranch(detached.source, deps)).toEqual({ kind: "unavailable" });
   });
 
+  test("leaves implicit, remote-first and checkout requests to Paseo", async () => {
+    const dependencies = {
+      signal: new AbortController().signal,
+      listProjects: async () => {
+        throw new Error("Project lookup must not run");
+      },
+      refreshRepository: async () => {
+        throw new Error("Fetch must not run");
+      },
+      runGit: async () => {
+        throw new Error("Git inspection must not run");
+      },
+    };
+    for (const source of [
+      { kind: "worktree", cwd: "/unused", action: "branch-off", branchName: "a" },
+      { kind: "worktree", cwd: "/unused", action: "branch-off", branchName: "b", refName: "main" },
+      {
+        kind: "worktree",
+        cwd: "/unused",
+        action: "branch-off",
+        branchName: "c",
+        refName: "refs/remotes/origin/main",
+      },
+    ] as const) {
+      const request: WorkspaceCreateRequest = { source };
+      expect(await refreshWorkspaceRequest(request, dependencies)).toBe(request);
+    }
+  });
+
   test("leaves explicit checkout requests alone", async () => {
     const request: WorkspaceCreateRequest = {
       source: {
@@ -236,6 +269,7 @@ describe("worktree refresh", () => {
         cwd: source,
         action: "branch-off",
         branchName: "feature/offline",
+        refName: "refs/heads/main",
       },
     };
 
@@ -252,7 +286,7 @@ describe("worktree refresh", () => {
 
     expect(refreshed).toBe(request);
     expect(warnings).toEqual([
-      "Skipped refresh because fetching origin failed: network unavailable",
+      `Skipped refreshing local branch main in ${source}: network unavailable`,
     ]);
   });
 
@@ -269,6 +303,41 @@ describe("worktree refresh", () => {
         },
       }),
     ).resolves.toEqual({ kind: "unavailable" });
+  });
+
+  test("checks against a recorded base even when the source checkout is on another branch", async () => {
+    const { root, source } = await createStaleRepository();
+    const worktree = join(root, "based-worktree");
+    git(source, "worktree", "add", "-b", "feature/based", worktree, "main");
+    git(source, "checkout", "-b", "scratch");
+    const deps = {
+      signal: new AbortController().signal,
+      refreshRepository: createRepositoryRefreshCoordinator(),
+    };
+
+    expect(await inspectWorkspaceFreshness(source, worktree, deps)).toEqual({
+      kind: "unavailable",
+    });
+    for (const baseRef of ["refs/remotes/origin/main", "refs/heads/main", "main"]) {
+      expect(await inspectWorkspaceFreshness(source, worktree, { ...deps, baseRef })).toEqual({
+        kind: "behind",
+        remoteRef: "origin/main",
+        behindBy: 1,
+      });
+    }
+    expect(await listBehindCommits(worktree, "origin/main", deps)).toEqual({
+      commits: [{ sha: expect.any(String), subject: "advance remote" }],
+    });
+  });
+
+  test("an aborted fetch rejects at once but runs to completion", async () => {
+    const { source, currentRemoteHead } = await createStaleRepository();
+    const controller = new AbortController();
+    const fetch = executeGit(source, ["fetch", "--quiet", "origin"], controller.signal);
+    controller.abort(new Error("stopped"));
+
+    await expect(fetch).rejects.toThrow("stopped");
+    await vi.waitFor(() => expect(git(source, "rev-parse", "origin/main")).toBe(currentRemoteHead));
   });
 
   test("does not share a refresh between callers with different signals", async () => {
@@ -388,6 +457,7 @@ describe("worktree refresh", () => {
           cwd: "/repo",
           action: "branch-off",
           branchName: "feature/fresh",
+          refName: "refs/heads/main",
         },
       },
       {

@@ -6,27 +6,34 @@ import {
 import {
   createSourceTrackingCache,
   inspectWorkspaceFreshness,
+  listBehindCommits,
   refreshSourceBranch,
 } from "./server/workspace-freshness";
 import {
+  behindCommits,
   refreshSourceBranch as refreshSourceBranchContract,
   workspaceFreshness,
 } from "./shared/workspace-freshness";
 
 export default function contribute(server: PluginServerContext) {
-  // Polls share one signal per plugin instance so concurrent ones still dedupe,
-  // while plugin cleanup aborts queued and in-flight poll git commands.
+  // Polls share one signal per plugin instance so concurrent ones still dedupe, while plugin
+  // cleanup aborts queued and in-flight poll git commands (a running fetch finishes on its own).
   const pollController = new AbortController();
   const refreshRepository = createRepositoryRefreshCoordinator();
   const trackingCache = createSourceTrackingCache();
 
-  server.handle(workspaceFreshness, ({ projectRootPath, workspaceDirectory, recheck }) =>
+  server.handle(workspaceFreshness, ({ projectRootPath, workspaceDirectory, recheck, baseRef }) =>
     inspectWorkspaceFreshness(projectRootPath, workspaceDirectory, {
       signal: pollController.signal,
       refreshRepository,
       trackingCache,
       recheck,
+      baseRef,
     }),
+  );
+
+  server.handle(behindCommits, ({ workspaceDirectory, remoteRef }) =>
+    listBehindCommits(workspaceDirectory, remoteRef, { signal: pollController.signal }),
   );
 
   server.handle(refreshSourceBranchContract, ({ projectRootPath }) =>

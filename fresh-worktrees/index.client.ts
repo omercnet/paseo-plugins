@@ -3,6 +3,7 @@ import type {
   PluginButtonRegistration,
   PluginClientContext,
 } from "@getpaseo/plugin/client";
+import { registerBehindSurfaces } from "./client/behind-surfaces";
 import { registerWorkspaceFooter } from "./client/workspace-footer";
 import { createWorkspaceSummary } from "./client/workspace-summary";
 import { refreshSourceBranch, workspaceFreshness } from "./shared/workspace-freshness";
@@ -14,6 +15,14 @@ interface WorkspaceEntry {
   id: string;
   projectId: string;
   workspaceDirectory: string | null;
+  /** The ref Paseo cut the worktree from and compares it against. */
+  baseBranch?: string | null;
+}
+
+interface WorkspaceLocation {
+  projectId: string;
+  workspaceDirectory: string;
+  baseRef: string | undefined;
 }
 
 interface ReleasableSubscription {
@@ -43,7 +52,7 @@ interface ScheduledCheck {
 export default function contribute(client: PluginClientContext) {
   const buttons = new Map<string, PluginButtonRegistration>();
   const checks = new Map<string, ScheduledCheck>();
-  const workspaceLocations = new Map<string, { projectId: string; workspaceDirectory: string }>();
+  const workspaceLocations = new Map<string, WorkspaceLocation>();
   const projectRoots = new Map<string, string>();
   const pendingChecks: QueuedCheck[] = [];
   let activeChecks = 0;
@@ -65,6 +74,7 @@ export default function contribute(client: PluginClientContext) {
     },
   });
   const removeFooter = registerWorkspaceFooter(client, summary);
+  const removeSurfaces = registerBehindSurfaces(client, summary);
 
   function drainCheckQueue() {
     while (!stopped && activeChecks < MAX_CONCURRENT_CHECKS) {
@@ -109,6 +119,7 @@ export default function contribute(client: PluginClientContext) {
     const freshness = await client.rpc(workspaceFreshness, {
       projectRootPath,
       workspaceDirectory: location.workspaceDirectory,
+      ...(location.baseRef ? { baseRef: location.baseRef } : {}),
       ...(recheck ? { recheck: true } : {}),
     });
     if (stopped || workspaceLocations.get(workspaceId) !== location) return;
@@ -126,7 +137,7 @@ export default function contribute(client: PluginClientContext) {
     });
     const commits = freshness.behindBy === 1 ? "commit" : "commits";
     const button: PluginButton = {
-      title: `Worktree is ${freshness.behindBy} ${commits} behind its source branch (${freshness.remoteRef}). Select to recheck.`,
+      title: `Worktree is ${freshness.behindBy} ${commits} behind its base (${freshness.remoteRef}). Select to recheck.`,
       icon: "GitPullRequest",
       label: `Behind · ${freshness.behindBy}`,
       behavior: {
@@ -236,9 +247,11 @@ export default function contribute(client: PluginClientContext) {
   function trackWorkspace(workspace: WorkspaceEntry) {
     if (!workspace.workspaceDirectory) return;
     const previous = workspaceLocations.get(workspace.id);
+    const baseRef = workspace.baseBranch || undefined;
     if (
       previous?.projectId === workspace.projectId &&
-      previous.workspaceDirectory === workspace.workspaceDirectory
+      previous.workspaceDirectory === workspace.workspaceDirectory &&
+      previous.baseRef === baseRef
     ) {
       return;
     }
@@ -246,6 +259,7 @@ export default function contribute(client: PluginClientContext) {
     const location = {
       projectId: workspace.projectId,
       workspaceDirectory: workspace.workspaceDirectory,
+      baseRef,
     };
     workspaceLocations.set(workspace.id, location);
     removeIndicator(workspace.id);
@@ -313,6 +327,7 @@ export default function contribute(client: PluginClientContext) {
     for (const queued of pendingChecks.splice(0)) queued.cancel();
     unsubscribe();
     removeFooter();
+    removeSurfaces();
     summary.clear();
     for (const button of buttons.values()) button.remove();
     buttons.clear();

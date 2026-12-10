@@ -1,10 +1,9 @@
 # Fresh Worktrees
 
-A Paseo plugin that fast-forwards the source checkout's clean local base branch before creating a
-branch-off workspace.
+A Paseo plugin that shows when a worktree falls behind its base, and fast-forwards a clean, explicit
+local base branch before Paseo branches off it.
 
-The plugin runs the refresh inside the Paseo daemon and adds a workspace-header indicator when an
-active worktree falls behind the source checkout's remote base.
+The refresh runs inside the Paseo daemon. The behind indicators run in the app.
 
 ## Demo
 
@@ -26,33 +25,45 @@ labels and verifies that no private organization names remain before capture.
 
 ## Behavior
 
-Before Paseo creates a branch-off worktree, the plugin:
+### Creating a worktree
+
+Since Paseo 0.20, a worktree with no explicit base, or with a bare branch name such as `main`, is cut
+from the remote-tracking branch (`origin/main`), and Paseo fetches that branch first. The plugin
+leaves those requests unchanged. A base picked as a local branch (`refs/heads/main`) is used as-is,
+so for those the plugin:
 
 1. Resolves the source repository from the request path or Paseo project.
-2. Fetches and prunes the relevant Git remote without interactive prompts.
-3. For an implicit or local base such as `main`, verifies that branch is checked out and the source
-   checkout is clean, then fast-forwards it to its remote-tracking branch.
-4. Leaves the workspace request unchanged, so Paseo forks from the local branch.
-5. Rechecks active worktrees every five minutes and shows `Behind · N` in the workspace header when
-   their `HEAD` is behind the source branch's remote-tracking ref. Select the indicator to recheck it.
-   On phones and narrow windows, Paseo 0.13 lists it as a row of the compact workspace
-   menu (`···`), worded as "Worktree is N commits behind its source branch". Paseo 0.12 does not render plugin header buttons in the compact workspace header,
-   so there the indicator is not shown; use the sidebar footer row below.
+2. Fetches and prunes the branch's remote without interactive prompts.
+3. Verifies the branch is checked out and the source checkout is clean, then fast-forwards it to its
+   remote-tracking branch.
+4. Leaves the workspace request unchanged, so Paseo forks from the updated local branch.
 
-Explicit checkout and change-request workspaces are unchanged. Explicit remote bases are fetched
-but do not mutate a local branch. Repositories without remotes are unchanged. A dirty source
-checkout emits a warning and skips the local branch update, allowing workspace creation to continue
-from the existing local base. Failed fetches and non-fast-forward updates do the same.
-Concurrent requests for the same target share one refresh, and updates are serialized per repository.
+Explicit checkout and change-request workspaces are unchanged, as are repositories without remotes.
+A dirty source checkout, a failed fetch or a non-fast-forward update emits a warning and workspace
+creation continues from the existing local branch. Concurrent requests for the same target share
+one refresh, and updates are serialized per repository.
 
-### Sidebar footer
+Fetches have a 60 second limit and end with `SIGTERM`. When the plugin stops, a running fetch is
+left to finish instead of being killed mid-pack, which would leave `tmp_pack_*` files behind.
 
-A "Behind source branch" footer row shows how many workspaces are behind
-their source branch. Its popover lists them and offers **Refresh all**, which fast-forwards each
-clean source checkout to its upstream (never a dirty or diverged one, which are skipped and
-reported), then rechecks every listed workspace. Worktree branches are not touched. "Behind" compares the
-workspace `HEAD` with the remote-tracking ref of the source checkout's current branch, which is not
-necessarily the workspace's recorded base.
+### Behind indicators
+
+Every five minutes the plugin compares each workspace's `HEAD` with the base Paseo recorded for it
+(for older workspaces without one, the upstream of the source checkout's current branch).
+
+- **Workspace header:** `Behind · N`. Select it to recheck. On phones and narrow windows it is a row
+  of the compact workspace menu (`···`), worded as "Worktree is N commits behind its base".
+- **Composer pill:** `Behind · N` above the agent composer. Its popover has **Refresh**, which
+  fetches the base and recounts, and **Show commits**, which opens the **Behind commits** tab.
+- **Behind commits tab:** the newest 50 commits the worktree is missing, one tab per workspace,
+  titled with the current count.
+- **Sidebar footer:** "Behind base" shows how many workspaces are behind. Its popover lists them and
+  offers **Refresh all**, which fetches each source repository, fast-forwards each clean source
+  checkout to its upstream (never a dirty or diverged one, which are skipped and reported), then
+  rechecks every listed workspace. Worktree branches are not touched, so they stay listed until you
+  rebase or merge.
+- **Command:** **Refresh behind workspaces** in the Command Center runs Refresh all. Its default
+  shortcut is `Mod+Alt+Shift+R`; change it in Settings → Shortcuts.
 
 ## Install
 
@@ -63,7 +74,7 @@ host.
 paseo plugin install npm:@omercnet/paseo-fresh-worktrees
 ```
 
-The plugin requires Paseo `>=0.13.0`.
+The plugin requires Paseo `>=0.20.0` on both the daemon and the app.
 
 ## Develop
 

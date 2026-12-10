@@ -5,11 +5,13 @@ import type {
 } from "@getpaseo/plugin/client";
 import { ScrollView, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useState, useSyncExternalStore } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
+import { Button } from "./button";
 import { describeRefresh, type WorkspaceSummary } from "./workspace-summary";
 
 export function registerWorkspaceFooter(client: PluginClientContext, summary: WorkspaceSummary) {
-  function Popover({ theme, layout }: PluginPopoverProps) {
+  // Popovers are a raw bounded canvas: own padding, and a flexible ScrollView between fixed rows.
+  function Popover({ theme }: PluginPopoverProps) {
     const entries = useSyncExternalStore(summary.subscribe, summary.getSnapshot);
     const [pending, setPending] = useState(false);
     const [message, setMessage] = useState<string | null>(null);
@@ -18,27 +20,20 @@ export function registerWorkspaceFooter(client: PluginClientContext, summary: Wo
       setMessage(null);
       try {
         setMessage(describeRefresh(await summary.refreshAll()));
+      } catch (error) {
+        setMessage(`Refresh failed: ${error instanceof Error ? error.message : String(error)}`);
       } finally {
         setPending(false);
       }
     }
     return (
-      <View
-        style={{
-          padding: layout.compact ? 16 : 20,
-          gap: 12,
-          backgroundColor: theme.colors.surface0,
-          width: layout.compact ? "100%" : 360,
-        }}
-      >
-        <Text style={{ color: theme.colors.foreground, fontWeight: "600" }}>
-          Behind its source branch
-        </Text>
+      <View style={{ flex: 1, minHeight: 0, padding: 16, gap: 12 }}>
+        <Text style={{ color: theme.colors.foreground, fontWeight: "600" }}>Behind their base</Text>
         <Text style={{ color: theme.colors.foregroundMuted }}>
-          Refresh all fast-forwards each clean source checkout to its upstream, then rechecks.
-          Worktree branches are not updated, so they can stay listed.
+          Refresh all fetches each source repository, fast-forwards each clean source checkout to
+          its upstream, then rechecks. Worktree branches are not updated, so they can stay listed.
         </Text>
-        <ScrollView style={{ maxHeight: 280 }} contentContainerStyle={{ gap: 12 }}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 12 }}>
           {entries.map((entry) => (
             <View key={entry.id} style={{ gap: 4 }}>
               <Text style={{ color: theme.colors.foreground }}>{entry.directory}</Text>
@@ -50,30 +45,19 @@ export function registerWorkspaceFooter(client: PluginClientContext, summary: Wo
           ))}
           {!entries.length && (
             <Text style={{ color: theme.colors.foregroundMuted }}>
-              No workspaces behind their source branch.
+              No workspaces behind their base.
             </Text>
           )}
         </ScrollView>
         {message && <Text style={{ color: theme.colors.foregroundMuted }}>{message}</Text>}
-        <Pressable
-          accessibilityRole="button"
+        <Button
+          theme={theme}
+          label={pending ? "Refreshing..." : "Refresh all"}
           disabled={pending || !entries.length}
           onPress={() => {
             void refreshAll();
           }}
-          style={{
-            minHeight: 44,
-            justifyContent: "center",
-            paddingHorizontal: 12,
-            borderRadius: 8,
-            backgroundColor: theme.colors.surface2,
-            opacity: pending || !entries.length ? 0.5 : 1,
-          }}
-        >
-          <Text style={{ color: theme.colors.foreground }}>
-            {pending ? "Refreshing..." : "Refresh all"}
-          </Text>
-        </Pressable>
+        />
       </View>
     );
   }
@@ -82,7 +66,7 @@ export function registerWorkspaceFooter(client: PluginClientContext, summary: Wo
     return (
       <SidebarRow
         icon="GitPullRequest"
-        label="Behind source branch"
+        label="Behind base"
         onPress={() => openPopover(Popover)}
         trailing={<Text style={{ color: theme.colors.foregroundMuted }}>{entries.length}</Text>}
       />
@@ -90,7 +74,7 @@ export function registerWorkspaceFooter(client: PluginClientContext, summary: Wo
   }
   return client.addSidebarFooterItem({
     id: "workspace-freshness",
-    title: "Behind source branch",
+    title: "Behind base",
     Component: Footer,
   });
 }

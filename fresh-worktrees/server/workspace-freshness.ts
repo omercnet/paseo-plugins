@@ -1,5 +1,6 @@
 import type { RpcOutput } from "@getpaseo/plugin";
 import type {
+  behindCommits,
   refreshSourceBranch as refreshSourceBranchContract,
   workspaceFreshness,
 } from "../shared/workspace-freshness";
@@ -7,6 +8,7 @@ import type { GitRunner, RepositoryRefresh } from "./fresh-worktrees";
 import { executeGit } from "./fresh-worktrees";
 
 export const POLL_CACHE_TTL_MS = 60_000;
+const MAX_BEHIND_COMMITS = 50;
 const MAX_TRACKING_CACHE_ENTRIES = 512;
 
 export interface SourceTracking {
@@ -47,6 +49,8 @@ export interface WorkspaceFreshnessDependencies {
   fetchMaxAgeMs?: number;
   trackingCache?: SourceTrackingCache;
   recheck?: boolean;
+  /** The workspace's recorded base: `refs/remotes/...`, `refs/heads/...` or a legacy bare name. */
+  baseRef?: string;
 }
 
 function abortError(signal: AbortSignal): Error {
@@ -129,28 +133,21 @@ async function optionalGit(
   }
 }
 
-async function resolveSourceTracking(
+async function branchTracking(
   runGit: GitRunner,
-  projectRootPath: string,
+  cwd: string,
+  branch: string,
   signal: AbortSignal,
 ): Promise<SourceTracking | null> {
-  const branch = await optionalGit(
-    runGit,
-    projectRootPath,
-    ["symbolic-ref", "--quiet", "--short", "HEAD"],
-    signal,
-  );
-  if (!branch) return null;
-
   const remote = await optionalGit(
     runGit,
-    projectRootPath,
+    cwd,
     ["config", "--get", `branch.${branch}.remote`],
     signal,
   );
   const mergeRef = await optionalGit(
     runGit,
-    projectRootPath,
+    cwd,
     ["config", "--get", `branch.${branch}.merge`],
     signal,
   );
@@ -165,22 +162,51 @@ async function resolveSourceTracking(
   };
 }
 
+// Without a recorded base, falls back to the source checkout's current branch upstream.
+async function resolveSourceTracking(
+  runGit: GitRunner,
+  projectRootPath: string,
+  baseRef: string | undefined,
+  signal: AbortSignal,
+): Promise<SourceTracking | null> {
+  if (baseRef?.startsWith("refs/remotes/")) {
+    const remoteRef = baseRef.slice("refs/remotes/".length);
+    const remote = (await optionalGit(runGit, projectRootPath, ["remote"], signal))
+      ?.split(/\r?\n/)
+      .map((name) => name.trim())
+      .sort((left, right) => right.length - left.length)
+      .find((name) => name && remoteRef.startsWith(`${name}/`));
+    return remote ? { branch: remoteRef.slice(remote.length + 1), remote, remoteRef } : null;
+  }
+
+  const branch = baseRef
+    ? baseRef.replace(/^refs\/heads\//, "")
+    : await optionalGit(
+        runGit,
+        projectRootPath,
+        ["symbolic-ref", "--quiet", "--short", "HEAD"],
+        signal,
+      );
+  return branch ? branchTracking(runGit, projectRootPath, branch, signal) : null;
+}
+
 export async function inspectWorkspaceFreshness(
   projectRootPath: string,
   workspaceDirectory: string,
   dependencies: WorkspaceFreshnessDependencies,
 ): Promise<RpcOutput<typeof workspaceFreshness>> {
   const runGit = dependencies.runGit ?? executeGit;
-  const { signal } = dependencies;
+  const { signal, baseRef } = dependencies;
   const bypassCache = Boolean(dependencies.recheck);
+  const load = () => resolveSourceTracking(runGit, projectRootPath, baseRef, signal);
   const tracking = dependencies.trackingCache
     ? await dependencies.trackingCache.resolve(
-        projectRootPath,
+        baseRef ? `${projectRootPath}\0${baseRef}` : projectRootPath,
         signal,
-        () => resolveSourceTracking(runGit, projectRootPath, signal),
+        load,
         bypassCache ? { bypassCache: true } : undefined,
       )
-    : await resolveSourceTracking(runGit, projectRootPath, signal);
+    : await load();
   if (!tracking) return { kind: "unavailable" };
 
   const maxAgeMs = bypassCache ? 0 : (dependencies.fetchMaxAgeMs ?? POLL_CACHE_TTL_MS);
@@ -215,7 +241,7 @@ export async function refreshSourceBranch(
   const runGit = dependencies.runGit ?? executeGit;
   const { signal } = dependencies;
   dependencies.trackingCache?.invalidate(projectRootPath);
-  const tracking = await resolveSourceTracking(runGit, projectRootPath, signal);
+  const tracking = await resolveSourceTracking(runGit, projectRootPath, undefined, signal);
   if (!tracking) return { kind: "unavailable" };
 
   const headBefore = await optionalGit(runGit, projectRootPath, ["rev-parse", "HEAD"], signal);
@@ -234,4 +260,32 @@ export async function refreshSourceBranch(
     if (signal.aborted) throw error;
     return { kind: "unavailable" };
   }
+}
+
+export async function listBehindCommits(
+  workspaceDirectory: string,
+  remoteRef: string,
+  dependencies: Pick<WorkspaceFreshnessDependencies, "signal" | "runGit">,
+): Promise<RpcOutput<typeof behindCommits>> {
+  const runGit = dependencies.runGit ?? executeGit;
+  const log = await runGit(
+    workspaceDirectory,
+    [
+      "log",
+      "--format=%h%x09%s",
+      `--max-count=${MAX_BEHIND_COMMITS}`,
+      `HEAD..refs/remotes/${remoteRef}`,
+      "--",
+    ],
+    dependencies.signal,
+  );
+  return {
+    commits: log
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const tab = line.indexOf("\t");
+        return { sha: line.slice(0, tab), subject: line.slice(tab + 1) };
+      }),
+  };
 }

@@ -50,6 +50,7 @@ export interface RefreshDependencies {
 
 const execFileAsync = promisify(execFile);
 const GIT_TIMEOUT_MS = 10_000;
+const FETCH_TIMEOUT_MS = 60_000;
 export const MAX_CONCURRENT_GIT = 4;
 const MAX_FETCH_CACHE_ENTRIES = 512;
 
@@ -70,16 +71,23 @@ async function runGitCommand(
   args: readonly string[],
   signal: AbortSignal,
 ): Promise<string> {
-  const operationSignal = AbortSignal.any([signal, AbortSignal.timeout(GIT_TIMEOUT_MS)]);
+  // Killing a fetch mid-pack leaves tmp_pack_* files behind, so a fetch ignores the caller's
+  // abort and stops only at its own, longer timeout. The caller still stops waiting on abort.
+  const fetch = args[0] === "fetch";
+  const run = execFileAsync("git", ["-C", cwd, ...args], {
+    encoding: "utf8",
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    maxBuffer: 64 * 1024,
+    killSignal: "SIGTERM",
+    signal: fetch
+      ? AbortSignal.timeout(FETCH_TIMEOUT_MS)
+      : AbortSignal.any([signal, AbortSignal.timeout(GIT_TIMEOUT_MS)]),
+  });
   try {
-    const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
-      encoding: "utf8",
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-      maxBuffer: 64 * 1024,
-      signal: operationSignal,
-    });
+    const { stdout } = await (fetch ? untilAborted(run, signal) : run);
     return stdout.trim();
   } catch (error) {
+    if (signal.aborted) throw abortError(signal);
     const stderr =
       typeof error === "object" && error !== null && "stderr" in error
         ? String(error.stderr).trim()
@@ -87,6 +95,15 @@ async function runGitCommand(
     const detail = stderr || (error instanceof Error ? error.message : String(error));
     throw new Error(`git ${args.join(" ")} failed in ${cwd}: ${detail}`, { cause: error });
   }
+}
+
+function untilAborted<T>(run: Promise<T>, signal: AbortSignal): Promise<T> {
+  const { promise, resolve, reject } = Promise.withResolvers<T>();
+  const onAbort = () => reject(abortError(signal));
+  if (signal.aborted) onAbort();
+  else signal.addEventListener("abort", onAbort, { once: true });
+  run.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  return promise;
 }
 
 export function createLimitedGitRunner(
@@ -230,7 +247,7 @@ export function createRepositoryRefreshCoordinator(
         );
         if (currentBranch !== localBranch) {
           throw new Error(
-            `Cannot refresh local branch ${localBranch} in ${cwd}: the source checkout is on ${currentBranch ?? "a detached HEAD"}`,
+            `the source checkout is on ${currentBranch ?? "a detached HEAD"}, not ${localBranch}`,
           );
         }
 
@@ -336,11 +353,15 @@ export async function refreshWorkspaceRequest(
   dependencies: RefreshDependencies,
 ): Promise<WorkspaceCreateRequest> {
   const source = request.source;
+  // Paseo >=0.20 cuts implicit and bare-name bases from a remote-tracking ref it fetches itself.
+  // Only an explicit local base (`refs/heads/<branch>`) is used as-is, so only it needs updating.
+  const requestedRef = source.kind === "worktree" ? source.refName?.trim() : undefined;
   if (
     source.kind !== "worktree" ||
     source.action === "checkout" ||
     source.checkoutSource !== undefined ||
-    source.githubPrNumber !== undefined
+    source.githubPrNumber !== undefined ||
+    !requestedRef?.startsWith("refs/heads/")
   ) {
     return request;
   }
@@ -358,55 +379,38 @@ export async function refreshWorkspaceRequest(
     .filter(Boolean);
   if (remotes.length === 0) return request;
 
-  const requestedRef = source.refName?.trim() || null;
-  let localBranch = requestedRef
-    ? await localBranchDetails(runGit, cwd, requestedRef, dependencies.signal)
-    : null;
-
-  if (!requestedRef) {
-    const currentBranch = await optionalGit(
-      runGit,
-      cwd,
-      ["symbolic-ref", "--quiet", "--short", "HEAD"],
-      dependencies.signal,
-    );
-    if (currentBranch) {
-      localBranch = await localBranchDetails(runGit, cwd, currentBranch, dependencies.signal);
-    }
-  }
+  const localBranch = await localBranchDetails(runGit, cwd, requestedRef, dependencies.signal);
+  if (!localBranch) return request;
 
   const remote =
-    remoteForRef(requestedRef, remotes) ??
-    remoteForRef(localBranch?.upstream ?? null, remotes) ??
+    remoteForRef(localBranch.upstream, remotes) ??
     (remotes.includes("origin") ? "origin" : remotes[0]);
-
-  const requestedRemote = remoteForRef(requestedRef, remotes);
   let refreshResult: RepositoryRefreshResult;
   try {
     refreshResult = await dependencies.refreshRepository(
       cwd,
       remote,
-      requestedRemote ? null : (localBranch?.branch ?? null),
-      localBranch?.upstream ?? null,
+      localBranch.branch,
+      localBranch.upstream,
       dependencies.signal,
     );
   } catch (error) {
     if (dependencies.signal.aborted) throw error;
     dependencies.warn?.(
-      `Skipped refresh because fetching ${remote} failed: ${error instanceof Error ? error.message : String(error)}`,
+      `Skipped refreshing local branch ${localBranch.branch} in ${cwd}: ${error instanceof Error ? error.message : String(error)}`,
     );
     return request;
   }
 
   if (refreshResult.kind === "dirty") {
     dependencies.warn?.(
-      `Skipped refreshing local branch ${localBranch?.branch} in ${cwd} because the source checkout is not clean`,
+      `Skipped refreshing local branch ${localBranch.branch} in ${cwd} because the source checkout is not clean`,
     );
   } else {
     dependencies.log?.(
       refreshResult.kind === "updated"
-        ? `Fetched ${remote} for ${cwd}; fast-forwarded ${localBranch?.branch} to ${refreshResult.freshBase}`
-        : `Fetched ${remote} for ${cwd}; no local branch update was needed`,
+        ? `Fetched ${remote} for ${cwd}; fast-forwarded ${localBranch.branch} to ${refreshResult.freshBase}`
+        : `Fetched ${remote} for ${cwd}; ${localBranch.branch} needed no update`,
     );
   }
 
