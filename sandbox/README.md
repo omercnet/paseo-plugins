@@ -18,7 +18,7 @@ controller daemon                          sandbox container (one per project)
 
 To add a provider, implement the interface and pass it to `createSandboxService` in `index.server.ts`. Its contract:
 
-- `up` is idempotent, resolves once the daemon answers, and recreates the sandbox when `spec.revision` changed while keeping stored data. `spec.limits` applies when the sandbox is created.
+- `up` is idempotent, resolves once the daemon answers, and recreates the sandbox when `spec.revision` changed while keeping stored data. `spec.limits` applies when the sandbox is created; the Docker provider sets `--memory-swap` equal to `--memory` so the memory cap is hard.
 - `exec` runs as the unprivileged sandbox user and accepts stdin.
 - `logs` returns the tail of the daemon's output, or an empty string once the sandbox is gone. The service masks saved values before a client sees it.
 - Data lives only under `/home/paseo`. Removing the sandbox removes that data, and stopping it never does.

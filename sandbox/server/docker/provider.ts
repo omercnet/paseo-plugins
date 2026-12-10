@@ -19,7 +19,8 @@ function volumeName(container: string) {
 function limitArgs({ cpus, memory, pids }: SandboxLimits) {
   return [
     ...(cpus ? ["--cpus", String(cpus)] : []),
-    ...(memory ? ["--memory", memory] : []),
+    // Same swap value as memory: without it Docker allows up to twice the memory through swap.
+    ...(memory ? ["--memory", memory, "--memory-swap", memory] : []),
     ...(pids ? ["--pids-limit", String(pids)] : []),
   ];
 }
@@ -172,6 +173,10 @@ export function createDockerProvider(docker: DockerCli): SandboxProvider {
       const outdated =
         existing && (existing.revision !== spec.revision || existing.image !== IMAGE_TAG);
       if (existing && !outdated) {
+        if (spec.limits.memory) {
+          const memory = spec.limits.memory;
+          await docker(["update", "--memory", memory, "--memory-swap", memory, name]);
+        }
         if (existing.state !== "running") {
           onPhase("Starting the sandbox");
           await docker(["container", "start", name]);

@@ -411,4 +411,20 @@ describe("sandbox lifecycle", () => {
     await expect(create()).rejects.toThrow("Docker is not running.");
     expect(Object.keys((await h.store.read()).sandboxes)).toEqual([]);
   });
+
+  test.each([
+    { memory: `${"9".repeat(400)}g` },
+    { memory: "0g" },
+    { memory: "1k" },
+    { cpus: 0 },
+    { cpus: -1 },
+    { pids: 0 },
+    { pids: -5 },
+  ])("create rejects %j before saving a record", async (limits) => {
+    await expect(
+      h.service.create(h.hosts, { name: "n", repoUrl: "a/b", limits }),
+    ).rejects.toThrow();
+    expect(Object.keys((await h.store.read()).sandboxes)).toEqual([]);
+    expect(h.provider.ups).toEqual([]);
+  });
 });

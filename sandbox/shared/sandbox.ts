@@ -15,6 +15,24 @@ export const sandboxLimitsSchema = z.object({
 });
 export type SandboxLimits = z.infer<typeof sandboxLimitsSchema>;
 
+const MEMORY_UNIT = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 } as const;
+/** Docker refuses a memory limit below 6 MiB, and treats 0 as no limit. */
+const MEMORY_FLOOR_BYTES = 6 * 1024 ** 2;
+
+/**
+ * Limits for a new sandbox: the stored shape, minus values Docker rejects or ignores. The stored
+ * shape stays loose so a record saved by an older release still reads.
+ */
+export const newSandboxLimitsSchema = sandboxLimitsSchema.refine(
+  ({ memory }) => {
+    if (!memory) return true;
+    const unit = MEMORY_UNIT[memory.slice(-1).toLowerCase() as keyof typeof MEMORY_UNIT];
+    const bytes = Number.parseInt(memory, 10) * unit;
+    return Number.isSafeInteger(bytes) && bytes >= MEMORY_FLOOR_BYTES;
+  },
+  { message: "Memory must be at least 6m and fit in a byte count", path: ["memory"] },
+);
+
 export const sandboxSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -63,7 +81,7 @@ export const createSandbox = defineRpc({
   input: z.object({
     name: z.string().trim().min(1).max(64),
     repoUrl: z.string().trim().min(1).max(512),
-    limits: sandboxLimitsSchema.optional(),
+    limits: newSandboxLimitsSchema.optional(),
   }),
   output: z.object({ id: z.string() }),
 });
