@@ -270,6 +270,13 @@ export function hasEnabledPluginProvider(
   );
 }
 
+/** A pending or failed provider snapshot counts as enabled, so nothing the plugin shows disappears. */
+export function pluginProviderEnabledFromSnapshot(
+  snapshot: { entries: readonly PaseoProviderSnapshotResult["entries"][number][] } | undefined,
+): boolean {
+  return snapshot ? hasEnabledPluginProvider(snapshot.entries) : true;
+}
+
 export interface PromptFileNotice {
   file: "APPEND_SYSTEM.md" | "SYSTEM.md";
   text: string;

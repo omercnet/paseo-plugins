@@ -15,7 +15,7 @@ OMP adds an agent provider for the OMP coding agent, plus an OMP sidebar and wor
 - List the MCP servers OMP connects to, add, test, enable, disable or remove them, and authorize a remote server through your browser, from the **MCPs** tab.
 - See which OMP rules apply (watch, always applied, rulebook, turned off) and the file each comes from, from the read-only **Rules** tab.
 - An **MCP** composer pill runs OMP's MCP management in the current session, with authorization prompts shown in the chat. **Hub**, **Memory** and **Quota** pills show hub processes, local memory and per-account quota last recorded by OMP; Paseo's Usage view shows live quota for the accounts it can read. Turn each pill on or off in the **Composer** tab.
-- When a newer OMP is available, a line at the end of each OMP agent's chat says so and opens **Diagnostics**, where it installs.
+- When a newer OMP is available, a line at the end of each OMP agent's chat says so and opens **Diagnostics**, where it installs. The line needs a Paseo app 0.20.3 or newer; older apps skip it.
 - **Open OMP** has a keyboard shortcut, Mod+Shift+O by default, which you can change in Settings, Shortcuts.
 - While OMP subagents run, a row under each `task` card in the conversation lets you steer one with a message or stop it after confirmation. It needs OMP 18.4.9 or newer.
 - When an OMP rule fires during a turn of an agent on Paseo's bundled `omp` provider, a notice under that turn names the rule and the text it matched. The plugin reads this, best effort, from the end of the agent's OMP session file, which that provider does not report.

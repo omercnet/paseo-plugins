@@ -15,7 +15,7 @@ import { HubPopover } from "./hub-popover";
 import { summarizeHubProcesses } from "./hub-status";
 import { McpPopover } from "./mcp-popover";
 import { MemoryPopover } from "./memory-popover";
-import { isOmpPluginProvider } from "./omp-store-state";
+import { isOmpPluginProvider, isOmpProvider } from "./omp-store-state";
 import { quotaProviderIcon } from "./provider-icon";
 import { QuotaPopover, useAgentQuotas } from "./quota-popover";
 import { quotaSeverityForProvider, quotaSummaryForProvider } from "./quota-state";
@@ -78,14 +78,15 @@ function MemoryPill({ openPopover }: PluginComposerPillItemProps) {
 
 function QuotaPill({ agentId, theme, openPopover }: PluginComposerPillItemProps) {
   const enabled = usePillEnabled("quota");
-  const { currentProvider, quotas } = useAgentQuotas(agentId, enabled);
+  const { session, currentProvider, quotas } = useAgentQuotas(agentId, enabled);
   const rows = quotas.data?.quotas ?? [];
   const severity = quotaSeverityForProvider(rows, currentProvider, true);
   const icon = useMemo(
     () => quotaProviderIcon(currentProvider, severity, theme.colors),
     [currentProvider, severity, theme.colors],
   );
-  if (!enabled || !quotas.data) return null;
+  // The quota cache is shared across agents, so a non-OMP agent could read another agent's rows.
+  if (!enabled || !isOmpProvider(session?.provider) || !quotas.data) return null;
   const summary = quotaSummaryForProvider(rows, currentProvider, true);
   if (!summary.visible) return null;
   return (

@@ -1,6 +1,5 @@
-import type { PluginHostProps } from "@getpaseo/plugin/client";
-import { Icon, type PluginIconProps } from "@getpaseo/plugin/client/ui";
-import type { ComponentType } from "react";
+import type { PluginHostProps, PluginIcon, PluginIconProps } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { View } from "react-native";
 import { type QuotaSeverity, quotaProviderIconName } from "./quota-state";
 
@@ -8,7 +7,7 @@ export function quotaProviderIcon(
   provider: string | null,
   severity: QuotaSeverity,
   colors: PluginHostProps["theme"]["colors"],
-): ComponentType<PluginIconProps> {
+): PluginIcon {
   function ProviderIcon({ size, color }: PluginIconProps) {
     const severityColor =
       severity === "danger"

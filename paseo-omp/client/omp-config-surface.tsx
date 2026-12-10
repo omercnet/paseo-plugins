@@ -71,11 +71,11 @@ import { ToolPolicyCard } from "./omp-tool-policy";
 import { OmpUpdateRow, UPDATE_QUERY_KEY } from "./omp-update-row";
 import {
   type BinaryHealthSummary,
-  hasEnabledPluginProvider,
   loadReadyProviderSnapshot,
   lspTone,
   mcpTone,
   type PathStateSummary,
+  pluginProviderEnabledFromSnapshot,
   processTone,
   promptFileNotices,
   refreshProviderDiagnostics,
@@ -412,9 +412,7 @@ function PromptFilesSection({
     queryKey: PROVIDERS_QUERY_KEY,
     queryFn: () => loadReadyProviderSnapshot(paseo.providers),
   });
-  const pluginProviderEnabled = providers.data
-    ? hasEnabledPluginProvider(providers.data.entries)
-    : false;
+  const pluginProviderEnabled = pluginProviderEnabledFromSnapshot(providers.data);
   if (files.error) {
     return <Text style={styles.error}>Could not read the OMP prompt files. Try refreshing.</Text>;
   }
@@ -1230,9 +1228,7 @@ function OmpConfigContent({
     queryFn: () => loadReadyProviderSnapshot(paseo.providers),
   });
   // Until the snapshot settles, keep the tab the plugin has always shown.
-  const pluginProviderEnabled = providers.data
-    ? hasEnabledPluginProvider(providers.data.entries)
-    : true;
+  const pluginProviderEnabled = pluginProviderEnabledFromSnapshot(providers.data);
   const surfaceViews = surfaceViewsForScope({
     workspaceScoped: cwd !== undefined,
     pluginProviderEnabled,
