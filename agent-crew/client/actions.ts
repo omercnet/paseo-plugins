@@ -1,4 +1,4 @@
-import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { type PluginClientContext, PluginWorkspaceUnavailableError } from "@getpaseo/plugin/client";
 import { buildCrewForest, loadAgents, nextAttentionAgent } from "./crew";
 
 const IN_EXPLORER = { placement: { type: "explorer" } } as const;
@@ -39,8 +39,12 @@ export function addCrewActions(client: PluginClientContext): () => void {
         const focused = layout.tabs.find((tab) => tab.id === layout.focusedTabId);
         const current = focused?.panelId === "paseo/agent" ? String(focused.params.agentId) : null;
         const next = nextAttentionAgent(nodes, current);
-        if (next) {
+        if (!next) return;
+        try {
           workspaceLayout.open({ panelId: "paseo/agent", params: { agentId: next.agent.id } });
+        } catch (error) {
+          // The workspace closed while the agents loaded: nothing left to open into.
+          if (!(error instanceof PluginWorkspaceUnavailableError)) throw error;
         }
       },
     }),

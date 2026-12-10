@@ -81,4 +81,19 @@ describe("crew notifications", () => {
     expect(off.send).not.toHaveBeenCalled();
     expect(on.send).not.toHaveBeenCalled();
   });
+
+  test("keys repeat failures without a turn id separately so Paseo does not dedupe them", async () => {
+    vi.useFakeTimers();
+    try {
+      const { hooks, send } = setup(true);
+      const failed = { kind: "failed", error: { message: "boom" } };
+      await hooks.get("agent.turn.after")?.({ agent: child, turnId: null, outcome: failed });
+      vi.advanceTimersByTime(5);
+      await hooks.get("agent.turn.after")?.({ agent: child, turnId: null, outcome: failed });
+      const keys = send.mock.calls.map((call: unknown[]) => (call[0] as { key: string }).key);
+      expect(new Set(keys).size).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

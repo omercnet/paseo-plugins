@@ -606,15 +606,15 @@ export function AgentCrew({
         },
         previewWide: {
           borderTopWidth: 0,
-          borderLeftWidth: StyleSheet.hairlineWidth,
-          borderLeftColor: theme.colors.border,
+          borderStartWidth: StyleSheet.hairlineWidth,
+          borderStartColor: theme.colors.border,
         },
         previewHeader: {
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          paddingLeft: 14,
-          paddingRight: 6,
+          paddingStart: 14,
+          paddingEnd: 6,
           paddingVertical: 6,
           borderBottomWidth: StyleSheet.hairlineWidth,
           borderBottomColor: theme.colors.border,
@@ -657,7 +657,10 @@ export function AgentCrew({
     if (dialog.kind === "archive-finished") {
       action.mutate({
         kind: "archive-finished",
-        agentIds: dialog.nodes.map(({ entry }) => entry.agent.id),
+        // Only agents that are still finished: one may have resumed since the dialog opened.
+        agentIds: dialog.nodes
+          .map(({ entry }) => entry.agent.id)
+          .filter((id) => finishedNodes.some(({ entry }) => entry.agent.id === id)),
       });
       return;
     }

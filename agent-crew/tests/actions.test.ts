@@ -1,4 +1,4 @@
-import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { type PluginClientContext, PluginWorkspaceUnavailableError } from "@getpaseo/plugin/client";
 import { describe, expect, test, vi } from "vitest";
 import { addCrewActions } from "../client/actions";
 
@@ -60,5 +60,21 @@ describe("attention.next", () => {
     });
     expect(crew.nextAttentionAgent).toHaveBeenCalledWith([], null);
     expect(open).not.toHaveBeenCalled();
+  });
+
+  test("ignores a workspace that closed while the agents loaded", async () => {
+    crew.loadAgents.mockResolvedValue({ entries: [], truncated: false });
+    crew.buildCrewForest.mockReturnValue([node("a", "w1")]);
+    crew.nextAttentionAgent.mockReturnValue({ agent: { id: "a" } });
+    const open = vi.fn(() => {
+      throw new PluginWorkspaceUnavailableError("w1");
+    });
+    await expect(
+      register().run({
+        paseo: {},
+        workspace: { id: "w1" },
+        workspaceLayout: { get: () => ({ focusedTabId: null, tabs: [] }), open },
+      }),
+    ).resolves.toBeUndefined();
   });
 });

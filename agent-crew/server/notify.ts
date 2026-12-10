@@ -26,7 +26,12 @@ export function registerCrewNotifications(
   );
   const removeFailure = server.addHook("agent.turn.after", async ({ agent, turnId, outcome }) => {
     if (outcome.kind !== "failed") return;
-    await notify(agent, "failed", outcome.error.message, `failed:${turnId ?? agent.id}`);
+    await notify(
+      agent,
+      "failed",
+      outcome.error.message,
+      `failed:${turnId ?? `${agent.id}:${Date.now()}`}`,
+    );
   });
   return () => {
     removePermission();
