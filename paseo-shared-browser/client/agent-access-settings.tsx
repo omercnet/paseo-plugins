@@ -96,7 +96,7 @@ export function AgentAccessSettings({ theme }: PluginSurfaceProps) {
       <SettingsCard key={settings.revision}>
         <SettingsSelect
           label="Browser tool for"
-          hint="Providers, workspaces and projects apply to agents created from now on; labels apply to every session of a labelled agent. With the lists empty, no agent gets the tool."
+          hint="Providers, workspaces and projects apply to agents created from now on; labels apply to every session of a labelled agent. With the lists empty, no agent gets the tool. This is separate from Paseo's own browser tools under Enable tools, which drive the desktop app's browser."
           error={settings.saveError}
           value={values.mode}
           options={MODE_OPTIONS}
@@ -136,7 +136,7 @@ export function AgentAccessSettings({ theme }: PluginSurfaceProps) {
         <SettingsInput
           ref={labels}
           label="Labels"
-          hint="A label key (team) or key=value (team=blue). An agent with a matching label gets the tool in every session, including after a resume. Labels pick agents for convenience; they do not keep an untrusted agent away from the browser, because any agent with Paseo tools can set its own labels."
+          hint="A label key (team) or key=value (team=blue). An agent with a matching label gets the tool in every session, including after a resume. Labels pick agents for convenience; they do not keep an untrusted agent away from the browser, because an agent with Paseo tools can label itself and the agents it creates. Only reserved paseo.* labels are off limits to agents."
           initialValue={values.labels.join(", ")}
           error={listErrors.labels}
           onChangeText={() => {}}

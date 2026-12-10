@@ -1,6 +1,6 @@
-/** Navigation metadata budget and single-publication behavior through the real session policy. */
+/** Navigation metadata budget, single publication and URL scheme policy through the real session policy. */
 import { afterEach, expect, it, vi } from "vitest";
-import { type BrowserRuntimeClient, SessionManager } from "./browser-policy";
+import { type BrowserRuntimeClient, normalizeBrowserUrl, SessionManager } from "./browser-policy";
 import { CdpUnknownOutcomeError } from "./cdp";
 import { NAVIGATION_METADATA_TIMEOUT_MS } from "./navigation-budget";
 
@@ -147,6 +147,32 @@ it("uncertain native publication is not retried or relabelled as a loaded docume
       }),
     ).rejects.toBeInstanceOf(CdpUnknownOutcomeError);
     expect(f.calls.map((call) => call.operation)).toEqual(["navigate"]);
+  } finally {
+    await f.manager.disconnect();
+  }
+});
+
+it("refuses every scheme but http, https and about:blank before reaching the runtime", async () => {
+  for (const url of [
+    "javascript:alert(1)",
+    "JavaScript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "file:///etc/passwd",
+    "vbscript:msgbox(1)",
+    "blob:https://example.com/id",
+    "chrome://settings",
+    "about:srcdoc",
+  ]) {
+    expect(() => normalizeBrowserUrl(url), url).toThrow();
+  }
+  expect(normalizeBrowserUrl("localhost:3000/app")).toBe("https://localhost:3000/app");
+
+  const f = await fixture();
+  try {
+    await expect(
+      f.manager.navigate({ ...f.context, action: { kind: "goto", url: "javascript:alert(1)" } }),
+    ).rejects.toThrow("Only HTTP, HTTPS, and about:blank URLs are supported");
+    expect(f.calls.map((call) => call.operation)).not.toContain("navigate");
   } finally {
     await f.manager.disconnect();
   }

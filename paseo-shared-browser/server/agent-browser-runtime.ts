@@ -373,6 +373,8 @@ export class AgentBrowserRuntime {
       // agent-browser creates the launch page itself. Chromium's default
       // startup window otherwise leaves an additional chrome://newtab page.
       "--no-startup-window",
+      // No viewer can answer a permission prompt drawn outside the page, so deny instead.
+      "--deny-permission-prompts",
       videoExtension ? `--allowlisted-extension-id=${NATIVE_VIDEO_EXTENSION_ID}` : undefined,
     ]
       .filter(Boolean)

@@ -126,10 +126,14 @@ override is not staged into the runtime, so keep it set in the daemon environmen
 Before upgrading the plugin on Windows, close active Shared Browser sessions and stop the Paseo
 daemon; Windows does not allow the installer to replace runtime executables that are still running.
 
-Open a workspace, search the Command Center for **Open Shared Browser**, or tap the **Shared
-Browser** composer pill while a workspace session is open. A **Shared
-Browser (n)** row in the sidebar footer appears while browser sessions are open; it lists them and
-jumps to the chosen workspace's browser panel.
+Open a workspace and press **Mod+Alt+B**, search the Command Center for **Open Shared Browser**, or
+tap the **Shared Browser** composer pill, shown while that workspace's browser is open. Type
+`/browse <url>` in a composer to open the panel and ask to load that address; the usual take-control
+prompt runs first when you do not hold control. A **Shared Browser (n)** row in the sidebar footer
+appears while browser sessions are open; it lists them and jumps to the chosen workspace's browser
+panel. In a focused panel, **Mod+Alt+K** takes control, takes over, or releases it, like the
+toolbar control button. Both keys can be changed in Settings, Shortcuts. The panel tab shows the
+page title.
 
 ## Agent MCP access
 
@@ -138,9 +142,14 @@ created with a provider that accepts external MCP servers. Agents that already e
 sessions, imported sessions, and Paseo's internal agents are not modified (the one exception is "listed" mode, which is
 applied at every interactive session open, resumed sessions included, to an agent that matches the provider, workspace,
 project or labels list). Paseo's built-in OMP
-provider accepts session MCP servers, so new OMP agents receive the adapter.
+provider accepts session MCP servers, so new OMP agents receive the adapter, and
+`shared_browser_capture` images show in OMP conversations on Paseo 0.20 and later.
 Pi agents also receive the adapter, but require Pi's optional MCP support to
 launch it.
+
+Paseo's own browser tools (Settings, Enable tools, browser group) drive the desktop app's
+browser on the client. This plugin's `shared_browser_*` tools drive the daemon-hosted browser
+that every client sees. An agent can have both; tell it which one to use when that matters.
 
 The injected MCP server exposes `shared_browser_status`, `shared_browser_capture`,
 `shared_browser_acquire_control`, `shared_browser_release_control`,
@@ -191,9 +200,10 @@ the ticket cannot be issued or bound the session opens without the tool and the 
 "Every new agent" mode this does nothing, because every new agent already has the tool; an agent that
 the create hook already gave a ticket is not given a second one.
 
-Labels are a convenience for choosing agents, not a lock. Any connected client with write access, and any agent
-that has Paseo tools, can set or delete labels on any agent, itself included, so a label does not keep an
-untrusted agent away from the browser.
+Labels are a convenience for choosing agents, not a lock. Any connected client with write access can
+set or delete labels on any agent, and an agent with Paseo tools can set them on itself and the agents
+it creates, so a label does not keep an untrusted agent away from the browser. Since Paseo 0.20,
+agents cannot set reserved `paseo.*` labels; those are set only by Paseo and connected clients.
 
 `agent.create` carries the provider and the working directory but no labels and no workspace id, so a
 workspace or project is matched by directory: the workspace whose directory is the agent's directory or
@@ -225,7 +235,8 @@ User-supplied `AGENT_BROWSER_*` variables are deliberately ignored.
 
 - Toolbar: back, forward, reload, address bar, a combined monitor menu, mobile emulation toggle
   and a vertical-dots browser actions menu. The controller can close the shared browser from that
-  menu after confirmation. Icon controls expose their action name
+  menu after confirmation, and **Agent access** opens the settings that choose which agents get
+  the browser tool. Icon controls expose their action name
   as a hover tooltip on desktop/web and retain native accessibility labels.
 - Custom viewports support 320 to 3840 pixels wide and 480 to 3840 pixels high. Invalid sizes
   show their error inside the device dialog; a successful Apply closes it.
@@ -404,9 +415,13 @@ User-supplied `AGENT_BROWSER_*` variables are deliberately ignored.
   opaque, workspace-bound credential.
 - The bundled trusted video helper has tabCapture/debugger access to capture the exact workspace
   tab. It exposes no content scripts, site messages, network host permissions or web-accessible
-  resources. User-supplied extensions and page media permissions remain unavailable.
+  resources. User-supplied extensions and page media permissions remain unavailable: Chromium
+  starts with `--deny-permission-prompts`, so camera, microphone, location and notification
+  requests are denied instead of waiting on a prompt no viewer can see.
 - Downloads, uploads, clipboard synchronization, native passkeys and platform authenticators
   are not exposed by this plugin.
+- The address bar, `/browse` and the agent `navigate` tool accept only `http:`, `https:` and
+  `about:blank`; `javascript:`, `data:`, `file:` and every other scheme are refused on the daemon.
 - Browser navigation uses the daemon OS user's network access, including local development servers.
   It is therefore a trusted-agent capability; this plugin deliberately does not apply a blanket
   loopback or RFC1918 navigation ban.
@@ -496,7 +511,7 @@ runs the actual Paseo compiler on both plugin entries.
 Release Please maintains the version, changelog, component tag, and GitHub release from
 Conventional Commits in the monorepo.
 
-Both the Paseo daemon and app must satisfy `>=0.13.0`. Encoded video is opt-in on the daemon and
+Both the Paseo daemon and app must satisfy `>=0.20.0`. Encoded video is opt-in on the daemon and
 requires WebCodecs in a web client; JPEG is always available. The client surface uses React
 Native primitives and works in desktop, web, iOS, and Android Paseo clients.
 

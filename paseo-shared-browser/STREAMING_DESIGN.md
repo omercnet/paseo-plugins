@@ -173,7 +173,16 @@ Mounted panel checks require the explicitly supplied tooling workspace described
 in README. Handoff, rapid-input, continuous-input and admission fixtures exercise
 React/React Query settlement and DOM events. They do not prove phone IME behavior,
 physical-input latency, human-pane rendering or performance through a live relay.
-A successful MCP image capture establishes server image delivery only.
+A successful MCP image capture establishes server image delivery only. `shared_browser_capture`
+returns standard MCP image content; Paseo 0.20 shows Oh My Pi tool-result images in the
+conversation, so OMP needs no plugin-side change.
+
+Paseo 0.20 compresses daemon WebSocket frames. JPEG and encoded video are already compressed, so
+that gains little for frames and does not remove the base64 expansion of JSON RPC. The plugin SDK
+now carries a top-level `Uint8Array` RPC value or subscription event as binary, without base64.
+Moving frames and video packets to binary values, and presence to a subscription instead of
+polling, is the next transport step; it needs metadata sent separately because bytes cannot be
+nested in a JSON object.
 
 ## WebRTC follow-up
 
