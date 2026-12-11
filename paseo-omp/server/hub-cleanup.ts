@@ -5,7 +5,7 @@ import {
   ownedHubCleanupDependencies,
   stopOwnedHubProcesses,
 } from "./hub";
-import { resolveListOmpProviders } from "./omp-providers";
+import { isOmpProviderId, resolveListOmpProviders } from "./omp-providers";
 import { resolveOmpExecutable } from "./omp-settings";
 import type { OmpOperationalFailureReporter } from "./operational-failure-diagnostics";
 import { currentOmpEnvironment, ompDaemonDir, ompHubRunDir, withOmpStore } from "./paths";
@@ -50,21 +50,35 @@ const stopOwnedServices: OwnedHubServiceStopper = async (cwd, owners) => {
 /**
  * When an agent on `omp` or a provider extending it closes, stops the persistent Hub services its
  * OMP session started. Paseo emits the hook only after the provider session closed, and the closed
- * agent's persistence handle names the OMP session, which OMP records as each service's owner.
- * Only the last session id is known, so services an earlier id started before a rewind or branch
- * are left running.
+ * agent's persistence handle names the OMP session, which OMP records as each service's owner. A
+ * deleted agent can no longer be read by then, so each OMP turn remembers its session id. Only the
+ * last session id is known, so services an earlier id started before a rewind or branch are left
+ * running.
  */
 export function registerOmpHubCleanup(
   server: Pick<PluginServerContext, "addHook">,
   report: OmpOperationalFailureReporter,
   stop: OwnedHubServiceStopper = stopOwnedServices,
 ): () => void {
-  return server.addHook("agent.close.after", async ({ agent }, { paseo }) => {
+  const sessions = new Map<string, string>();
+  const removeTurn = server.addHook("agent.turn.after", async ({ agent }, { paseo }) => {
+    if (!(await isOmpProviderId(paseo, agent.provider))) return;
+    const refreshed = await paseo.agents
+      .ref(agent.id)
+      .refresh()
+      .catch(() => null);
+    const sessionId = refreshed?.agent.persistence?.sessionId;
+    if (sessionId) sessions.set(agent.id, sessionId);
+  });
+  const removeClose = server.addHook("agent.close.after", async ({ agent }, { paseo }) => {
+    const remembered = sessions.get(agent.id);
+    sessions.delete(agent.id);
     try {
       const { providers } = await resolveListOmpProviders(paseo);
       const provider = providers.find((entry) => entry.id === agent.provider);
       if (!provider) return;
-      const sessionId = (await paseo.agents.ref(agent.id).refresh())?.agent.persistence?.sessionId;
+      const refreshed = await paseo.agents.ref(agent.id).refresh();
+      const sessionId = refreshed?.agent.persistence?.sessionId ?? remembered;
       if (!sessionId) return;
       const owners = new Map([[sessionId, Number.POSITIVE_INFINITY]]);
       const result = await withOmpStore(provider.store, () => stop(agent.cwd, owners));
@@ -74,4 +88,8 @@ export function registerOmpHubCleanup(
     }
     report({ category: "session-close", stage: "hub-cleanup" });
   });
+  return () => {
+    removeTurn();
+    removeClose();
+  };
 }

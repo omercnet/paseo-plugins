@@ -628,41 +628,43 @@ describe("owned Hub service cleanup", () => {
   });
 });
 
-type CloseHook = (payload: unknown, context: unknown) => Promise<void>;
+type AgentHook = (payload: unknown, context: unknown) => Promise<void>;
 
-/** The close hook as Paseo calls it, over a daemon config and the closed agent's persistence. */
+/** The turn and close hooks as Paseo calls them, over a daemon config and the agent's persistence. */
 function closeHarness(options: {
   providers: Record<string, unknown>;
-  persistence?: { sessionId?: string } | Error;
+  persistence?: { sessionId?: string } | Error | null;
   stop?: OwnedHubServiceStopper;
 }) {
   const failures: OmpOperationalFailure[] = [];
   const refreshed: string[] = [];
-  let hook: CloseHook | undefined;
+  const hooks = new Map<string, AgentHook>();
   const server = {
-    addHook: (name: string, handler: CloseHook) => {
-      expect(name).toBe("agent.close.after");
-      hook = handler;
-      return () => {
-        hook = undefined;
-      };
+    addHook: (name: string, handler: AgentHook) => {
+      expect(["agent.turn.after", "agent.close.after"]).toContain(name);
+      hooks.set(name, handler);
+      return () => hooks.delete(name);
     },
   } as unknown as Pick<PluginServerContext, "addHook">;
+  let persistence = options.persistence;
   const paseo = {
     config: { get: async () => ({ config: { providers: options.providers } }) },
     agents: {
       ref: (id: string) => ({
         refresh: async () => {
           refreshed.push(id);
-          if (options.persistence instanceof Error) throw options.persistence;
-          return { agent: { persistence: options.persistence ?? null } };
+          if (persistence instanceof Error) throw persistence;
+          // A deleted agent reads as null.
+          if (persistence === null) return null;
+          return { agent: { persistence: persistence ?? null } };
         },
       }),
     },
   };
   const remove = registerOmpHubCleanup(server, (failure) => failures.push(failure), options.stop);
-  const close = async (provider: string, cwd = "/repo") => {
-    if (!hook) throw new Error("The close hook is not registered");
+  const fire = async (name: string, provider: string, cwd = "/repo") => {
+    const hook = hooks.get(name);
+    if (!hook) throw new Error(`The ${name} hook is not registered`);
     await hook(
       {
         agent: {
@@ -679,7 +681,17 @@ function closeHarness(options: {
       { paseo, signal: new AbortController().signal },
     );
   };
-  return { close, remove, failures, refreshed, registered: () => hook !== undefined };
+  return {
+    close: (provider: string, cwd?: string) => fire("agent.close.after", provider, cwd),
+    turn: (provider: string) => fire("agent.turn.after", provider),
+    delete: () => {
+      persistence = null;
+    },
+    remove,
+    failures,
+    refreshed,
+    registered: () => hooks.size > 0,
+  };
 }
 
 function recordingStopper() {
@@ -741,6 +753,30 @@ describe("closing an OMP agent", () => {
 
     expect(stops).toEqual([]);
     expect(harness.failures).toEqual([]);
+  });
+
+  test("stops a deleted agent's services under the session id of its last turn", async () => {
+    const { stops, stop } = recordingStopper();
+    const harness = closeHarness({
+      providers: OMP_PROVIDERS,
+      persistence: { sessionId: OWNER },
+      stop,
+    });
+
+    await harness.turn("omp");
+    harness.delete();
+    await harness.close("omp");
+
+    expect(stops).toEqual([{ cwd: "/repo", owners: [[OWNER, Number.POSITIVE_INFINITY]] }]);
+    expect(harness.failures).toEqual([]);
+  });
+
+  test("remembers no session for agents on providers that do not run OMP", async () => {
+    const harness = closeHarness({ providers: OMP_PROVIDERS, persistence: { sessionId: OWNER } });
+
+    await harness.turn("claude");
+
+    expect(harness.refreshed).toEqual([]);
   });
 
   for (const [label, outcome, recorded] of [
