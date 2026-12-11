@@ -64,7 +64,10 @@ async function supportReportFromBundle(entryPath: string): Promise<string> {
     on: () => () => {},
     addHook: () => () => {},
     handle: (contract: { name: string }, handler: unknown) => handlers.push([contract, handler]),
-    registerSettings: () => ({ subscribe: () => () => {} }),
+    registerSettings: () => ({
+      read: async () => ({ status: "loading" }),
+      subscribe: () => () => {},
+    }),
   });
   try {
     const registration = handlers.find(
@@ -163,7 +166,7 @@ describe("plugin server bundle", () => {
         if (typeof module.default !== "function") throw new Error("Missing server contribution");
         const handlers: Array<[{ name: string }, unknown]> = [];
         const settings: unknown[] = [];
-        const hooks: unknown[] = [];
+        const hooks: unknown[][] = [];
         const cleanup = module.default({
           on: () => () => {},
           addHook: (...args: unknown[]) => {
@@ -228,6 +231,7 @@ describe("plugin server bundle", () => {
         expect(settings).toEqual([
           expect.objectContaining({ id: "composer-pills", scope: "host", version: 1 }),
           expect.objectContaining({ id: "provider-launch", scope: "host", version: 1 }),
+          expect.objectContaining({ id: "subagent-controls", scope: "host", version: 1 }),
         ]);
         const supportRegistration = handlers.find(
           (entry) =>
@@ -242,17 +246,19 @@ describe("plugin server bundle", () => {
         ) as { version: string };
         const supportReport = await supportRegistration?.[1]({ force: true });
         expect(supportReport?.report).toContain(`paseo_omp.version: ${packageManifest.version}`);
-        expect(hooks.map((entry) => (entry as [string])[0])).toEqual([
+        // Registration order: the subagent strip's four hooks, Hub cleanup, then the session limit.
+        expect(hooks.map(([name]) => name)).toEqual([
+          "agent.open.before",
+          "agent.turn.before",
+          "agent.turn.after",
+          "agent.close.after",
           "agent.close.after",
           "agent.open.before",
         ]);
-        const [, hook] = hooks[1] as [
-          string,
-          (
-            event: { request: { agentId: string; provider: string; purpose: string } },
-            context: unknown,
-          ) => Promise<unknown>,
-        ];
+        const hook = hooks.at(-1)?.[1] as (
+          event: { request: { agentId: string; provider: string; purpose: string } },
+          context: unknown,
+        ) => Promise<unknown>;
         const context = { paseo: { config: { get: async () => ({ config: { providers: {} } }) } } };
         // Neither a history open nor a non-OMP agent counts sessions or changes the request.
         await expect(

@@ -48,11 +48,7 @@ import { resolveGetOmpProviderHealth } from "./server/provider-diagnostics";
 import { resolveListOmpQuotas } from "./server/quota";
 import { ompRuleNoticeRow } from "./server/rule-notices";
 import { OmpPublicError } from "./server/security";
-import {
-  OmpSubagentControlRegistry,
-  resolveCancelOmpSubagent,
-  resolveSteerOmpSubagent,
-} from "./server/subagents";
+import { registerOmpSubagents } from "./server/subagents";
 import { resolveGetOmpSupportReport } from "./server/support-diagnostics";
 import { registerOmpTurnRows } from "./server/turn-rows";
 import { composerPillSettings } from "./shared/composer-pill-settings";
@@ -109,7 +105,6 @@ import { getOmpProviderHealth } from "./shared/provider-diagnostics";
 import { getOmpImage } from "./shared/provider-image";
 import { DEFAULT_MAX_SESSIONS, providerLaunchSettings } from "./shared/provider-launch-settings";
 import { listOmpQuotas } from "./shared/quota";
-import { cancelOmpSubagent, steerOmpSubagent } from "./shared/subagents";
 import { getOmpSupportReport } from "./shared/support-diagnostics";
 
 function scoped<T extends { store?: OmpStore }, R>(handler: (input: T) => R) {
@@ -124,7 +119,7 @@ export default function contribute(server: PluginServerContext) {
     if (current.status === "ready") return current.values.inheritEnv;
     throw new OmpPublicError("OMP host launch settings are unavailable");
   };
-  const subagentControlRegistry = new OmpSubagentControlRegistry();
+
   const protocolViolations = new OmpProtocolViolationCollector();
   const operationalFailures = new OmpOperationalFailureCollector();
   const accounts = new OmpAccounts(resolveHostInheritEnv);
@@ -258,12 +253,7 @@ export default function contribute(server: PluginServerContext) {
     getOmpSupportReport,
     scoped((input) => resolveGetOmpSupportReport(input, protocolViolations, operationalFailures)),
   );
-  server.handle(cancelOmpSubagent, (input) =>
-    resolveCancelOmpSubagent(input, subagentControlRegistry),
-  );
-  server.handle(steerOmpSubagent, (input) =>
-    resolveSteerOmpSubagent(input, subagentControlRegistry),
-  );
+  const removeSubagents = registerOmpSubagents(server);
   const removeTurnRows = registerOmpTurnRows(server, [ompRuleNoticeRow]);
   const removeHubCleanup = registerOmpHubCleanup(server, operationalFailures.report);
   const removeSessionLimitHook = server.addHook(
@@ -275,13 +265,13 @@ export default function contribute(server: PluginServerContext) {
       await assertOmpSessionCapacity(request, context, maxSessions);
     },
   );
-  return () => {
+  return async () => {
     accounts.stop();
     removeAccountsListener();
     mcps.stop();
-    subagentControlRegistry.clear();
     removeTurnRows();
     removeHubCleanup();
     removeSessionLimitHook();
+    await removeSubagents();
   };
 }

@@ -1,18 +1,242 @@
+import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { cancelOmpSubagent, steerOmpSubagent } from "../shared/subagents";
-import { OmpRpcRequestRejectedError } from "./provider/omp-rpc-transport";
-import { isOmpPublicError, OmpPublicError } from "./security";
+import type {
+  PluginHookContext,
+  PluginServerContext,
+  PluginSettingsState,
+} from "@getpaseo/plugin/server";
+import { z } from "zod";
+import {
+  cancelOmpSubagent,
+  MAX_OMP_SUBAGENT_STRIP_ENTRIES,
+  OMP_SUBAGENT_DESCRIPTION_MAX_LENGTH,
+  OMP_SUBAGENT_STRIP_KIND,
+  type OmpSubagentControls,
+  type OmpSubagentStrip,
+  steerOmpSubagent,
+  subagentControlSettings,
+} from "../shared/subagents";
+import { isOmpProviderId } from "./omp-providers";
+import { type OmpProxyCommand, OmpProxyTimeoutError, OmpRpcControlServer } from "./omp-rpc-control";
+import { installOmpRpcProxy, type OmpRpcProxyFiles, ompRpcProxyFiles } from "./omp-rpc-proxy";
+import { paseoHomeDir } from "./paths";
+import { OmpPublicError } from "./security";
 
-/** Subagent controls of one live OMP session; history-only sessions never register. */
-export interface OmpSubagentControls {
-  /** Resolves `false` when the subagent is no longer running. */
-  cancelSubagent(handle: string): Promise<boolean>;
-  steerSubagent(handle: string, message: string): Promise<void>;
+type Paseo = PluginHookContext["paseo"];
+type Strip = OmpSubagentStrip["subagents"];
+
+const MAX_ANCHORS = 64;
+const ROSTER_REFRESH_DELAY_MS = 300;
+
+/** Paseo's native `omp` maps OMP's `task` tool to a `sub_agent` card; nothing else. */
+const TaskCallSchema = z.object({
+  type: z.literal("tool_call"),
+  name: z.literal("task"),
+  callId: z.string().min(1).max(256),
+  status: z.string(),
+  detail: z.object({
+    type: z.literal("sub_agent"),
+    subAgentType: z.string().optional(),
+    description: z.string().optional(),
+  }),
+});
+const TimelineEventSchema = z.object({
+  event: z.object({ type: z.literal("timeline"), item: z.unknown() }),
+});
+
+/** OMP's `get_subagents` answer, reduced to what a strip shows. */
+const RosterSchema = z.object({
+  subagents: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(256),
+        agent: z.string().min(1),
+        description: z.string().optional(),
+        status: z.string(),
+        parentToolCallId: z.string().optional(),
+      }),
+    )
+    .max(1_024),
+});
+type RosterEntry = z.infer<typeof RosterSchema>["subagents"][number];
+
+interface Anchor {
+  agent: string;
+  description: string | null;
+  since: number;
+  running: boolean;
 }
 
-export class OmpSubagentNotRunningError extends OmpPublicError {
-  constructor() {
-    super("This subagent is no longer running");
+interface AgentStrips {
+  anchors: Map<string, Anchor>;
+  live: RosterEntry[];
+  firstSeen: Map<string, number>;
+  published: Map<string, string>;
+  append: Promise<void>;
+  unsubscribe?: () => void;
+  refresh?: ReturnType<typeof setTimeout>;
+}
+
+export interface OmpSubagentChannel {
+  controls(agentId: string): OmpSubagentControls;
+  request(agentId: string, command: OmpProxyCommand): Promise<unknown> | undefined;
+}
+
+const text = (value: string | undefined, limit: number) => {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed.slice(0, limit) : null;
+};
+
+/**
+ * Publishes one plugin row per `task` call of an OMP agent's turn, listing its running subagents.
+ * The calls come from Paseo's own timeline; when the plugin's proxy runs the agent's OMP process,
+ * OMP's roster adds every subagent of the call with the handle that steers or stops it.
+ */
+export class OmpSubagentStrips {
+  private readonly agents = new Map<string, AgentStrips>();
+
+  constructor(
+    private readonly paseo: () => Paseo | undefined,
+    private readonly channel: OmpSubagentChannel,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  async observe(agentId: string): Promise<void> {
+    const paseo = this.paseo();
+    if (!paseo || this.agents.has(agentId)) return;
+    const state: AgentStrips = {
+      anchors: new Map(),
+      live: [],
+      firstSeen: new Map(),
+      published: new Map(),
+      append: Promise.resolve(),
+    };
+    this.agents.set(agentId, state);
+    const subscription = paseo.agents
+      .ref(agentId)
+      .timeline.subscribe((event) => this.timelineEvent(agentId, event));
+    state.unsubscribe = subscription;
+    await subscription.ready.catch(() => this.forget(agentId));
+  }
+
+  /** The turn ended: rows empty out and the agent is no longer watched. */
+  finish(agentId: string): void {
+    const state = this.agents.get(agentId);
+    if (!state) return;
+    for (const anchor of state.anchors.values()) anchor.running = false;
+    state.live = [];
+    this.publish(agentId, state);
+    this.forget(agentId);
+  }
+
+  /** OMP reported subagent activity, or the agent's proxy connected. */
+  rosterChanged(agentId: string): void {
+    const state = this.agents.get(agentId);
+    if (!state || state.refresh) return;
+    state.refresh = setTimeout(() => {
+      state.refresh = undefined;
+      void this.refreshRoster(agentId, state);
+    }, ROSTER_REFRESH_DELAY_MS);
+  }
+
+  clear(): void {
+    for (const agentId of [...this.agents.keys()]) this.forget(agentId);
+  }
+
+  private forget(agentId: string): void {
+    const state = this.agents.get(agentId);
+    if (!state) return;
+    this.agents.delete(agentId);
+    clearTimeout(state.refresh);
+    state.unsubscribe?.();
+  }
+
+  private timelineEvent(agentId: string, event: unknown): void {
+    const state = this.agents.get(agentId);
+    const timeline = TimelineEventSchema.safeParse(event);
+    if (!state || !timeline.success) return;
+    const call = TaskCallSchema.safeParse(timeline.data.event.item);
+    if (!call.success) return;
+    const { callId, status, detail } = call.data;
+    const anchor = state.anchors.get(callId);
+    if (!anchor && state.anchors.size >= MAX_ANCHORS) return;
+    state.anchors.set(callId, {
+      agent: text(detail.subAgentType, 256) ?? "task",
+      description: text(detail.description, OMP_SUBAGENT_DESCRIPTION_MAX_LENGTH),
+      since: anchor?.since ?? this.now(),
+      running: status === "running",
+    });
+    this.publish(agentId, state);
+    this.rosterChanged(agentId);
+  }
+
+  private async refreshRoster(agentId: string, state: AgentStrips): Promise<void> {
+    const reply = await this.channel
+      .request(agentId, { type: "get_subagents" })
+      ?.catch(() => undefined);
+    const roster = RosterSchema.safeParse(reply);
+    if (this.agents.get(agentId) !== state || !roster.success) return;
+    state.live = roster.data.subagents.filter(
+      (entry) => entry.status === "running" || entry.status === "pending",
+    );
+    for (const entry of state.live) {
+      if (!state.firstSeen.has(entry.id)) state.firstSeen.set(entry.id, this.now());
+    }
+    this.publish(agentId, state);
+  }
+
+  private rows(state: AgentStrips, callId: string, anchor: Anchor): Strip {
+    const children = state.live.filter((entry) => entry.parentToolCallId === callId);
+    if (children.length > 0) {
+      return children.slice(0, MAX_OMP_SUBAGENT_STRIP_ENTRIES).map((entry) => ({
+        id: entry.id,
+        handle: entry.id,
+        agent: text(entry.agent, 256) ?? "subagent",
+        description: text(entry.description, OMP_SUBAGENT_DESCRIPTION_MAX_LENGTH),
+        runningSince: state.firstSeen.get(entry.id) ?? anchor.since,
+      }));
+    }
+    if (!anchor.running) return [];
+    return [
+      {
+        id: `task:${callId}`,
+        handle: null,
+        agent: anchor.agent,
+        description: anchor.description,
+        runningSince: anchor.since,
+      },
+    ];
+  }
+
+  private publish(agentId: string, state: AgentStrips): void {
+    const paseo = this.paseo();
+    if (!paseo) return;
+    const controls = this.channel.controls(agentId);
+    for (const [callId, anchor] of state.anchors) {
+      const id = `omp:subagents:${callId}`;
+      const data: OmpSubagentStrip = { controls, subagents: this.rows(state, callId, anchor) };
+      const payload = JSON.stringify(data);
+      const previous = state.published.get(id);
+      if (previous === payload || (previous === undefined && data.subagents.length === 0)) continue;
+      state.published.set(id, payload);
+      state.append = state.append
+        .then(() =>
+          paseo.agents
+            .ref(agentId)
+            .timeline.append({
+              type: "plugin",
+              id,
+              kind: OMP_SUBAGENT_STRIP_KIND,
+              version: 1,
+              data,
+            })
+            .then(() => undefined),
+        )
+        .catch((error: unknown) => {
+          console.error("paseo-omp: could not update a subagent strip", error);
+        });
+    }
   }
 }
 
@@ -29,69 +253,143 @@ const OPERATION_TIMEOUTS: Record<SubagentOperation, string> = {
   steer: "OMP did not confirm delivery in time. The subagent may still receive the message",
 };
 
-/**
- * Routes subagent controls to the OMP session that owns a Paseo agent. Keys are the agent ID the
- * plugin's own `agent.session_open` hook injects, so a request can only reach that agent's
- * runtime, and OMP then resolves the subagent only within that runtime's roster.
- */
-export class OmpSubagentControlRegistry {
-  private readonly agents = new Map<string, { controls: OmpSubagentControls }>();
-
-  /** A newer session for the same agent replaces the older one; its removal is then a no-op. */
-  register(agentId: string, controls: OmpSubagentControls): () => void {
-    const entry = { controls };
-    this.agents.set(agentId, entry);
-    return () => {
-      if (this.agents.get(agentId) === entry) this.agents.delete(agentId);
-    };
-  }
-
-  get(agentId: string): OmpSubagentControls | undefined {
-    return this.agents.get(agentId)?.controls;
-  }
-
-  clear(): void {
-    this.agents.clear();
-  }
-}
-
-async function withPublicFailure<T>(operation: SubagentOperation, run: () => Promise<T>) {
+async function sendToOmp(
+  channel: OmpSubagentChannel,
+  agentId: string,
+  operation: SubagentOperation,
+  command: OmpProxyCommand,
+): Promise<unknown> {
+  const reply = channel.request(agentId, command);
+  if (!reply) throw new OmpPublicError("Subagent controls are not attached to this agent");
   try {
-    return await run();
+    return await reply;
   } catch (error) {
-    if (isOmpPublicError(error)) throw error;
-    if (error instanceof OmpRpcRequestRejectedError && error.code === "unsupported_command") {
-      throw new OmpPublicError("Update OMP to 18.4.9 or newer to control subagents from Paseo");
-    }
-    if (error instanceof Error && error.message === "OMP RPC request timed out") {
+    if (error instanceof OmpProxyTimeoutError)
       throw new OmpPublicError(OPERATION_TIMEOUTS[operation]);
-    }
-    // Native OMP error text is never forwarded; it can echo arbitrary subagent output.
+    // OMP's own error text is never forwarded; it can echo arbitrary subagent output.
     throw new OmpPublicError(OPERATION_FAILURES[operation]);
   }
 }
 
-function controlsFor(registry: OmpSubagentControlRegistry, agentId: string): OmpSubagentControls {
-  const controls = registry.get(agentId);
-  if (!controls) throw new OmpPublicError("This agent has no running OMP Plugin session");
-  return controls;
-}
-
 export async function resolveCancelOmpSubagent(
   input: RpcInput<typeof cancelOmpSubagent>,
-  registry: OmpSubagentControlRegistry,
+  channel: OmpSubagentChannel,
 ): Promise<RpcOutput<typeof cancelOmpSubagent>> {
-  const controls = controlsFor(registry, input.agentId);
-  return {
-    cancelled: await withPublicFailure("cancel", () => controls.cancelSubagent(input.subagentId)),
-  };
+  const reply = await sendToOmp(channel, input.agentId, "cancel", {
+    type: "cancel_subagent",
+    subagentId: input.subagentId,
+  });
+  const result = z.object({ cancelled: z.boolean() }).safeParse(reply);
+  if (!result.success) throw new OmpPublicError(OPERATION_FAILURES.cancel);
+  return { cancelled: result.data.cancelled };
 }
 
 export async function resolveSteerOmpSubagent(
   input: RpcInput<typeof steerOmpSubagent>,
-  registry: OmpSubagentControlRegistry,
+  channel: OmpSubagentChannel,
 ): Promise<RpcOutput<typeof steerOmpSubagent>> {
-  const controls = controlsFor(registry, input.agentId);
-  await withPublicFailure("steer", () => controls.steerSubagent(input.subagentId, input.message));
+  await sendToOmp(channel, input.agentId, "steer", {
+    type: "steer_subagent",
+    subagentId: input.subagentId,
+    message: input.message,
+  });
   return { accepted: true };
+}
+
+export interface OmpSubagentOptions {
+  files?: OmpRpcProxyFiles;
+  platform?: NodeJS.Platform;
+  nodePath?: string;
+}
+
+/**
+ * Subagent strips for every OMP agent, and, when the host turns subagent controls on, a launch
+ * wrap that runs each OMP agent's RPC process behind the plugin's proxy so the strip can steer
+ * and stop subagents. The wrap is skipped, with the reason on the strip, when another plugin
+ * already wraps the open or the host runs Windows.
+ */
+export function registerOmpSubagents(
+  server: Pick<PluginServerContext, "addHook" | "handle" | "registerSettings">,
+  options: OmpSubagentOptions = {},
+): () => Promise<void> {
+  const files =
+    options.files ??
+    ompRpcProxyFiles(join(paseoHomeDir(), "plugin-data", "paseo-omp", "subagent-control"));
+  const platform = options.platform ?? process.platform;
+  const settings = server.registerSettings(subagentControlSettings);
+  let enabled = false;
+  let paseo: Paseo | undefined;
+  /** Why the latest open of an agent ran without the proxy, when it was not the setting. */
+  const skipped = new Map<string, OmpSubagentControls>();
+  const control = new OmpRpcControlServer(files.endpoint, {
+    attached: (agentId) => strips.rosterChanged(agentId),
+    changed: (agentId) => strips.rosterChanged(agentId),
+  });
+  const channel: OmpSubagentChannel = {
+    controls: (agentId) =>
+      control.isAttached(agentId)
+        ? "attached"
+        : (skipped.get(agentId) ?? (enabled ? "reload" : "off")),
+    request: (agentId, command) => control.request(agentId, command),
+  };
+  const strips = new OmpSubagentStrips(() => paseo, channel);
+  /** Installs the proxy and opens the channel the first time the host turns controls on. */
+  let ready: Promise<boolean> | undefined;
+  const start = () =>
+    (ready ??=
+      platform === "win32"
+        ? Promise.resolve(false)
+        : installOmpRpcProxy(files, options.nodePath)
+            .then(() => control.start())
+            .then(() => true)
+            .catch((error: unknown) => {
+              console.error("paseo-omp: subagent controls are unavailable", error);
+              return false;
+            }));
+  const apply = (state: PluginSettingsState<typeof subagentControlSettings.schema>) => {
+    enabled = state.status === "ready" && state.values.enabled;
+    if (enabled) void start();
+  };
+  const readSettings = settings.read().then(apply);
+  const removeSettingsListener = settings.subscribe(apply);
+  const wrap = ["/bin/sh", files.launcher] as const;
+
+  const removers = [
+    removeSettingsListener,
+    server.addHook("agent.open.before", async ({ request }, context) => {
+      paseo = context.paseo;
+      if (request.purpose !== "interactive") return;
+      if (!(await isOmpProviderId(context.paseo, request.provider))) return;
+      await readSettings;
+      skipped.delete(request.agentId);
+      if (!enabled) return;
+      if (platform === "win32") {
+        skipped.set(request.agentId, "unsupported");
+        return;
+      }
+      if (request.wrap && !isDeepStrictEqual(request.wrap, wrap)) {
+        skipped.set(request.agentId, "wrapped");
+        return;
+      }
+      if (!(await start())) return;
+      return { ...request, wrap };
+    }),
+    server.addHook("agent.turn.before", async ({ agent }, context) => {
+      paseo = context.paseo;
+      if (await isOmpProviderId(context.paseo, agent.provider)) await strips.observe(agent.id);
+    }),
+    server.addHook("agent.turn.after", async ({ agent }) => strips.finish(agent.id)),
+    server.addHook("agent.close.after", async ({ agent }) => {
+      strips.finish(agent.id);
+      skipped.delete(agent.id);
+    }),
+  ];
+  server.handle(cancelOmpSubagent, (input) => resolveCancelOmpSubagent(input, channel));
+  server.handle(steerOmpSubagent, (input) => resolveSteerOmpSubagent(input, channel));
+  return async () => {
+    for (const remove of removers) remove();
+    strips.clear();
+    skipped.clear();
+    if (ready && (await ready)) await control.stop();
+  };
 }

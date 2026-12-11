@@ -988,7 +988,7 @@ describe.skipIf(ON_WINDOWS)("auth broker", () => {
   test("a host inheritEnv change applies on the next list instead of the cached one", async () => {
     await install();
     let inheritEnv: string[] = [];
-    const listeners: Array<() => void> = [];
+    const listeners: Array<(state: unknown) => void> = [];
     const handlers = new Map<string, (input: unknown) => unknown>();
     const cleanup = contribute({
       handle(contract: { name: string }, handler: (input: unknown) => unknown) {
@@ -998,7 +998,7 @@ describe.skipIf(ON_WINDOWS)("auth broker", () => {
       addHook: () => () => {},
       registerSettings: () => ({
         read: async () => ({ status: "ready", revision: 1, values: { inheritEnv } }),
-        subscribe(listener: () => void) {
+        subscribe(listener: (state: unknown) => void) {
           listeners.push(listener);
           return () => {};
         },
@@ -1009,7 +1009,8 @@ describe.skipIf(ON_WINDOWS)("auth broker", () => {
       expect(await list({ refresh: false })).toMatchObject({ error: null });
 
       inheritEnv = ["PATH"];
-      for (const listener of listeners) listener();
+      for (const listener of listeners)
+        listener({ status: "ready", revision: 2, values: { inheritEnv } });
 
       expect(await list({ refresh: false })).toMatchObject({
         error: expect.stringContaining("OMP inherited environment contains a forbidden variable"),

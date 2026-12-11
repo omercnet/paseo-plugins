@@ -215,7 +215,10 @@ test("registered RPC handlers carry store selection across asynchronous resolver
     },
     on: () => () => {},
     addHook: () => () => {},
-    registerSettings: () => ({ subscribe: () => () => {} }),
+    registerSettings: () => ({
+      read: async () => ({ status: "loading" }),
+      subscribe: () => () => {},
+    }),
   } as unknown as PluginServerContext);
   expect(typeof cleanup).toBe("function");
   try {

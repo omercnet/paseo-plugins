@@ -21,6 +21,8 @@ The built-in `omp` provider only sends prompt, steer, abort, compact, handoff, b
 
 Our own `omp-plugin` provider could implement these, but it is planned for deprecation.
 
+Subagent steer and stop (`steer_subagent`, `cancel_subagent`) are the one exception, behind an opt-in host setting. The plugin returns an `agent.open.before` launch wrap that runs OMP's RPC mode behind a small proxy on the JSONL pipe: it forwards every line, writes `get_subagents`, `cancel_subagent` and `steer_subagent` with `paseo-omp-proxy:` request ids between whole lines (Paseo's own ids are `req_<n>`), and drops only the answers to those ids. It reaches the plugin server over a Unix socket in a fresh 0700 temp directory, after sending a random token read from a 0600 file in the plugin's data directory. The limits come from Paseo: one wrap per open, so an agent whose launch another plugin wraps keeps a read-only strip (and a plugin that adds a different wrap after this one fails the open); the launcher is a POSIX shell script, so Windows is unsupported; a running agent picks the setting up only when it next opens. Paseo 0.20.3 checked: `omp` declares `supportsLaunchWrap`, derived `omp-<profile>` providers inherit it, and `agent-manager.js` reruns the hook on every create, resume and refresh. The other commands above could use the same route, but each needs its own UI and its own reason to accept those limits.
+
 ## Gap 2: rich tool results reduced to text
 
 The built-in provider keeps only the text of most tool results, so structured details never reach the client. Since Paseo 0.20.0 (getpaseo/paseo#12058, closing #3244) it does show image blocks from any OMP tool result, `eval` included, live and after history replay.

@@ -8,6 +8,7 @@ import {
   ProviderInputSchema,
   requireProviderCapabilities,
 } from "@getpaseo/plugin/server/provider";
+import type { OmpBrowserAuthorizationRegistry } from "../mcp-browser";
 import type {
   OmpOperationalFailure,
   OmpOperationalFailureReporter,
@@ -20,7 +21,6 @@ import {
   OmpPublicError,
   utf8Bytes,
 } from "../security";
-import type { OmpSubagentControlRegistry } from "../subagents";
 import { discoverOmpCatalog } from "./catalog";
 import { hasOmpProviderSettings, normalizeOmpCatalogOptions } from "./config-normalization";
 import type { OmpMcpConnector } from "./host-tools";
@@ -743,12 +743,12 @@ export function createOmpConnection(
   mcpConnector?: OmpMcpConnector,
   mcpInitializationTimeoutMs?: number,
   replayTimeoutMs?: number,
+  browserAuthorizationRegistry?: OmpBrowserAuthorizationRegistry,
   reportDiagnostic: (diagnostic: OmpConnectionDiagnostic) => void = (diagnostic) =>
     console.error("OMP provider failure", diagnostic),
   reportOperationalFailure: OmpOperationalFailureReporter = () => {},
   resolveHostInheritEnv?: () => Promise<readonly string[]>,
   sessionLimit = new OmpSessionLimit(),
-  subagentControlRegistry?: OmpSubagentControlRegistry,
 ): ProviderConnection {
   const errorDetails = (error: unknown, fallback: string): { message: string } => {
     if (isOmpPublicError(error)) return { message: error.message };
@@ -782,7 +782,7 @@ export function createOmpConnection(
       token: symbol;
       session: OmpOpenedSession;
       nativeSessionId?: string;
-      removeSubagentControls?: () => void;
+      removeBrowserAuthorization?: () => void;
     }
   >();
   const opening = new Map<
@@ -817,7 +817,7 @@ export function createOmpConnection(
     const slot = sessions.get(sessionId);
     if (slot?.token !== token) return false;
     sessions.delete(sessionId);
-    slot.removeSubagentControls?.();
+    slot.removeBrowserAuthorization?.();
     return true;
   };
 
@@ -1084,16 +1084,25 @@ export function createOmpConnection(
             return;
           }
           const agentId = input.config.env.PASEO_AGENT_ID?.trim() || input.sessionId;
-          // A history session has no runtime, so it has no subagents to control.
-          const removeSubagentControls =
-            session instanceof OmpProviderSession
-              ? subagentControlRegistry?.register(agentId, session)
-              : undefined;
+          // A history session has no live Paseo browser tools to authorize.
+          const browserAuthorization = historyOnly
+            ? undefined
+            : browserAuthorizationRegistry?.register(
+                agentId,
+                session.openPaseoBrowser.bind(session),
+              );
+          session.setBrowserAuthorizationIssuer(browserAuthorization?.issue ?? null);
+          const removeBrowserAuthorization = browserAuthorization
+            ? () => {
+                session?.setBrowserAuthorizationIssuer(null);
+                browserAuthorization.remove();
+              }
+            : undefined;
           sessions.set(input.sessionId, {
             token,
             session,
             nativeSessionId,
-            ...(removeSubagentControls ? { removeSubagentControls } : {}),
+            ...(removeBrowserAuthorization ? { removeBrowserAuthorization } : {}),
           });
           await session.publishOpened(input.requestId);
           if (
@@ -1245,7 +1254,7 @@ export function createOmpConnection(
     shutdown.abort(shutdownReason);
     for (const { controller } of opening.values()) controller.abort(shutdownReason);
     for (const { session } of sessions.values()) session.beginConnectionShutdown();
-    for (const slot of sessions.values()) slot.removeSubagentControls?.();
+    for (const slot of sessions.values()) slot.removeBrowserAuthorization?.();
     const failures: unknown[] = [];
     const operationBatch = [...activeOperations];
     const operationResults = await Promise.allSettled(operationBatch);

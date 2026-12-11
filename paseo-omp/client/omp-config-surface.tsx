@@ -90,6 +90,7 @@ import {
   summarizeRpcUiSupport,
 } from "./provider-diagnostics-state";
 import { ProviderLaunchSettingsSection } from "./provider-launch-settings";
+import { SubagentControlSettingsSection } from "./subagent-control-settings";
 import {
   refreshSupportReport,
   type SupportReportCopyState,
@@ -1290,6 +1291,7 @@ function OmpConfigContent({
       {view === "overview" ? (
         <>
           <ProviderLaunchSettingsSection theme={theme} />
+          <SubagentControlSettingsSection theme={theme} />
           {configQuery.isLoading ? (
             <Text style={styles.muted}>Loading the native configuration…</Text>
           ) : configQuery.error ? (
