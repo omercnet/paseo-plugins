@@ -242,15 +242,17 @@ describe("plugin server bundle", () => {
         ) as { version: string };
         const supportReport = await supportRegistration?.[1]({ force: true });
         expect(supportReport?.report).toContain(`paseo_omp.version: ${packageManifest.version}`);
-        expect(hooks).toHaveLength(1);
-        const [hookName, hook] = hooks[0] as [
+        expect(hooks.map((entry) => (entry as [string])[0])).toEqual([
+          "agent.close.after",
+          "agent.open.before",
+        ]);
+        const [, hook] = hooks[1] as [
           string,
           (
             event: { request: { agentId: string; provider: string; purpose: string } },
             context: unknown,
           ) => Promise<unknown>,
         ];
-        expect(hookName).toBe("agent.open.before");
         const context = { paseo: { config: { get: async () => ({ config: { providers: {} } }) } } };
         // Neither a history open nor a non-OMP agent counts sessions or changes the request.
         await expect(

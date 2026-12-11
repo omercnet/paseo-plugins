@@ -1,6 +1,7 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { resolveGeneratedImages } from "./server/generated-images";
 import { resolveListHubProcesses, resolveTailHubLog } from "./server/hub";
+import { registerOmpHubCleanup } from "./server/hub-cleanup";
 import { ompImageCache, resolveGetOmpImage } from "./server/image-cache";
 import {
   OmpBrowserAuthorizationRegistry,
@@ -273,6 +274,7 @@ export default function contribute(server: PluginServerContext) {
     resolveSteerOmpSubagent(input, subagentControlRegistry),
   );
   const removeTurnRows = registerOmpTurnRows(server, [ompRuleNoticeRow]);
+  const removeHubCleanup = registerOmpHubCleanup(server, operationalFailures.report);
   const removeSessionLimitHook = server.addHook(
     "agent.open.before",
     async ({ request }, context) => {
@@ -289,6 +291,7 @@ export default function contribute(server: PluginServerContext) {
     mcps.stop();
     subagentControlRegistry.clear();
     removeTurnRows();
+    removeHubCleanup();
     removeSessionLimitHook();
   };
 }
