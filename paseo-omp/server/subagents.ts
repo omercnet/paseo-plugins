@@ -73,6 +73,8 @@ interface AgentStrips {
   live: RosterEntry[];
   firstSeen: Map<string, number>;
   published: Map<string, string>;
+  /** Counts roster requests, so only the latest one's answer lands. */
+  rosterRequests: number;
   append: Promise<void>;
   unsubscribe?: () => void;
   refresh?: ReturnType<typeof setTimeout>;
@@ -110,6 +112,7 @@ export class OmpSubagentStrips {
       live: [],
       firstSeen: new Map(),
       published: new Map(),
+      rosterRequests: 0,
       append: Promise.resolve(),
     };
     this.agents.set(agentId, state);
@@ -117,7 +120,10 @@ export class OmpSubagentStrips {
       .ref(agentId)
       .timeline.subscribe((event) => this.timelineEvent(agentId, event));
     state.unsubscribe = subscription;
-    await subscription.ready.catch(() => this.forget(agentId));
+    // A rejection that lands after the turn ended must leave a newer turn's watch alone.
+    await subscription.ready.catch(() => {
+      if (this.agents.get(agentId) === state) this.forget(agentId);
+    });
   }
 
   /** The turn ended: rows empty out and the agent is no longer watched. */
@@ -172,11 +178,13 @@ export class OmpSubagentStrips {
   }
 
   private async refreshRoster(agentId: string, state: AgentStrips): Promise<void> {
+    const request = ++state.rosterRequests;
     const reply = await this.channel
       .request(agentId, { type: "get_subagents" })
       ?.catch(() => undefined);
     const roster = RosterSchema.safeParse(reply);
-    if (this.agents.get(agentId) !== state || !roster.success) return;
+    if (this.agents.get(agentId) !== state || request !== state.rosterRequests || !roster.success)
+      return;
     state.live = roster.data.subagents.filter(
       (entry) => entry.status === "running" || entry.status === "pending",
     );
