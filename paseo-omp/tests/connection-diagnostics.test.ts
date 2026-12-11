@@ -29,7 +29,6 @@ async function failedOpen(
     undefined,
     undefined,
     undefined,
-    undefined,
     reportDiagnostic,
   );
   const events: ProviderEvent[] = [];

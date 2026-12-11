@@ -8,7 +8,6 @@ import {
   ProviderInputSchema,
   requireProviderCapabilities,
 } from "@getpaseo/plugin/server/provider";
-import type { OmpBrowserAuthorizationRegistry } from "../mcp-browser";
 import type {
   OmpOperationalFailure,
   OmpOperationalFailureReporter,
@@ -744,7 +743,6 @@ export function createOmpConnection(
   mcpConnector?: OmpMcpConnector,
   mcpInitializationTimeoutMs?: number,
   replayTimeoutMs?: number,
-  browserAuthorizationRegistry?: OmpBrowserAuthorizationRegistry,
   reportDiagnostic: (diagnostic: OmpConnectionDiagnostic) => void = (diagnostic) =>
     console.error("OMP provider failure", diagnostic),
   reportOperationalFailure: OmpOperationalFailureReporter = () => {},
@@ -784,7 +782,6 @@ export function createOmpConnection(
       token: symbol;
       session: OmpOpenedSession;
       nativeSessionId?: string;
-      removeBrowserAuthorization?: () => void;
       removeSubagentControls?: () => void;
     }
   >();
@@ -820,7 +817,6 @@ export function createOmpConnection(
     const slot = sessions.get(sessionId);
     if (slot?.token !== token) return false;
     sessions.delete(sessionId);
-    slot.removeBrowserAuthorization?.();
     slot.removeSubagentControls?.();
     return true;
   };
@@ -1088,20 +1084,6 @@ export function createOmpConnection(
             return;
           }
           const agentId = input.config.env.PASEO_AGENT_ID?.trim() || input.sessionId;
-          // A history session has no live Paseo browser tools to authorize.
-          const browserAuthorization = historyOnly
-            ? undefined
-            : browserAuthorizationRegistry?.register(
-                agentId,
-                session.openPaseoBrowser.bind(session),
-              );
-          session.setBrowserAuthorizationIssuer(browserAuthorization?.issue ?? null);
-          const removeBrowserAuthorization = browserAuthorization
-            ? () => {
-                session?.setBrowserAuthorizationIssuer(null);
-                browserAuthorization.remove();
-              }
-            : undefined;
           // A history session has no runtime, so it has no subagents to control.
           const removeSubagentControls =
             session instanceof OmpProviderSession
@@ -1111,7 +1093,6 @@ export function createOmpConnection(
             token,
             session,
             nativeSessionId,
-            ...(removeBrowserAuthorization ? { removeBrowserAuthorization } : {}),
             ...(removeSubagentControls ? { removeSubagentControls } : {}),
           });
           await session.publishOpened(input.requestId);
@@ -1264,10 +1245,7 @@ export function createOmpConnection(
     shutdown.abort(shutdownReason);
     for (const { controller } of opening.values()) controller.abort(shutdownReason);
     for (const { session } of sessions.values()) session.beginConnectionShutdown();
-    for (const slot of sessions.values()) {
-      slot.removeBrowserAuthorization?.();
-      slot.removeSubagentControls?.();
-    }
+    for (const slot of sessions.values()) slot.removeSubagentControls?.();
     const failures: unknown[] = [];
     const operationBatch = [...activeOperations];
     const operationResults = await Promise.allSettled(operationBatch);

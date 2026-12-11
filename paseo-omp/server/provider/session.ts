@@ -108,8 +108,6 @@ type Emit = (event: ProviderEvent) => void;
 /** The surface a connection drives for every opened session, live or history-only. */
 export interface OmpOpenedSession {
   readonly persistenceSessionId: string | undefined;
-  openPaseoBrowser(url: string): Promise<void>;
-  setBrowserAuthorizationIssuer(issue: ((url: string) => string | undefined) | null): void;
   publishOpened(requestId: string): Promise<void>;
   prompt(input: SessionPromptInput): Promise<void>;
   permission(input: SessionPermissionInput): Promise<void>;
@@ -463,13 +461,6 @@ export class OmpProviderSession implements OmpOpenedSession, OmpSubagentControls
   }
   get persistenceSessionId(): string | undefined {
     return this.persistSession ? this.nativeSessionId : undefined;
-  }
-  async openPaseoBrowser(url: string): Promise<void> {
-    if (this.closed) throw new OmpPublicError("The OMP session is closed");
-    await this.hostTools.openPaseoBrowser(url);
-  }
-  setBrowserAuthorizationIssuer(issue: ((url: string) => string | undefined) | null): void {
-    this.projector.setBrowserAuthorizationIssuer(issue);
   }
 
   async cancelSubagent(handle: string): Promise<boolean> {

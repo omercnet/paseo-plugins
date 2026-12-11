@@ -10,7 +10,6 @@ import type {
   ProviderSessionConfig,
 } from "@getpaseo/plugin/server/provider";
 import { expect } from "vitest";
-import type { OmpBrowserAuthorizationRegistry } from "../../server/mcp-browser";
 import type { OmpOperationalFailureReporter } from "../../server/operational-failure-diagnostics";
 import { ompModelId } from "../../server/provider/catalog";
 import type { OmpRuntime, OmpRuntimeSession } from "../../server/provider/omp-rpc";
@@ -979,10 +978,7 @@ export async function createHarness<T extends OmpRuntime = FakeOmpRuntime>(
   return { connection, events, runtime, scheduler };
 }
 
-export async function createHostToolHarness(
-  runtime = new FakeOmpRuntime(),
-  browserAuthorizationRegistry?: OmpBrowserAuthorizationRegistry,
-) {
+export async function createHostToolHarness(runtime = new FakeOmpRuntime()) {
   const scheduler = new ManualScheduler();
   const connection = await createOmpProvider({
     runtime,
@@ -995,7 +991,6 @@ export async function createHostToolHarness(
       callTool: async () => ({ content: [{ type: "text", text: "bootstrap result" }] }),
       close: async () => {},
     }),
-    browserAuthorizationRegistry,
   }).connect({
     versions: [1],
     capabilities: [

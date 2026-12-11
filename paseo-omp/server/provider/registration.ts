@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import type { ProviderRegistration, ProviderStatus } from "@getpaseo/plugin/server/provider";
 import { z } from "zod";
-import type { OmpBrowserAuthorizationRegistry } from "../mcp-browser";
 import type { OmpOperationalFailureReporter } from "../operational-failure-diagnostics";
 import { probeOmpAvailability } from "../provider-diagnostics";
 import { boundedJsonBytes } from "../security";
@@ -124,7 +123,6 @@ export interface OmpProviderOptions {
   catalogIdentity?: Readonly<Record<string, string>>;
   mcpInitializationTimeoutMs?: number;
   mcpConnector?: OmpMcpConnector;
-  browserAuthorizationRegistry?: OmpBrowserAuthorizationRegistry;
   /** Shared by every provider of one plugin instance; each provider has its own otherwise. */
   sessionLimit?: OmpSessionLimit;
   reportProtocolViolation?: (diagnostic: OmpProtocolViolationDiagnostic) => void | Promise<void>;
@@ -236,7 +234,6 @@ export function createOmpProvider(options: OmpProviderOptions = {}): ProviderReg
         options.mcpConnector,
         options.mcpInitializationTimeoutMs,
         options.replayTimeoutMs,
-        options.browserAuthorizationRegistry,
         undefined,
         options.reportOperationalFailure,
         options.resolveHostInheritEnv,

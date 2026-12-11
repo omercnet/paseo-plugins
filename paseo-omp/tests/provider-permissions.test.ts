@@ -48,7 +48,6 @@ describe("OMP direct provider", () => {
           data: {
             url: "https://auth.example.com/authorize?state=opaque",
             instructions: "Authorize the MCP server",
-            loopbackCallback: true,
           },
         },
       }),

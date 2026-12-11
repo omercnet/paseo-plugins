@@ -1,40 +1,28 @@
-import { type PluginTimelineItemProps, useRpc } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
-import { useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
 import {
-  type OmpMcpAuthorizationTimeline,
-  openOmpMcpAuthorizationInPaseoBrowser,
-} from "../shared/mcp";
+  type PluginHostProps,
+  type PluginScreenProps,
+  type PluginTimelineItemProps,
+  useAgent,
+} from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { useEffect, useMemo, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { z } from "zod";
+import { type OmpMcpAuthorizationTimeline, ompMcpAuthorizationTimelineSchema } from "../shared/mcp";
 import { openOmpExternalUrl } from "./external-url";
 
-function browserAuthorizationError(error: unknown): string {
-  const detail = error instanceof Error ? error.message : String(error);
-  if (/No Paseo desktop browser host/iu.test(detail)) {
-    return "No Paseo desktop browser host is connected. Open the authorization on this device.";
-  }
-  if (/browser tools are disabled/iu.test(detail)) {
-    return "Paseo browser tools are disabled. Open the authorization on this device.";
-  }
-  if (/browser tools are unavailable/iu.test(detail)) {
-    return "Paseo tools are not available in this OMP session. Open the authorization on this device.";
-  }
-  if (/session is no longer available|session is closed/iu.test(detail)) {
-    return "The OMP authorization session ended. Start authorization again or open the URL on this device.";
-  }
-  return "Could not open a Paseo Browser tab. Open the authorization on this device.";
+export const OMP_MCP_BROWSER_SCREEN_ID = "mcp-browser";
+
+/** What the browser screen opens: the URL, in this workspace, on this host, once per request. */
+export interface OmpMcpBrowserRequest {
+  url: string;
+  workspaceId: string;
+  serverId: string;
+  request: string;
 }
 
-export function OmpMcpAuthorizationCard({
-  item,
-  theme,
-  layout,
-}: PluginTimelineItemProps<OmpMcpAuthorizationTimeline>) {
-  const openInPaseoBrowser = useRpc(openOmpMcpAuthorizationInPaseoBrowser);
-  const [opening, setOpening] = useState<"paseo" | "device" | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const styles = useMemo(
+function useAuthorizationStyles({ theme, layout }: Pick<PluginHostProps, "theme" | "layout">) {
+  return useMemo(
     () => ({
       card: {
         gap: layout.compact ? 10 : 12,
@@ -77,92 +65,174 @@ export function OmpMcpAuthorizationCard({
     }),
     [layout.compact, theme],
   );
+}
 
-  async function openPaseoBrowser(): Promise<void> {
-    setOpening("paseo");
-    setError(null);
-    setMessage(null);
-    try {
-      const authorizationToken = item.data.browserAuthorizationToken;
-      if (!authorizationToken) throw new Error("Browser authorization is unavailable");
-      await openInPaseoBrowser({ authorizationToken });
-      setMessage("Opened in a Paseo Browser tab for this workspace.");
-    } catch (cause) {
-      setError(browserAuthorizationError(cause));
-    } finally {
-      setOpening(null);
-    }
-  }
+type AuthorizationStyles = ReturnType<typeof useAuthorizationStyles>;
 
-  async function openOnDevice(): Promise<void> {
-    setOpening("device");
-    setError(null);
-    setMessage(null);
+function OpenOnDeviceButton({
+  url,
+  styles,
+  theme,
+  onError,
+}: {
+  url: string;
+  styles: AuthorizationStyles;
+  theme: PluginHostProps["theme"];
+  onError(message: string | null): void;
+}) {
+  const [opening, setOpening] = useState(false);
+  async function open(): Promise<void> {
+    setOpening(true);
+    onError(null);
     try {
-      await openOmpExternalUrl(item.data.url);
+      await openOmpExternalUrl(url);
     } catch {
-      setError("Could not open the authorization URL. Copy the URL below into a browser.");
+      onError("Could not open the authorization URL. Copy the URL below into a browser.");
     } finally {
-      setOpening(null);
+      setOpening(false);
     }
   }
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityLabel="Open MCP authorization on this device"
+      disabled={opening}
+      onPress={() => void open()}
+      style={({ pressed }) => [
+        styles.button,
+        styles.buttonSecondary,
+        pressed ? styles.buttonPressed : null,
+        opening ? styles.buttonDisabled : null,
+      ]}
+    >
+      <Icon name="ExternalLink" size={15} color={theme.colors.foreground} />
+      <Text style={[styles.buttonText, styles.buttonTextSecondary]}>
+        {opening ? "Opening…" : "Open on this device"}
+      </Text>
+    </Pressable>
+  );
+}
 
+/**
+ * The card for an OMP MCP OAuth login. A timeline item cannot open a Paseo Browser tab itself, so
+ * on web it opens {@link OmpMcpBrowserScreen}, which can on the desktop app.
+ */
+export function OmpMcpAuthorizationCard({
+  item,
+  agentId,
+  host,
+  theme,
+  layout,
+  openPaseoBrowser,
+}: PluginTimelineItemProps<OmpMcpAuthorizationTimeline> & {
+  openPaseoBrowser(request: OmpMcpBrowserRequest): void;
+}) {
+  const workspaceId = useAgent(agentId, (agent) => agent.workspaceId);
+  const [error, setError] = useState<string | null>(null);
+  const styles = useAuthorizationStyles({ theme, layout });
+  const { url, instructions } = item.data;
   return (
     <View style={styles.card}>
       <View style={styles.header}>
         <Icon name="KeyRound" size={16} color={theme.colors.accent} />
         <Text style={styles.title}>OMP MCP authorization</Text>
       </View>
-      {item.data.instructions ? <Text style={styles.text}>{item.data.instructions}</Text> : null}
+      {instructions ? <Text style={styles.text}>{instructions}</Text> : null}
       <View style={styles.buttonRow}>
-        {item.data.browserAuthorizationToken ? (
+        {layout.platform === "web" && workspaceId ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Open MCP authorization in Paseo Browser"
-            disabled={opening !== null}
-            onPress={() => void openPaseoBrowser()}
-            style={({ pressed }) => [
-              styles.button,
-              pressed ? styles.buttonPressed : null,
-              opening !== null ? styles.buttonDisabled : null,
-            ]}
+            onPress={() =>
+              openPaseoBrowser({
+                url,
+                workspaceId,
+                serverId: host.id,
+                request: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+              })
+            }
+            style={({ pressed }) => [styles.button, pressed ? styles.buttonPressed : null]}
           >
             <Icon name="PanelsTopLeft" size={15} color={theme.colors.accentForeground} />
-            <Text style={styles.buttonText}>
-              {opening === "paseo" ? "Opening…" : "Open in Paseo Browser"}
-            </Text>
+            <Text style={styles.buttonText}>Open in Paseo Browser</Text>
           </Pressable>
         ) : null}
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel="Open MCP authorization on this device"
-          disabled={opening !== null}
-          onPress={() => void openOnDevice()}
-          style={({ pressed }) => [
-            styles.button,
-            styles.buttonSecondary,
-            pressed ? styles.buttonPressed : null,
-            opening !== null ? styles.buttonDisabled : null,
-          ]}
-        >
-          <Icon name="ExternalLink" size={15} color={theme.colors.foreground} />
-          <Text style={[styles.buttonText, styles.buttonTextSecondary]}>
-            {opening === "device" ? "Opening…" : "Open on this device"}
-          </Text>
-        </Pressable>
+        <OpenOnDeviceButton url={url} styles={styles} theme={theme} onError={setError} />
       </View>
       <Text selectable style={styles.url}>
-        {item.data.url}
+        {url}
       </Text>
-      {item.data.loopbackCallback ? (
+      <Text style={styles.text}>
+        Paseo Browser opens the authorization in this workspace in the Paseo desktop app. Its
+        localhost callback reaches OMP only on the machine running the Paseo daemon. Anywhere else,
+        copy the final URL or authorization code and paste it into the OMP prompt in this chat.
+      </Text>
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+    </View>
+  );
+}
+
+const BrowserRequestSchema = ompMcpAuthorizationTimelineSchema.pick({ url: true }).extend({
+  workspaceId: z.string().min(1).max(512),
+  serverId: z.string().min(1).max(512),
+  request: z.string().min(1).max(64),
+});
+
+// Requests already handed to the browser, so returning to the screen does not open another tab.
+const openedRequests = new Set<string>();
+
+/** Opens a card's authorization in a Paseo Browser tab of its workspace, where the app can. */
+export function OmpMcpBrowserScreen({ params, navigation, theme, layout }: PluginScreenProps) {
+  const styles = useAuthorizationStyles({ theme, layout });
+  const parsed = BrowserRequestSchema.safeParse(params);
+  const request = parsed.success ? parsed.data : undefined;
+  const openBrowser = navigation?.openBrowser;
+  const [opened, setOpened] = useState(() => !!request && openedRequests.has(request.request));
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!request || !openBrowser || openedRequests.has(request.request)) return;
+    openedRequests.add(request.request);
+    try {
+      openBrowser({
+        url: request.url,
+        workspaceId: request.workspaceId,
+        serverId: request.serverId,
+      });
+      setOpened(true);
+    } catch {
+      setError("Could not open a Paseo Browser tab. Open the authorization on this device.");
+    }
+  }, [request?.request, request?.url, request?.workspaceId, request?.serverId, openBrowser]);
+
+  if (!request) {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.error}>This authorization link is not valid.</Text>
+      </View>
+    );
+  }
+  return (
+    <View style={styles.card}>
+      <View style={styles.header}>
+        <Icon name="KeyRound" size={16} color={theme.colors.accent} />
+        <Text style={styles.title}>OMP MCP authorization</Text>
+      </View>
+      {openBrowser ? null : (
         <Text style={styles.text}>
-          Paseo Browser keeps authorization in this workspace when a desktop browser host is
-          connected. For a localhost callback, that browser host must run on the daemon machine.
-          Otherwise, copy the final URL or authorization code and paste it into the OMP prompt in
-          this chat.
+          Paseo Browser tabs open only in the Paseo desktop app. Open the authorization on this
+          device instead.
         </Text>
+      )}
+      {opened ? (
+        <Text style={styles.success}>Opened in a Paseo Browser tab for this workspace.</Text>
       ) : null}
-      {message ? <Text style={styles.success}>{message}</Text> : null}
+      <View style={styles.buttonRow}>
+        <OpenOnDeviceButton url={request.url} styles={styles} theme={theme} onError={setError} />
+      </View>
+      <Text selectable style={styles.url}>
+        {request.url}
+      </Text>
       {error ? <Text style={styles.error}>{error}</Text> : null}
     </View>
   );

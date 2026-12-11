@@ -3,10 +3,6 @@ import { resolveGeneratedImages } from "./server/generated-images";
 import { resolveListHubProcesses, resolveTailHubLog } from "./server/hub";
 import { registerOmpHubCleanup } from "./server/hub-cleanup";
 import { ompImageCache, resolveGetOmpImage } from "./server/image-cache";
-import {
-  OmpBrowserAuthorizationRegistry,
-  resolveOpenOmpMcpAuthorizationInPaseoBrowser,
-} from "./server/mcp-browser";
 import { resolveListOmpMemory } from "./server/memory";
 import { OmpAccounts } from "./server/omp-accounts";
 import { resolveListOmpAgents } from "./server/omp-agents";
@@ -62,7 +58,6 @@ import { registerOmpTurnRows } from "./server/turn-rows";
 import { composerPillSettings } from "./shared/composer-pill-settings";
 import { resolveOmpGeneratedImages } from "./shared/generated-image";
 import { listHubProcesses, tailHubLog } from "./shared/hub";
-import { openOmpMcpAuthorizationInPaseoBrowser } from "./shared/mcp";
 import { listOmpMemory } from "./shared/memory";
 import {
   cancelOmpAccountLogin,
@@ -129,7 +124,6 @@ export default function contribute(server: PluginServerContext) {
     if (current.status === "ready") return current.values.inheritEnv;
     throw new OmpPublicError("OMP host launch settings are unavailable");
   };
-  const browserAuthorizationRegistry = new OmpBrowserAuthorizationRegistry();
   const subagentControlRegistry = new OmpSubagentControlRegistry();
   const protocolViolations = new OmpProtocolViolationCollector();
   const operationalFailures = new OmpOperationalFailureCollector();
@@ -264,9 +258,6 @@ export default function contribute(server: PluginServerContext) {
     getOmpSupportReport,
     scoped((input) => resolveGetOmpSupportReport(input, protocolViolations, operationalFailures)),
   );
-  server.handle(openOmpMcpAuthorizationInPaseoBrowser, (input) =>
-    resolveOpenOmpMcpAuthorizationInPaseoBrowser(input, browserAuthorizationRegistry),
-  );
   server.handle(cancelOmpSubagent, (input) =>
     resolveCancelOmpSubagent(input, subagentControlRegistry),
   );
@@ -285,7 +276,6 @@ export default function contribute(server: PluginServerContext) {
     },
   );
   return () => {
-    browserAuthorizationRegistry.clear();
     accounts.stop();
     removeAccountsListener();
     mcps.stop();

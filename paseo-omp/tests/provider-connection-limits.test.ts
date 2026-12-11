@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProviderConnection } from "@getpaseo/plugin/server/provider";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
-import { OmpBrowserAuthorizationRegistry } from "../server/mcp-browser";
 import { OmpRpcRuntime } from "../server/provider/omp-rpc";
 import { createOmpProvider } from "../server/provider/registration";
 import { OmpSessionLimit } from "../server/provider/session-limit";
@@ -78,10 +77,9 @@ describe("OMP direct provider", () => {
     const provider = createOmpProvider({
       runtime,
       environment: TEST_RUNTIME_ENV,
-      browserAuthorizationRegistry: new OmpBrowserAuthorizationRegistry(),
     });
     const request = { versions: [1], capabilities: ["prompt.message"] };
-    // The host opens a connection per configured provider; they all share one browser registry.
+    // The host opens a connection per configured provider; they all share one session limit.
     const first = await provider.connect(request);
     const second = await provider.connect(request);
     const events = new EventLog();

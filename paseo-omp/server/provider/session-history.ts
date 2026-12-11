@@ -258,14 +258,6 @@ export class OmpHistorySession implements OmpOpenedSession {
     }
   }
 
-  openPaseoBrowser(): Promise<void> {
-    return Promise.reject(new OmpPublicError(READ_ONLY_MESSAGE));
-  }
-
-  setBrowserAuthorizationIssuer(issue: ((url: string) => string | undefined) | null): void {
-    this.projector.setBrowserAuthorizationIssuer(issue);
-  }
-
   prompt(input: SessionPromptInput): Promise<void> {
     this.emit({
       type: "session.prompt_result",

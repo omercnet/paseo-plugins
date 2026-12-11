@@ -4,7 +4,11 @@ import { registerComposerPills } from "./client/composer-pills";
 import { ConfigSidebarItem } from "./client/config-sidebar";
 import { OmpGeneratedImagesRow } from "./client/generated-image";
 import { OmpLspDiagnosticsCard } from "./client/lsp-diagnostics";
-import { OmpMcpAuthorizationCard } from "./client/mcp-authorization";
+import {
+  OMP_MCP_BROWSER_SCREEN_ID,
+  OmpMcpAuthorizationCard,
+  OmpMcpBrowserScreen,
+} from "./client/mcp-authorization";
 import { OmpMemoryPanel } from "./client/memory-panel";
 import { OmpConfigSurface, OmpWorkspacePanel } from "./client/omp-config-surface";
 import { ompStoreKey } from "./client/omp-store-state";
@@ -29,7 +33,11 @@ import {
   ompLspDiagnosticsSchema,
   transformOmpLspToolItem,
 } from "./shared/lsp-diagnostics";
-import { OMP_MCP_AUTH_TIMELINE_KIND, ompMcpAuthorizationTimelineSchema } from "./shared/mcp";
+import {
+  OMP_MCP_AUTH_TIMELINE_KIND,
+  ompMcpAuthorizationTimelineSchema,
+  transformOmpMcpAuthorizationMessage,
+} from "./shared/mcp";
 import { ompImageTimelineSchema, transformOmpImageToolItem } from "./shared/provider-image";
 import { OMP_RULE_NOTICE_KIND, ompRuleNoticeSchema } from "./shared/rule-notices";
 import { OMP_SUBAGENT_STRIP_KIND, ompSubagentStripSchema } from "./shared/subagents";
@@ -134,7 +142,26 @@ export default function contribute(client: PluginClientContext) {
       kind: OMP_MCP_AUTH_TIMELINE_KIND,
       version: 1,
       schema: ompMcpAuthorizationTimelineSchema,
-      Component: OmpMcpAuthorizationCard,
+      Component: (props) => (
+        <OmpMcpAuthorizationCard
+          {...props}
+          openPaseoBrowser={(request) =>
+            client.openScreen({ screenId: OMP_MCP_BROWSER_SCREEN_ID, params: { ...request } })
+          }
+        />
+      ),
+    }),
+    client.addScreen({
+      id: OMP_MCP_BROWSER_SCREEN_ID,
+      title: "OMP MCP authorization",
+      Component: OmpMcpBrowserScreen,
+    }),
+    client.addTimelineTransformer({
+      id: "omp-mcp-authorization",
+      query: { itemType: "assistant_message" },
+      transform({ item }) {
+        return transformOmpMcpAuthorizationMessage(item);
+      },
     }),
     // The strip and rule notices stay timeline rows: each belongs to one task call or turn.
     client.addTimelineRenderer({

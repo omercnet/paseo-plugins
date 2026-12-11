@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest";
-import { OmpBrowserAuthorizationRegistry } from "../server/mcp-browser";
 import { withOmpWorkspaceIdentity } from "../server/provider/host-tools";
 import { createOmpProvider } from "../server/provider/registration";
 import { startFetchServer } from "./helpers/http-server";
@@ -198,50 +197,6 @@ describe("OMP direct provider", () => {
       mcpServer.stop(true);
     }
   });
-  test("registers browser authorization only while the OMP session is active", async () => {
-    const browserAuthorizationRegistry = new OmpBrowserAuthorizationRegistry();
-    const { connection, events, runtime } = await createHostToolHarness(
-      new FakeOmpRuntime(),
-      browserAuthorizationRegistry,
-    );
-    await openHostToolSession(connection, events, "browser-registry-open");
-    sessionAt(runtime).emit({
-      type: "extension_ui_request",
-      id: "browser-auth-request",
-      method: "open_url",
-      url: "https://auth.example.test/authorize?state=opaque",
-      launchUrl: "http://127.0.0.1:4321/launch",
-    });
-    const card = await events.waitFor(
-      (event) =>
-        event.type === "timeline.item" &&
-        event.item.type === "plugin" &&
-        event.item.kind === "omp-mcp-authorization",
-    );
-    const authorizationToken =
-      card.type === "timeline.item" && card.item.type === "plugin"
-        ? (card.item.data as Record<string, unknown>).browserAuthorizationToken
-        : undefined;
-    expect(typeof authorizationToken).toBe("string");
-
-    await expect(browserAuthorizationRegistry.open(String(authorizationToken))).rejects.toThrow(
-      "Paseo browser tools are unavailable in this OMP session",
-    );
-
-    await connection.send({
-      type: "session.close",
-      requestId: "browser-registry-close",
-      sessionId: "session-1",
-    });
-    await events.waitFor(
-      (event) => event.type === "request.completed" && event.requestId === "browser-registry-close",
-    );
-    await expect(browserAuthorizationRegistry.open(String(authorizationToken))).rejects.toThrow(
-      "no longer available",
-    );
-    await connection.close();
-  });
-
   test("uses registered labels and MCP identity for direct and routed MCP calls", async () => {
     const { connection, events, runtime } = await createHostToolHarness();
     await openHostToolSession(connection, events, "host-tool-labels");

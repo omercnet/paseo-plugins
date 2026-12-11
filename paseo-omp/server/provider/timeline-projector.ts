@@ -563,7 +563,6 @@ export class OmpTimelineProjector {
   }> | null = null;
 
   private readonly dataFilter: OmpPublicDataSerializer;
-  private browserAuthorizationIssuer: ((url: string) => string | undefined) | null = null;
 
   constructor(
     private readonly sessionId: string,
@@ -576,9 +575,6 @@ export class OmpTimelineProjector {
     private readonly hostToolMcp: ReadonlyMap<string, McpToolIdentity> = new Map(),
   ) {
     this.dataFilter = new OmpPublicDataSerializer(outputRedactionValues);
-  }
-  setBrowserAuthorizationIssuer(issue: ((url: string) => string | undefined) | null): void {
-    this.browserAuthorizationIssuer = issue;
   }
   /** The MCP server and tool behind an exposed host tool name, if it is one. */
   mcpToolIdentity(toolName: string): McpToolIdentity | undefined {
@@ -883,19 +879,13 @@ export class OmpTimelineProjector {
       const publicUrl = this.dataFilter.text(url, 16_384);
       const isMcpAuthorization = isOmpOAuthLaunchUrl(event.launchUrl);
       if (this.pluginTimelineEnabled && isMcpAuthorization && publishableHttpUrl(publicUrl)) {
-        const browserAuthorizationToken = this.browserAuthorizationIssuer?.(publicUrl);
         this.publish({
           type: "plugin",
           id: `omp:ui:${this.noticeSequence}`,
           pluginId: "paseo-omp",
           kind: OMP_MCP_AUTH_TIMELINE_KIND,
           version: 1,
-          data: {
-            url: publicUrl,
-            ...(instructions ? { instructions } : {}),
-            loopbackCallback: true,
-            ...(browserAuthorizationToken ? { browserAuthorizationToken } : {}),
-          },
+          data: { url: publicUrl, ...(instructions ? { instructions } : {}) },
         });
         return;
       }
@@ -1368,7 +1358,6 @@ export class OmpTimelineProjector {
     if (this.currentTurnId) this.publishCommand(this.currentTurnId);
     this.retireCompactions("OMP compaction ended when the session closed");
     this.closed = true;
-    this.browserAuthorizationIssuer = null;
     this.clearFlushTimer();
     this.stream = null;
     this.tools.clear();
