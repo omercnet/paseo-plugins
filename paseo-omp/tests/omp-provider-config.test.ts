@@ -1,8 +1,12 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
-import { ompProviderConfigPatch, syncOmpProviderConfig } from "../server/omp-providers";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import {
+  ompProfileProviders,
+  ompProviderConfigPatch,
+  syncOmpProviderConfig,
+} from "../server/omp-providers";
 import { assertOmpSessionCapacity } from "../server/omp-session-limit";
 
 const HOME = "/home/fixture";
@@ -57,6 +61,33 @@ describe("ompProviderConfigPatch", () => {
         environment,
       }),
     ).toBeUndefined();
+  });
+
+  test("maps a profile name with dots or underscores to a valid id and keeps its store", () => {
+    expect(
+      ompProviderConfigPatch(config(), ["team.prod", "work_2"], { enableOmp: false, environment }),
+    ).toEqual({
+      providers: { "omp-team-prod": written("team.prod"), "omp-work-2": written("work_2") },
+    });
+    // The entry it wrote is recognized by the profile its env names, so it is removed once gone.
+    expect(
+      ompProviderConfigPatch(config({ providers: { "omp-team-prod": written("team.prod") } }), [], {
+        enableOmp: false,
+        environment,
+      }),
+    ).toEqual({ removeProviders: ["omp-team-prod"] });
+  });
+
+  test("gives a colliding id to the profile already named so, and skips the others", () => {
+    expect(
+      ompProfileProviders(["team-prod", "team.prod", "team_prod", "a.b", "a_b"], environment),
+    ).toEqual({
+      providers: [{ id: "omp-team-prod", entry: written("team-prod") }],
+      skipped: ["team.prod", "team_prod", "a.b", "a_b"],
+    });
+    expect(
+      ompProviderConfigPatch(config(), ["a.b", "a_b", "solo"], { enableOmp: false, environment }),
+    ).toEqual({ providers: { "omp-solo": written("solo") } });
   });
 
   test("removes only unchanged entries it wrote for profiles that are gone", () => {
@@ -244,6 +275,32 @@ describe("syncOmpProviderConfig", () => {
     ]);
     expect(fake.gets()).toBe(1);
     expect(fake.patches).toHaveLength(1);
+  });
+
+  test("reports profiles skipped for a colliding id once", async () => {
+    const home = await mkdtemp(join(tmpdir(), "paseo-omp-sync-"));
+    directories.push(home);
+    for (const profile of ["a.b", "a_b"]) {
+      await mkdir(join(home, ".omp", "profiles", profile), { recursive: true });
+    }
+    const env = { HOME: home, PASEO_HOME: join(home, ".paseo") };
+    const fake = host({
+      providers: { omp: { enabled: true } },
+      metadataGeneration: { providers: [] },
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await syncOmpProviderConfig(fake.paseo, env);
+      await syncOmpProviderConfig(fake.paseo, env);
+      expect(warn.mock.calls).toEqual([
+        [
+          "paseo-omp: OMP profiles a.b, a_b get no provider; another profile maps to the same provider id",
+        ],
+      ]);
+      expect(fake.patches).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

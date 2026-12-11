@@ -73,8 +73,6 @@ export async function isOmpProviderId(paseo: Paseo, provider: string): Promise<b
 
 const MAX_PROFILES = 128;
 const MAX_DIRECTORY_ENTRIES = 4_096;
-/** Daemon config accepts only these ids; a profile name with `.` or `_` cannot form one. */
-const CONFIG_PROVIDER_ID = /^[a-z][a-z0-9-]*$/u;
 const LEGACY_PROVIDER = "omp-plugin";
 const LEGACY_MODEL_ID = "omp:model:";
 const NATIVE_OPTION_PARAMS = ["sessionDir", "rpcTimeoutMs", "smolModel", "slowModel", "planModel"];
@@ -110,15 +108,49 @@ export async function discoverOmpProfiles(
   return profiles.sort().slice(0, MAX_PROFILES);
 }
 
-/** The provider the plugin writes for a profile, or undefined when its id is not a valid config id. */
-function profileProvider(profile: string, environment: NodeJS.ProcessEnv) {
-  const id = `omp-${profile}`;
-  if (!CONFIG_PROVIDER_ID.test(id)) return undefined;
+interface ProfileProvider {
+  id: string;
+  entry: {
+    extends: "omp";
+    label: string;
+    env: { OMP_PROFILE: string; PI_CODING_AGENT_DIR: string };
+  };
+}
+
+/**
+ * The provider the plugin writes for a profile. Daemon config ids match `^[a-z][a-z0-9-]*$`, so a
+ * `.` or `_` in the name becomes `-` (`team.prod` runs as `omp-team-prod`); the env keeps the name.
+ */
+function profileProvider(profile: string, environment: NodeJS.ProcessEnv): ProfileProvider {
+  const id = `omp-${profile.toLowerCase().replace(/[^a-z0-9-]/gu, "-")}`;
   const env = {
     OMP_PROFILE: profile,
     PI_CODING_AGENT_DIR: join(profilesDirectory(environment), profile, "agent"),
   };
   return { id, entry: { extends: "omp", label: `OMP · ${profile}`, env } };
+}
+
+/**
+ * One provider per profile. Profiles that map to the same id cannot both have it: a name that
+ * already is the id (`team-prod`) keeps it, and the others are skipped.
+ */
+export function ompProfileProviders(
+  profiles: readonly string[],
+  environment: NodeJS.ProcessEnv = process.env,
+): { providers: ProfileProvider[]; skipped: string[] } {
+  const byId = new Map<string, string[]>();
+  for (const profile of profiles) {
+    const { id } = profileProvider(profile, environment);
+    byId.set(id, [...(byId.get(id) ?? []), profile]);
+  }
+  const providers: ProfileProvider[] = [];
+  const skipped: string[] = [];
+  for (const [id, group] of byId) {
+    const kept = group.length === 1 ? group[0] : group.find((profile) => id === `omp-${profile}`);
+    if (kept !== undefined) providers.push(profileProvider(kept, environment));
+    skipped.push(...group.filter((profile) => profile !== kept));
+  }
+  return { providers, skipped };
 }
 
 /** `omp-plugin` becomes `omp` and `omp-plugin-<p>` becomes `omp-<p>`; other ids are unchanged. */
@@ -133,16 +165,17 @@ function isLegacyProvider(provider: string): boolean {
   return nativeProviderId(provider) !== provider;
 }
 
-/** An entry exactly as this plugin writes it, apart from being turned off. */
+/** An entry exactly as this plugin writes it for the profile it names, apart from being turned off. */
 function isWrittenProfileProvider(
   id: string,
   raw: Readonly<Record<string, unknown>>,
   environment: NodeJS.ProcessEnv,
 ): boolean {
-  if (!id.startsWith("omp-")) return false;
-  const written = profileProvider(id.slice("omp-".length), environment);
+  const profile = providerEntry(raw).env?.OMP_PROFILE;
+  if (profile === undefined) return false;
+  const written = profileProvider(profile, environment);
   const { enabled: _enabled, ...entry } = raw;
-  return written !== undefined && isDeepStrictEqual(entry, written.entry);
+  return written.id === id && isDeepStrictEqual(entry, written.entry);
 }
 
 function nativeSelection<T extends { provider: string; model?: string }>(selection: T): T {
@@ -171,9 +204,9 @@ function nativeAgentProfile(profile: AgentProfile): AgentProfile {
 
 /**
  * The one config patch that moves this host onto native `omp`: turn `omp` on (first run only),
- * write an `omp-<profile>` provider per profile, drop the ones this plugin wrote for profiles that
- * are gone, drop `omp-plugin*` entries, and point agent profiles and metadata generation at the
- * native ids. Undefined when the config already matches.
+ * write an `omp-<profile>` provider per profile (see {@link ompProfileProviders}), drop the ones
+ * this plugin wrote for profiles that are gone, drop `omp-plugin*` entries, and point agent
+ * profiles and metadata generation at the native ids. Undefined when the config already matches.
  */
 export function ompProviderConfigPatch(
   config: DaemonConfig,
@@ -183,9 +216,7 @@ export function ompProviderConfigPatch(
   const providers: Record<string, Record<string, unknown>> = {};
   if (enableOmp && config.providers.omp?.enabled !== true) providers.omp = { enabled: true };
   const written = new Set<string>();
-  for (const profile of profiles) {
-    const desired = profileProvider(profile, environment);
-    if (!desired) continue;
+  for (const desired of ompProfileProviders(profiles, environment).providers) {
     written.add(desired.id);
     const current = config.providers[desired.id];
     if (current === undefined) {
@@ -243,6 +274,8 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
+let reportedSkippedProfiles = "";
+
 async function syncConfig(paseo: Paseo, environment: NodeJS.ProcessEnv): Promise<void> {
   // Latched after the first successful sync, so turning `omp` off later sticks.
   const marker = join(paseoHomeDir(environment), "plugin-data", "paseo-omp", ENABLED_MARKER);
@@ -251,6 +284,14 @@ async function syncConfig(paseo: Paseo, environment: NodeJS.ProcessEnv): Promise
     paseo.config.get(),
     discoverOmpProfiles(environment),
   ]);
+  const skipped = ompProfileProviders(profiles, environment).skipped.join(", ");
+  // Every RPC that lists providers syncs, so a collision is logged once, not per call.
+  if (skipped && skipped !== reportedSkippedProfiles) {
+    console.warn(
+      `paseo-omp: OMP profiles ${skipped} get no provider; another profile maps to the same provider id`,
+    );
+  }
+  reportedSkippedProfiles = skipped;
   const patch = ompProviderConfigPatch(config, profiles, { enableOmp, environment });
   if (patch) await paseo.config.patch(patch);
   if (!enableOmp) return;

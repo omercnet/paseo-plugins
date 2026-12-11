@@ -55,13 +55,21 @@ test("OMP 18.1.15 names agree across discovery, store selectors and provider ide
   }
   expect(await discoverOmpProfiles({ HOME: home })).toEqual(["team.prod", "work_2"]);
   expect(OmpStoreSchema.parse({ profile: " team.prod " })).toEqual({ profile: "team.prod" });
-  // Daemon config ids allow only [a-z0-9-], so dotted and underscored profiles get no provider.
+  // Daemon config ids allow only [a-z0-9-]: `.` and `_` become `-`, and a profile already named
+  // like the id keeps it over the one whose name maps to it.
   const patch = ompProviderConfigPatch(
     { providers: {}, metadataGeneration: { providers: [] } } as never,
     ["team.prod", "work_2", "team-prod"],
     { enableOmp: false, environment: { HOME: home } },
   );
-  expect(Object.keys(patch?.providers ?? {})).toEqual(["omp-team-prod"]);
+  expect(patch?.providers).toEqual({
+    "omp-team-prod": expect.objectContaining({
+      env: expect.objectContaining({ OMP_PROFILE: "team-prod" }),
+    }),
+    "omp-work-2": expect.objectContaining({
+      env: expect.objectContaining({ OMP_PROFILE: "work_2" }),
+    }),
+  });
   for (const name of [...invalid, "", "..", ".hidden", "../other", "x".repeat(65)]) {
     expect(OmpProfileNameSchema.safeParse(name).success, name).toBe(false);
   }
