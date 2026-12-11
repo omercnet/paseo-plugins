@@ -12,7 +12,6 @@ import {
 import { OmpMemoryPanel } from "./client/memory-panel";
 import { OmpConfigSurface, OmpWorkspacePanel } from "./client/omp-config-surface";
 import { ompStoreKey } from "./client/omp-store-state";
-import { OmpImageTimeline } from "./client/provider-image";
 import { OmpRuleNoticeRow } from "./client/rule-notice";
 import {
   CONFIG_SCREEN_ID,
@@ -38,7 +37,6 @@ import {
   ompMcpAuthorizationTimelineSchema,
   transformOmpMcpAuthorizationMessage,
 } from "./shared/mcp";
-import { ompImageTimelineSchema, transformOmpImageToolItem } from "./shared/provider-image";
 import { OMP_RULE_NOTICE_KIND, ompRuleNoticeSchema } from "./shared/rule-notices";
 import { OMP_SUBAGENT_STRIP_KIND, ompSubagentStripSchema } from "./shared/subagents";
 
@@ -133,12 +131,6 @@ export default function contribute(client: PluginClientContext) {
       ? [client.addChatFooterItem({ id: "omp-update", Component: OmpUpdateFooter })]
       : []),
     client.addTimelineRenderer({
-      kind: "omp-images",
-      version: 1,
-      schema: ompImageTimelineSchema,
-      Component: OmpImageTimeline,
-    }),
-    client.addTimelineRenderer({
       kind: OMP_MCP_AUTH_TIMELINE_KIND,
       version: 1,
       schema: ompMcpAuthorizationTimelineSchema,
@@ -192,13 +184,6 @@ export default function contribute(client: PluginClientContext) {
       query: { itemType: "tool_call" },
       transform({ item }) {
         return transformOmpLspToolItem(item);
-      },
-    }),
-    client.addTimelineTransformer({
-      id: "omp-images",
-      query: { itemType: "tool_call" },
-      transform({ item }) {
-        return transformOmpImageToolItem(item);
       },
     }),
     client.addTimelineRenderer({
