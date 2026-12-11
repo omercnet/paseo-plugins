@@ -1,6 +1,8 @@
-/** Failures that surface in the support report instead of as errors. Only Hub cleanup reports one. */
+/** Failures that surface in the support report instead of as errors. Only Hub cleanup reports them. */
 export const OMP_OPERATIONAL_FAILURES = [
   { category: "session-close", stage: "hub-cleanup" },
+  // A closed OMP agent named no OMP session, so its Hub services could not be looked up.
+  { category: "session-close", stage: "hub-cleanup-no-session" },
 ] as const;
 
 export type OmpOperationalFailure = (typeof OMP_OPERATIONAL_FAILURES)[number];

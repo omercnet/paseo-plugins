@@ -647,16 +647,20 @@ function closeHarness(options: {
     },
   } as unknown as Pick<PluginServerContext, "addHook">;
   let persistence = options.persistence;
+  /** Refreshes that answer, with the persistence they read when called, only once released. */
+  const held: Promise<void>[] = [];
   const paseo = {
     config: { get: async () => ({ config: { providers: options.providers } }) },
     agents: {
       ref: (id: string) => ({
         refresh: async () => {
           refreshed.push(id);
-          if (persistence instanceof Error) throw persistence;
+          const current = persistence;
+          await held.shift();
+          if (current instanceof Error) throw current;
           // A deleted agent reads as null.
-          if (persistence === null) return null;
-          return { agent: { persistence: persistence ?? null } };
+          if (current === null) return null;
+          return { agent: { persistence: current ?? null } };
         },
       }),
     },
@@ -686,6 +690,15 @@ function closeHarness(options: {
     turn: (provider: string) => fire("agent.turn.after", provider),
     delete: () => {
       persistence = null;
+    },
+    setSession: (sessionId: string) => {
+      persistence = { sessionId };
+    },
+    /** Holds the next refresh's answer until the returned release runs. */
+    holdNextRefresh: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held.push(promise);
+      return resolve;
     },
     remove,
     failures,
@@ -745,14 +758,17 @@ describe("closing an OMP agent", () => {
     expect(harness.failures).toEqual([]);
   });
 
-  test("stops nothing when the closed agent has no OMP session id", async () => {
+  test("reports a closed OMP agent that names no OMP session, and stops nothing", async () => {
     const { stops, stop } = recordingStopper();
     const harness = closeHarness({ providers: OMP_PROVIDERS, persistence: {}, stop });
 
     await harness.close("omp");
+    await harness.close("claude");
 
     expect(stops).toEqual([]);
-    expect(harness.failures).toEqual([]);
+    expect(harness.failures).toEqual([
+      { category: "session-close", stage: "hub-cleanup-no-session" },
+    ]);
   });
 
   test("stops a deleted agent's services under the session id of its last turn", async () => {
@@ -769,6 +785,49 @@ describe("closing an OMP agent", () => {
 
     expect(stops).toEqual([{ cwd: "/repo", owners: [[OWNER, Number.POSITIVE_INFINITY]] }]);
     expect(harness.failures).toEqual([]);
+  });
+
+  test("a turn that ends after its agent closed remembers no session", async () => {
+    const { stops, stop } = recordingStopper();
+    const harness = closeHarness({
+      providers: OMP_PROVIDERS,
+      persistence: { sessionId: OWNER },
+      stop,
+    });
+
+    const release = harness.holdNextRefresh();
+    const late = harness.turn("omp");
+    await vi.waitFor(() => expect(harness.refreshed).toHaveLength(1));
+    harness.delete();
+    await harness.close("omp");
+    release();
+    await late;
+    // Had the late turn recorded OWNER, this close would stop its services.
+    await harness.close("omp");
+
+    expect(stops).toEqual([]);
+  });
+
+  test("overlapping turns keep the newest turn's session id", async () => {
+    const { stops, stop } = recordingStopper();
+    const newer = "01a1d075-838f-70bd-a76e-3761451eae40";
+    const harness = closeHarness({
+      providers: OMP_PROVIDERS,
+      persistence: { sessionId: OWNER },
+      stop,
+    });
+
+    const release = harness.holdNextRefresh();
+    const older = harness.turn("omp");
+    await vi.waitFor(() => expect(harness.refreshed).toHaveLength(1));
+    harness.setSession(newer);
+    await harness.turn("omp");
+    release();
+    await older;
+    harness.delete();
+    await harness.close("omp");
+
+    expect(stops).toEqual([{ cwd: "/repo", owners: [[newer, Number.POSITIVE_INFINITY]] }]);
   });
 
   test("remembers no session for agents on providers that do not run OMP", async () => {
