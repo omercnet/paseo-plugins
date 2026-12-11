@@ -6,6 +6,14 @@
       "omp-plugin": {
         "enabled": true
       }
+    },
+    "metadataGeneration": {
+      "providers": [
+        {
+          "provider": "omp-plugin",
+          "model": "omp:model:canary-mock/deterministic"
+        }
+      ]
     }
   },
   "features": {
@@ -17,7 +25,15 @@
     "listen": "0.0.0.0:6767",
     "relay": {
       "enabled": false
-    }
+    },
+    "agentProfiles": [
+      {
+        "id": "canary-legacy",
+        "name": "Canary legacy",
+        "provider": "omp-plugin",
+        "model": "omp:model:canary-mock/deterministic"
+      }
+    ]
   },
   "plugins": {
     "paseo-omp": {

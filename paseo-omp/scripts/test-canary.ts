@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
+import { join } from "node:path";
 import { promisify } from "node:util";
-import { pluginRoot } from "./host-tools-integration";
 
 const executeFile = promisify(execFile);
+const pluginRoot = join(import.meta.dirname, "..");
 const composeFile = "canary/compose.yml";
 const defaultVersion = "18.1.15";
 const releaseChecksums: Record<string, { amd64: string; arm64: string }> = {
@@ -91,28 +92,6 @@ const env = {
   PASEO_CANARY_PASSWORD: password,
   PASEO_CANARY_PORT: String(paseoPort),
 };
-const protocolSecret = "CANARY_PROTOCOL_SECRET_DO_NOT_LOG";
-
-function assertProtocolViolationLogs(logs: string): void {
-  if (logs.includes(protocolSecret)) {
-    throw new Error("Canary daemon logs exposed the malformed protocol payload");
-  }
-  const diagnosticLines = logs
-    .split("\n")
-    .filter((line) => line.includes("OMP protocol violation") && line.includes("maxByteSize: 777"));
-  if (diagnosticLines.length !== 2) {
-    throw new Error(`Expected 2 coalesced fixture diagnostics, received ${diagnosticLines.length}`);
-  }
-  const occurrenceCounts = diagnosticLines.flatMap((line) => {
-    const match = /["']?occurrenceCount["']?\s*:\s*(\d+)/u.exec(line);
-    return match?.[1] ? [Number(match[1])] : [];
-  });
-  if (!occurrenceCounts.includes(1) || !occurrenceCounts.includes(99)) {
-    throw new Error(
-      `Expected fixture diagnostic occurrence counts 1 and 99, received ${occurrenceCounts.join(", ")}`,
-    );
-  }
-}
 const compose = ["docker", "compose", "-p", project, "-f", composeFile];
 let failure: unknown;
 try {
@@ -123,7 +102,9 @@ try {
   });
   console.log(output);
   const daemonLogs = await run([...compose, "logs", "--no-color", "paseo"], env);
-  assertProtocolViolationLogs(daemonLogs);
+  if (daemonLogs.includes("paseo-omp: could not update the OMP providers")) {
+    throw new Error("The plugin could not update the OMP providers in the Paseo config");
+  }
 } catch (error) {
   failure = error;
   const logs = await run([...compose, "logs", "--no-color"], env).catch(

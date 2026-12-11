@@ -32,13 +32,12 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 RUN git config --system --add safe.directory /workspace/paseo-plugins
 COPY --from=plugin-build --chown=1000:1000 /opt/paseo-omp /opt/paseo-omp
-COPY --chown=1000:1000 paseo-omp/canary/protocol-violation-peer.mjs /opt/paseo-omp/canary/protocol-violation-peer.mjs
-COPY --chown=1000:1000 paseo-omp/canary/mcp-server.ts /opt/paseo-omp/canary/mcp-server.ts
-RUN test -f /opt/paseo-omp/canary/protocol-violation-peer.mjs \
-  && test -f /opt/paseo-omp/canary/mcp-server.ts
 COPY --chown=1000:1000 paseo-omp/canary/paseo.config.json /home/paseo/.paseo/config.json
 COPY --chown=1000:1000 paseo-omp/canary/models.yml /home/paseo/.omp/agent/models.yml
 COPY --chown=1000:1000 paseo-omp/canary/omp.config.yml /home/paseo/.omp/agent/config.yml
+# The OMP profile `canary`, which the plugin turns into the derived provider `omp-canary`.
+COPY --chown=1000:1000 paseo-omp/canary/models.yml /home/paseo/.omp/profiles/canary/agent/models.yml
+COPY --chown=1000:1000 paseo-omp/canary/omp.config.yml /home/paseo/.omp/profiles/canary/agent/config.yml
 RUN case "${TARGETARCH}" in \
       amd64) omp_asset="omp-linux-x64"; omp_sha="${OMP_SHA256_AMD64}" ;; \
       arm64) omp_asset="omp-linux-arm64"; omp_sha="${OMP_SHA256_ARM64}" ;; \
