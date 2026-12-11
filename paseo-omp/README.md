@@ -1,6 +1,6 @@
 # Paseo OMP plugin
 
-Community OMP integration for Paseo. The plugin's own `omp-plugin` provider plus named profile providers are off by default for new installs while they are retired in favor of Paseo's bundled `omp` provider; the plugin's configuration tabs and timeline cards also work on the bundled `omp` provider. See [Plugin provider opt-in](#plugin-provider-opt-in).
+Community OMP integration for Paseo. Agents run on Paseo's bundled `omp` provider and on the `omp-<profile>` providers the plugin adds for named OMP profiles; the plugin adds configuration tabs, composer pills and timeline cards for them. Upgrading from 5.x: see [Upgrading to 6.0](#upgrading-to-60).
 
 > **Stable:** see [Support](SUPPORT.md) for supported versions and known limitations, and review release notes for any migration requirements before upgrading.
 
@@ -31,7 +31,7 @@ paseo plugin install npm:@omercnet/paseo-omp@<version>
 paseo plugin ls paseo-omp
 ```
 
-Open the **OMP** sidebar to review the provider-profile contract, choose which composer pills appear, browse and edit native scalar settings, manage OMP-native plugins, verify runtime health, and generate a bounded support report under **Help**. The same tabs, including Accounts, MCPs, and Composer, are available in the workspace OMP panel, which adds a workspace-only Security tab. Then create an agent and select **OMP Plugin**; on a new install, [enable it](#plugin-provider-opt-in) and restart the daemon first. Its optional **MCP** composer control runs OMP-native management commands in the current session; setup questions and authorization stay in that chat timeline, where OAuth can open in a workspace-scoped Paseo Browser or on the current device. While OMP subagents run, a row under each `task` card in the conversation lets you steer or stop one of them; this needs OMP 18.4.9 or newer. Composer pill preferences are shared by clients connected to the same host; normal use requires no other plugin-specific settings.
+Open the **OMP** sidebar to review the provider-profile contract, choose which composer pills appear, browse and edit native scalar settings, manage OMP-native plugins, verify runtime health, and generate a bounded support report under **Help**. The same tabs, including Accounts, MCPs, and Composer, are available in the workspace OMP panel, which adds a workspace-only Security tab. Then create an agent and select **OMP**, or **OMP · <profile>** for a named profile. Its optional **MCP** composer control runs OMP-native management commands in the current session; setup questions and authorization stay in that chat timeline, where OAuth can open in a workspace-scoped Paseo Browser or on the current device. While OMP subagents run, a row under each `task` card in the conversation lets you steer or stop one of them; this needs OMP 18.4.9 or newer. Composer pill preferences are shared by clients connected to the same host; normal use requires no other plugin-specific settings.
 
 Open the **Accounts** tab of the **OMP** sidebar to see the logins in OMP's own credential store with their usage and banked resets, add a login through OMP's own sign-in, sign one out, spend a banked reset, and steer OMP's balancing: prefer a login, keep part of its quota in reserve, and set what OMP does at a limit. Each login shows plan and organization badges from its usage report, such as **Business**, **Pro Lite**, **Personal** or an organization name, and the label drops OMP's parenthesized organization once a badge shows it. Steering is written to OMP's own config. See [OMP accounts](docs/configuration.md#omp-accounts).
 
@@ -47,25 +47,25 @@ Open the **MCPs** tab of the **OMP** sidebar to list the MCP servers OMP connect
 - [OMP feature research, decisions and known gaps](docs/omp-feature-research/README.md)
 - [Release checklist](docs/release-checklist.md)
 
-The plugin uses public Paseo 0.20 provider and client contracts and registers distinct `omp-plugin` and `omp-plugin-<profile>` identities; it does not modify the bundled `omp` provider.
+The plugin uses public Paseo 0.20 client contracts. It registers no provider of its own: it works on Paseo's bundled `omp` provider and on every provider that extends it.
 
-## Plugin provider opt-in
+## Upgrading to 6.0
 
-On a new install, `omp-plugin` and `omp-plugin-<profile>` are not offered. To turn them on, add the provider to the Paseo config and restart the daemon:
+6.0 removes the plugin's own `omp-plugin` and `omp-plugin-<profile>` providers. The first time a connected app loads the plugin's OMP views or pills, the plugin makes one change to the Paseo config:
 
-```json
-{ "agents": { "providers": { "omp-plugin": { "enabled": true } } } }
-```
+- It turns on the bundled `omp` provider, which Paseo ships turned off. It does this once: it records it in `<PASEO_HOME>/plugin-data/paseo-omp/native-omp-enabled.json` and never turns `omp` back on after you turn it off.
+- It adds an `omp-<profile>` provider for each named profile, as described in [Named OMP profiles](#named-omp-profiles).
+- It removes the `omp-plugin` and `omp-plugin-<profile>` provider entries, and points agent profiles and metadata generation that used them at `omp` or `omp-<profile>`. Their `omp:model:…` model ids are dropped, so they use the default model until you pick one again, and of their launch options only the role models (`smolModel`, `slowModel`, `planModel`), `sessionDir` and `rpcTimeoutMs` are kept.
 
-An entry for any plugin provider registers all of them, as before. Disabling is per provider: `enabled: false` on `omp-plugin` turns off only `omp-plugin`, so give each `omp-plugin-<profile>` you do not want its own `enabled: false` entry. Paseo versions whose provider grid lists opt-in plugin providers also offer **Add** there.
+Some things are not migrated:
 
-Hosts that already use the plugin provider are not affected and need no step. The first start after upgrading looks for agents or schedules on `omp-plugin*` and, if it finds one, records that in `<PASEO_HOME>/plugin-data/paseo-omp/provider-opt-in.json`. Config entries that name or extend an `omp-plugin*` provider (including agent profiles and metadata generation providers) are read on every start. If the Paseo home cannot be read or parsed, the providers stay on. Deleting old agents later does not turn them off; disable each provider you no longer want with its own `agents.providers.<id>.enabled: false` entry. If that file cannot be written (for example a read-only Paseo home), the providers stay on for that start but nothing is latched; check that the file exists, or add an `agents.providers.omp-plugin` entry, before deleting the last such agent or schedule.
+- Saved agents on `omp-plugin` or `omp-plugin-<profile>` keep that provider and can no longer run. Their OMP session files are unchanged, so import each session again on `omp` or `omp-<profile>`, for example `paseo import <session-id> --provider omp-work --cwd <project>`. The session id is the part after `_` in the OMP session file name (`<timestamp>_<id>.jsonl`); the file path works too.
+- Schedules that name an `omp-plugin` provider fail until you edit their provider by hand.
+- The old provider's launch options `command`, `env`, `inheritEnv` and `outputRedaction` have no equivalent on `omp`. Set `command` or `env` on the provider entry in the Paseo config instead; nothing is redacted.
 
 ## Named OMP profiles
 
-At startup the plugin discovers directory names under `~/.omp/profiles/` (or `PI_CONFIG_DIR`) and registers **OMP · <profile>** for each valid lowercase name. Select that provider when creating a profile-backed agent. Discovery, launch, recovery and persisted session listing share its fixed profile and session root. Matching command wrappers, including Doppler, remain supported; conflicting profile or session-directory overrides fail before launch. Plain `env NAME=value omp` wrappers are supported, but environment-control flags such as `env -i` and `env -u` are rejected because they can discard the selected store. Profile-specific XDG roots cannot be overridden by per-launch environment values. Reload the plugin after adding a profile.
-
-Separate provider identities let the model picker request the correct profile catalog before an agent exists. Existing `omp-plugin` and bundled `omp` agents retain their provider; they are not migrated automatically. Profile names use OMP's lowercase grammar, including dotted names such as `team.prod`.
+Each valid profile directory under `~/.omp/profiles/` (or `PI_CONFIG_DIR`) gets a provider `omp-<profile>`, labelled **OMP · <profile>**. It extends `omp` with `OMP_PROFILE` and `PI_CODING_AGENT_DIR` set for that profile. Select it when creating a profile-backed agent. The plugin adds a provider for a new profile, and removes the one it added for a deleted profile, the next time an app loads its OMP views. The entries are ordinary Paseo config: an entry you edit is kept, and an entry whose profile env you change is set back. Paseo provider ids allow only lowercase letters, digits and `-`, so a profile named with `.` or `_` (such as `team.prod`) gets no provider; add one yourself with `"extends": "omp"`, a `label` and `env.OMP_PROFILE`.
 
 The OMP sidebar and memory panel expose an explicit store selector. Settings, plugins, quota, history, memory and diagnostics use that selection, and profile-agent popovers derive it from the provider ID. OMP-compatible XDG data and state roots are honored when a migrated profile uses them. Default-provider views are labelled **Daemon default store**; changing `providerOptions.command` on the default provider does not make those views profile-aware. Workspace configuration remains project-scoped, with the selected profile supplying inherited settings. Hub records are daemon-wide. The RPCs also accept an explicit absolute `store.agentDir` for custom stores; it is mutually exclusive with `store.profile`.
 
@@ -139,9 +139,7 @@ Tracking rules:
 
 ## Compatibility and coexistence
 
-The plugin always remains a separate provider. It registers `omp-plugin` and `omp-plugin-<profile>` identities; it never registers, overrides, removes, or migrates Paseo's bundled `omp` provider. Both identities may be enabled on the same daemon and selected independently per agent.
-
-Existing agents whose provider is `omp` remain owned by the bundled provider. New plugin agents persist under their selected `omp-plugin` or `omp-plugin-<profile>` identity with the plugin's versioned opaque handle. The plugin can list and import OMP-native sessions through its own provider flow, but it performs no implicit conversion of bundled-provider records.
+Agents run on Paseo's bundled `omp` provider or a provider extending it, and persist under that provider. The plugin writes `omp-<profile>` entries and turns `omp` on once, as described in [Upgrading to 6.0](#upgrading-to-60); it never changes how the bundled provider runs.
 
 OMP `18.1.15` is the oldest version tested end to end. The direct provider's hard compatibility gate is `rpc-ui` protocol v2: metadata-free legacy ready frames and v1-only runtimes are rejected before a provider session opens because they cannot support the advertised persistence and conversation-rewind capabilities. Typed tool approvals remain capability-gated and fall back as described above. For terminal completion, a matching `agent_end.requestId` is authoritative and mismatches are ignored before state changes. Released OMP 18.2.x builds that omit that field use an ordered fallback requiring a fresh correlated native user entry followed by current-turn assistant activity, an idle non-compacting runtime, and no conflicting permission, tool, steer, or child-session work. Ambiguous events while OMP is active are ignored; unresolved ambiguity after confirmed idle fails only the Paseo turn. This trades a bounded residual same-agent stale-event risk for compatibility with released OMP instead of terminating and lazily restarting the runtime after every later prompt. Paseo clients, including mobile clients inside reconnect grace, do not own or terminate the daemon-managed OMP session.
 
@@ -149,7 +147,7 @@ Paseo 0.20.3 is the minimum supported release. The controlled Docker canary is p
 
 Paseo releases idle resumable agent runtimes after one hour; the agent stays listed as `closed` and the next prompt resumes the same OMP session. The plugin vetoes that release while the session has a running turn, a pending permission, an active subagent, or OMP background async work, and while OMP does not report a settled state (the plugin needs the `hasPendingAsyncWork` and `isSettled` fields in OMP's `get_state`; builds without them are never released). Set `agents.idleRuntimeCleanup: false` in the Paseo config to disable idle release for every provider.
 
-Install, update, disable, or remove `paseo-omp` independently of the bundled provider. On a new install the snapshot lists only the bundled `omp` provider until you enable `omp-plugin` as described in [Plugin provider opt-in](#plugin-provider-opt-in); a bundled `omp` entry is never modified by this plugin.
+Install, update, disable, or remove `paseo-omp` independently of the bundled provider. Removing the plugin leaves the `omp` and `omp-<profile>` entries in the Paseo config.
 
 ## Output and credential boundary
 

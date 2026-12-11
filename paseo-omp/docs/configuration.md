@@ -59,7 +59,7 @@ These options cover plugin-specific profile overrides. Host-wide inherited envir
 
 ## Session limit
 
-**OMP → Plugin provider → Session limit** caps how many OMP Plugin sessions can be open on the host at once. One count covers the default provider, every `OMP · <profile>` provider, and every configured provider that extends them. Idle agents count while their sessions are open; archiving an agent closes its session. The default is 32 and the maximum is 64. At the limit, a new agent fails with `OMP session limit reached (<limit> open sessions)` before any OMP process starts. Archive idle agents or raise the limit; a new value applies to the next session that opens and leaves open sessions running.
+**OMP → Overview → Session limit** caps how many OMP agents can have open sessions on the host at once. One count covers Paseo's `omp` provider and every configured provider that extends it, including the `omp-<profile>` providers, and background agents. Agents that are starting, idle or running count; archived, closed and failed agents do not. The default is 32 and the maximum is 64. At the limit, opening another OMP agent (creating, resuming or importing one) fails with `OMP session limit reached (<limit> open sessions)` before any OMP process starts. Loading an agent's history is never refused. Archive idle agents or raise the limit; a new value applies to the next open and leaves open sessions running.
 
 ## OMP-native plugins
 

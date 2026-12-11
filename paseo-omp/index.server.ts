@@ -1,4 +1,4 @@
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { resolveGeneratedImages } from "./server/generated-images";
 import { resolveListHubProcesses, resolveTailHubLog } from "./server/hub";
 import { ompImageCache, resolveGetOmpImage } from "./server/image-cache";
@@ -25,12 +25,17 @@ import {
   resolveMutateOmpPluginConfig,
 } from "./server/omp-plugins";
 import { readOmpPromptFiles } from "./server/omp-prompt-files";
-import { resolveListOmpProviders } from "./server/omp-providers";
+import {
+  discoverOmpProfiles,
+  resolveListOmpProviders,
+  syncOmpProviderConfig,
+} from "./server/omp-providers";
 import { resolveListOmpRuleFirings } from "./server/omp-rule-firings";
 import { resolveSetOmpRuleEnabled } from "./server/omp-rule-switch";
 import { resolveTestOmpRules } from "./server/omp-rule-test";
 import { resolveListOmpRules } from "./server/omp-rules";
 import { resolveListOmpSecurity } from "./server/omp-security";
+import { assertOmpSessionCapacity } from "./server/omp-session-limit";
 import { resolveListOmpSettings, resolveUpdateOmpSettings } from "./server/omp-settings";
 import {
   resolveDeleteOmpManagedSkill,
@@ -42,15 +47,6 @@ import { resolveGetOmpUpdateStatus, resolveInstallOmpUpdate } from "./server/omp
 import { OmpOperationalFailureCollector } from "./server/operational-failure-diagnostics";
 import { withOmpStore } from "./server/paths";
 import { OmpProtocolViolationCollector } from "./server/protocol-violation-diagnostics";
-import { withOmpSessionOpenEnv } from "./server/provider/host-tools";
-import { pluginProvidersRequireConfiguration } from "./server/provider/opt-in";
-import {
-  createProfileOmpProvider,
-  discoverOmpProfiles,
-  discoverOmpProfilesSync,
-} from "./server/provider/profile-providers";
-import { createOmpProvider } from "./server/provider/registration";
-import { OmpSessionLimit } from "./server/provider/session-limit";
 import { resolveGetOmpProviderHealth } from "./server/provider-diagnostics";
 import { resolveListOmpQuotas } from "./server/quota";
 import { ompRuleNoticeRow } from "./server/rule-notices";
@@ -115,7 +111,7 @@ import { readOmpToolConfig, writeOmpToolConfig } from "./shared/omp-tool-config"
 import { getOmpUpdateStatus, installOmpUpdate } from "./shared/omp-update";
 import { getOmpProviderHealth } from "./shared/provider-diagnostics";
 import { getOmpImage } from "./shared/provider-image";
-import { providerLaunchSettings } from "./shared/provider-launch-settings";
+import { DEFAULT_MAX_SESSIONS, providerLaunchSettings } from "./shared/provider-launch-settings";
 import { listOmpQuotas } from "./shared/quota";
 import { cancelOmpSubagent, steerOmpSubagent } from "./shared/subagents";
 import { getOmpSupportReport } from "./shared/support-diagnostics";
@@ -133,34 +129,25 @@ export default function contribute(server: PluginServerContext) {
     throw new OmpPublicError("OMP host launch settings are unavailable");
   };
   const browserAuthorizationRegistry = new OmpBrowserAuthorizationRegistry();
-  const sessionLimit = new OmpSessionLimit(async () => {
-    const current = await launchSettings.read();
-    return current.status === "ready" ? current.values.maxSessions : undefined;
-  });
-  const removeSessionLimitListener = launchSettings.subscribe(() => sessionLimit.refresh());
   const subagentControlRegistry = new OmpSubagentControlRegistry();
   const protocolViolations = new OmpProtocolViolationCollector();
   const operationalFailures = new OmpOperationalFailureCollector();
   const accounts = new OmpAccounts(resolveHostInheritEnv);
   const removeAccountsListener = launchSettings.subscribe(() => accounts.forgetSnapshots());
   const mcps = new OmpMcps();
-  const profiles = discoverOmpProfilesSync();
-  const requiresConfiguration = pluginProvidersRequireConfiguration();
-  server.handle(listOmpStores, async () => ({ profiles: await discoverOmpProfiles() }));
-  server.handle(listOmpProviders, (_input, { paseo }) => resolveListOmpProviders(paseo));
-  for (const profile of profiles) {
-    server.registerProvider({
-      ...createProfileOmpProvider(profile, {
-        browserAuthorizationRegistry,
-        sessionLimit,
-        subagentControlRegistry,
-        reportProtocolViolation: protocolViolations.report,
-        reportOperationalFailure: operationalFailures.report,
-        resolveHostInheritEnv,
-      }),
-      requiresConfiguration,
+  // Moves the host onto native `omp` providers. A failure keeps the lists usable; the next call retries.
+  const syncProviderConfig = (paseo: PluginHandlerContext["paseo"]) =>
+    syncOmpProviderConfig(paseo).catch((error: unknown) => {
+      console.error("paseo-omp: could not update the OMP providers in the Paseo config", error);
     });
-  }
+  server.handle(listOmpStores, async (_input, { paseo }) => {
+    await syncProviderConfig(paseo);
+    return { profiles: await discoverOmpProfiles() };
+  });
+  server.handle(listOmpProviders, async (_input, { paseo }) => {
+    await syncProviderConfig(paseo);
+    return resolveListOmpProviders(paseo);
+  });
   server.handle(listHubProcesses, resolveListHubProcesses);
   server.handle(tailHubLog, resolveTailHubLog);
   server.handle(listOmpQuotas, scoped(resolveListOmpQuotas));
@@ -286,29 +273,22 @@ export default function contribute(server: PluginServerContext) {
     resolveSteerOmpSubagent(input, subagentControlRegistry),
   );
   const removeTurnRows = registerOmpTurnRows(server, [ompRuleNoticeRow]);
-  const removeSessionOpenHook = server.before("agent.session_open", ({ request }) => {
-    if (request.provider !== "omp-plugin" && !request.provider.startsWith("omp-plugin-")) return;
-    return withOmpSessionOpenEnv(request);
-  });
-  server.registerProvider({
-    ...createOmpProvider({
-      browserAuthorizationRegistry,
-      sessionLimit,
-      subagentControlRegistry,
-      reportProtocolViolation: protocolViolations.report,
-      reportOperationalFailure: operationalFailures.report,
-      resolveHostInheritEnv,
-    }),
-    requiresConfiguration,
-  });
+  const removeSessionLimitHook = server.addHook(
+    "agent.open.before",
+    async ({ request }, context) => {
+      const current = await launchSettings.read();
+      const maxSessions =
+        current.status === "ready" ? current.values.maxSessions : DEFAULT_MAX_SESSIONS;
+      await assertOmpSessionCapacity(request, context, maxSessions);
+    },
+  );
   return () => {
     browserAuthorizationRegistry.clear();
     accounts.stop();
     removeAccountsListener();
     mcps.stop();
-    removeSessionLimitListener();
     subagentControlRegistry.clear();
     removeTurnRows();
-    removeSessionOpenHook();
+    removeSessionLimitHook();
   };
 }

@@ -214,9 +214,8 @@ test("registered RPC handlers carry store selection across asynchronous resolver
       handlers.set(contract.name, handler);
     },
     on: () => () => {},
-    before: () => () => {},
+    addHook: () => () => {},
     registerSettings: () => ({ subscribe: () => () => {} }),
-    registerProvider: () => {},
   } as unknown as PluginServerContext);
   expect(typeof cleanup).toBe("function");
   try {

@@ -995,7 +995,7 @@ describe.skipIf(ON_WINDOWS)("auth broker", () => {
         handlers.set(contract.name, handler);
       },
       on: () => () => {},
-      before: () => () => {},
+      addHook: () => () => {},
       registerSettings: () => ({
         read: async () => ({ status: "ready", revision: 1, values: { inheritEnv } }),
         subscribe(listener: () => void) {
@@ -1003,7 +1003,6 @@ describe.skipIf(ON_WINDOWS)("auth broker", () => {
           return () => {};
         },
       }),
-      registerProvider: () => {},
     } as unknown as PluginServerContext);
     try {
       const list = (input: unknown) => handlers.get("paseo-omp.list-accounts")?.(input);

@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   negotiateProviderCapabilities,
-  type ProviderRegistration,
   requireProviderCapabilities,
 } from "@getpaseo/plugin/server/provider";
 import { build } from "esbuild";
@@ -63,10 +62,9 @@ async function supportReportFromBundle(entryPath: string): Promise<string> {
   const handlers: Array<[{ name: string }, unknown]> = [];
   const cleanup = module.default({
     on: () => () => {},
-    before: () => () => {},
+    addHook: () => () => {},
     handle: (contract: { name: string }, handler: unknown) => handlers.push([contract, handler]),
     registerSettings: () => ({ subscribe: () => () => {} }),
-    registerProvider: () => {},
   });
   try {
     const registration = handlers.find(
@@ -163,14 +161,13 @@ describe("plugin server bundle", () => {
       try {
         const module = factory(runtimeRequire);
         if (typeof module.default !== "function") throw new Error("Missing server contribution");
-        const providers: ProviderRegistration[] = [];
         const handlers: Array<[{ name: string }, unknown]> = [];
         const settings: unknown[] = [];
-        const beforeHooks: unknown[] = [];
+        const hooks: unknown[] = [];
         const cleanup = module.default({
           on: () => () => {},
-          before: (...args: unknown[]) => {
-            beforeHooks.push(args);
+          addHook: (...args: unknown[]) => {
+            hooks.push(args);
             return () => {};
           },
           handle: (contract: { name: string }, handler: unknown) =>
@@ -182,7 +179,6 @@ describe("plugin server bundle", () => {
               subscribe: () => () => {},
             };
           },
-          registerProvider: (provider: ProviderRegistration) => providers.push(provider),
         });
         const names = handlers.map(([contract]) => contract.name);
         expect(new Set(names).size).toBe(names.length);
@@ -246,106 +242,23 @@ describe("plugin server bundle", () => {
         ) as { version: string };
         const supportReport = await supportRegistration?.[1]({ force: true });
         expect(supportReport?.report).toContain(`paseo_omp.version: ${packageManifest.version}`);
-        expect(beforeHooks).toHaveLength(1);
-        const [hookName, hook] = beforeHooks[0] as [
+        expect(hooks).toHaveLength(1);
+        const [hookName, hook] = hooks[0] as [
           string,
-          (event: {
-            request: {
-              agentId: string;
-              workspaceId: string | null;
-              provider: string;
-              cwd: string;
-              reason?: string;
-              purpose?: string;
-              env: Record<string, string>;
-            };
-          }) => unknown,
+          (
+            event: { request: { agentId: string; provider: string; purpose: string } },
+            context: unknown,
+          ) => Promise<unknown>,
         ];
-        expect(hookName).toBe("agent.session_open");
-        expect(
-          hook({
-            request: {
-              agentId: "plugin-agent",
-              workspaceId: "plugin-workspace",
-              provider: "omp-plugin",
-              cwd: "/workspace",
-              env: { PASEO_AGENT_ID: "spoofed" },
-            },
-          }),
-        ).toEqual(
-          expect.objectContaining({
-            env: {
-              PASEO_AGENT_ID: "plugin-agent",
-              PASEO_WORKSPACE_ID: "plugin-workspace",
-            },
-          }),
-        );
-        // The same registered hook derives the history marker from the host's purpose only, and
-        // discards any caller-supplied value otherwise.
-        const identity = {
-          agentId: "plugin-agent",
-          workspaceId: "plugin-workspace",
-          provider: "omp-plugin",
-          cwd: "/workspace",
-        };
-        expect(
-          hook({
-            request: {
-              ...identity,
-              reason: "resume",
-              purpose: "history",
-              env: { PASEO_OMP_SESSION_PURPOSE: "spoofed" },
-            },
-          }),
-        ).toEqual(
-          expect.objectContaining({
-            env: {
-              PASEO_AGENT_ID: "plugin-agent",
-              PASEO_WORKSPACE_ID: "plugin-workspace",
-              PASEO_OMP_SESSION_PURPOSE: "history",
-            },
-          }),
-        );
-        expect(
-          hook({
-            request: {
-              ...identity,
-              reason: "resume",
-              purpose: "interactive",
-              env: { PASEO_OMP_SESSION_PURPOSE: "history" },
-            },
-          }),
-        ).toEqual(
-          expect.objectContaining({
-            env: { PASEO_AGENT_ID: "plugin-agent", PASEO_WORKSPACE_ID: "plugin-workspace" },
-          }),
-        );
-        expect(
-          hook({
-            request: {
-              agentId: "builtin-agent",
-              workspaceId: "builtin-workspace",
-              provider: "omp",
-              cwd: "/workspace",
-              env: {},
-            },
-          }),
-        ).toBeUndefined();
-        expect(providers).toEqual([
-          expect.objectContaining({ id: "omp-plugin", label: "OMP Plugin" }),
-        ]);
-        const provider = providers[0];
-        if (!provider) throw new Error("Registered provider is missing");
-        const connection = await provider.connect({
-          versions: [1],
-          capabilities: ["prompt.message", "prompt.steer", "session.configure"],
-        });
-        expect(connection.capabilities).toEqual([
-          "prompt.message",
-          "prompt.steer",
-          "session.configure",
-        ]);
-        await connection.close();
+        expect(hookName).toBe("agent.open.before");
+        const context = { paseo: { config: { get: async () => ({ config: { providers: {} } }) } } };
+        // Neither a history open nor a non-OMP agent counts sessions or changes the request.
+        await expect(
+          hook({ request: { agentId: "a", provider: "omp", purpose: "history" } }, {}),
+        ).resolves.toBeUndefined();
+        await expect(
+          hook({ request: { agentId: "a", provider: "claude", purpose: "interactive" } }, context),
+        ).resolves.toBeUndefined();
         expect(typeof cleanup).toBe("function");
       } finally {
         process.chdir(originalCwd);

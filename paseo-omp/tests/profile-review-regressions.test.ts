@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, test, vi } from "vitest";
 import { resolveListOmpMemory } from "../server/memory";
 import { resolveListOmpConfig } from "../server/omp-config";
+import { discoverOmpProfiles, ompProviderConfigPatch } from "../server/omp-providers";
 import {
   ompAgentDir,
   ompCacheDir,
@@ -13,10 +14,6 @@ import {
   ompStateDir,
   withOmpStore,
 } from "../server/paths";
-import {
-  createProfileOmpProvider,
-  discoverOmpProfiles,
-} from "../server/provider/profile-providers";
 import { resolveListOmpQuotas } from "../server/quota";
 import { OmpProfileNameSchema, OmpStoreSchema } from "../shared/omp-store";
 
@@ -58,33 +55,16 @@ test("OMP 18.1.15 names agree across discovery, store selectors and provider ide
   }
   expect(await discoverOmpProfiles({ HOME: home })).toEqual(["team.prod", "work_2"]);
   expect(OmpStoreSchema.parse({ profile: " team.prod " })).toEqual({ profile: "team.prod" });
-  expect(createProfileOmpProvider("team.prod", { environment: { HOME: home } }).id).toBe(
-    "omp-plugin-team.prod",
+  // Daemon config ids allow only [a-z0-9-], so dotted and underscored profiles get no provider.
+  const patch = ompProviderConfigPatch(
+    { providers: {}, metadataGeneration: { providers: [] } } as never,
+    ["team.prod", "work_2", "team-prod"],
+    { enableOmp: false, environment: { HOME: home } },
   );
+  expect(Object.keys(patch?.providers ?? {})).toEqual(["omp-team-prod"]);
   for (const name of [...invalid, "", "..", ".hidden", "../other", "x".repeat(65)]) {
     expect(OmpProfileNameSchema.safeParse(name).success, name).toBe(false);
   }
-});
-
-test("fixed-profile catalog keys distinguish effective commands, role models, env and settings", async () => {
-  const home = await fixture();
-  const provider = createProfileOmpProvider("work", { environment: { HOME: home } });
-  const key = (providerOptions: Record<string, unknown> = {}, settings = {}) =>
-    provider.getCatalogCacheKey({ scope: "workspace", cwd: "/repo", providerOptions, settings });
-  const baseline = await key();
-  for (const options of [
-    { command: ["/opt/other-omp"] },
-    { command: ["doppler", "run", "--project", "test", "--", "omp"] },
-    { params: { smolModel: "fixture/small" } },
-    { params: { slowModel: "fixture/large" } },
-    { params: { planModel: "fixture/plan" } },
-    { env: { MODEL_FILTER: "fixture/*" } },
-    { inheritEnv: ["CUSTOM_PROVIDER_KEY"] },
-  ])
-    expect(await key(options), JSON.stringify(options)).not.toBe(baseline);
-  expect(await key({}, { catalog: "alternate" })).not.toBe(baseline);
-  expect(await key({ env: { FIXTURE_API_KEY: "first" } })).toBeUndefined();
-  expect(await key({ env: { MODEL_FILTER: "fixture/*" } })).toBeUndefined();
 });
 
 test.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
