@@ -4,7 +4,7 @@ Open the global **OMP** sidebar to browse and edit machine-wide state, or open t
 
 ## Providers
 
-Agents run on Paseo's bundled `omp` provider. Paseo ships it turned off. The first time an app loads the plugin's OMP views or pills, the plugin turns it on and records that in `<PASEO_HOME>/plugin-data/paseo-omp/native-omp-enabled.json`, so turning `omp` off later sticks.
+Agents run on Paseo's bundled `omp` provider. Paseo ships it turned off. The first time an app loads the plugin's OMP views or pills, the plugin turns it on and records that in `<PASEO_HOME>/plugin-data/paseo-omp/provider-state.json`, so turning `omp` off later sticks. The same file lists the provider entries the plugin created; it never changes or removes any other entry.
 
 For each named OMP profile the plugin writes a provider entry that extends `omp`, as described in [Named OMP profiles](../README.md#named-omp-profiles):
 
@@ -25,7 +25,7 @@ For each named OMP profile the plugin writes a provider entry that extends `omp`
 }
 ```
 
-These are ordinary Paseo provider entries. Paseo's provider fields apply to `omp` and to every entry extending it: `command`, `env`, `models`, `additionalModels`, `paseoTools`, and the role-model and session options of Paseo's `omp` provider. `disallowedTools` is read but not passed to OMP in Paseo 0.20.3, so it has no effect ([getpaseo/paseo#8914](https://github.com/getpaseo/paseo/issues/8914)); turn tools off in OMP's own settings instead. The plugin keeps `OMP_PROFILE` and `PI_CODING_AGENT_DIR` of the entries it wrote and leaves everything else you set. A `--profile` in an entry's `command` beats its env, as it does in OMP.
+These are ordinary Paseo provider entries. Paseo's provider fields apply to `omp` and to every entry extending it: `command`, `env`, `models`, `additionalModels`, `paseoTools`, and the role-model and session options of Paseo's `omp` provider. `disallowedTools` is read but not passed to OMP in Paseo 0.20.3, so it has no effect ([getpaseo/paseo#8914](https://github.com/getpaseo/paseo/issues/8914)); turn tools off in OMP's own settings instead. On the entries it created, the plugin keeps the label, `OMP_PROFILE` and `PI_CODING_AGENT_DIR` and leaves everything else you set. A `--profile` in an entry's `command` beats its env, as it does in OMP.
 
 The plugin decides which store an agent uses from its provider entry, so OMP popovers and pills follow the same rule. Model, mode, thinking level, system prompt, persistence, MCP servers, workspace and agent environment use Paseo's standard controls.
 

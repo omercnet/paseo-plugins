@@ -195,6 +195,20 @@ describe("OMP support report", () => {
     expect(oversized).toContain("collection_error: report-size-limit");
     expect(getOmpSupportReport.output.safeParse({ report: oversized }).success).toBe(true);
   });
+
+  test("counts the provider conflicts of the last sync without naming them", async () => {
+    const operational = new OmpOperationalFailureCollector(() => new Date());
+    const result = await resolveGetOmpSupportReport({}, operational, {
+      loadHealth: async () => providerHealth(),
+      providerConflicts: () => 2,
+    });
+    expect(result.report).toContain("providers.conflict_count: 2\n");
+    const none = await resolveGetOmpSupportReport({}, operational, {
+      loadHealth: async () => providerHealth(),
+      providerConflicts: () => 0,
+    });
+    expect(none.report).not.toContain("providers.conflict_count");
+  });
 });
 
 describe("operational failure aggregation", () => {
