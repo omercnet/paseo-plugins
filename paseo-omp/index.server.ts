@@ -32,7 +32,7 @@ import { resolveSetOmpRuleEnabled } from "./server/omp-rule-switch";
 import { resolveTestOmpRules } from "./server/omp-rule-test";
 import { resolveListOmpRules } from "./server/omp-rules";
 import { resolveListOmpSecurity } from "./server/omp-security";
-import { assertOmpSessionCapacity } from "./server/omp-session-limit";
+import { registerOmpSessionLimit } from "./server/omp-session-limit";
 import { resolveListOmpSettings, resolveUpdateOmpSettings } from "./server/omp-settings";
 import {
   resolveDeleteOmpManagedSkill,
@@ -253,22 +253,17 @@ export default function contribute(server: PluginServerContext) {
   const removeSubagents = registerOmpSubagents(server);
   const removeTurnRows = registerOmpTurnRows(server, [ompRuleNoticeRow]);
   const removeHubCleanup = registerOmpHubCleanup(server, operationalFailures.report);
-  const removeSessionLimitHook = server.addHook(
-    "agent.open.before",
-    async ({ request }, context) => {
-      const current = await launchSettings.read();
-      const maxSessions =
-        current.status === "ready" ? current.values.maxSessions : DEFAULT_MAX_SESSIONS;
-      await assertOmpSessionCapacity(request, context, maxSessions);
-    },
-  );
+  const removeSessionLimit = registerOmpSessionLimit(server, async () => {
+    const current = await launchSettings.read();
+    return current.status === "ready" ? current.values.maxSessions : DEFAULT_MAX_SESSIONS;
+  });
   return async () => {
     accounts.stop();
     removeAccountsListener();
     mcps.stop();
     removeTurnRows();
     removeHubCleanup();
-    removeSessionLimitHook();
+    removeSessionLimit();
     await removeSubagents();
   };
 }
