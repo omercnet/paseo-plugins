@@ -18,7 +18,7 @@ const PILLS: readonly { key: ComposerPillKey; label: string; hint: string }[] = 
   {
     key: "mcp",
     label: "MCP",
-    hint: "OMP-native server controls on OMP Plugin agents",
+    hint: "OMP-native server controls on OMP agents",
   },
   {
     key: "hub",

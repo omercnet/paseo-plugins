@@ -58,13 +58,13 @@ function ProviderLaunchSettingsControls({ settings }: { settings: ReadySettings 
     <View style={{ gap: 12 }}>
       <SettingsSection
         title="Inherited environment"
-        info="Applies to the OMP commands this plugin runs on this host, such as account sign-in and model refresh. Names are stored, but values are read only from the daemon environment when OMP starts."
+        info="Only for the omp commands this plugin runs itself, such as account sign-in and model refresh. OMP agents already get the whole daemon environment from Paseo. Names are stored; values are read from the daemon environment when the command starts."
       >
         <SettingsCard>
           <SettingsInput
             key={savedNames}
             label="Daemon variable names"
-            hint="Comma-separated names. Each selected value is available to OMP and its child processes."
+            hint="Comma-separated names, passed to those commands and anything they start."
             initialValue={savedNames}
             onChangeText={setRawNames}
             placeholder="ACME_OMP_API_KEY, ACME_OMP_URL"
