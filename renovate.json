@@ -40,11 +40,6 @@
       "groupName": "Paseo"
     },
     {
-      "description": "Keep OMP SDK packages on the same release",
-      "matchPackageNames": ["/^@oh-my-pi\\//"],
-      "groupName": "OMP SDK"
-    },
-    {
       "description": "The Paseo app provides React, React DOM (test-only here) and React Native; the catalog pins its versions, whichever manager reads it",
       "matchPackageNames": ["react", "react-dom", "react-native"],
       "enabled": false
