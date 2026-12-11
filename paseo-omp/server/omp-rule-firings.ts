@@ -5,7 +5,7 @@ import type { RpcInput } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { listOmpRuleFirings, OmpRuleFiring } from "../shared/omp-rules";
 import { currentOmpEnvironment } from "./paths";
-import { listOmpSessionDescriptors } from "./provider/session-descriptors";
+import { listOmpSessionDescriptors } from "./session-descriptors";
 
 export interface FiringLimits {
   /** Newest sessions to count. */

@@ -865,6 +865,12 @@ describe.skipIf(ON_WINDOWS)("authorization", () => {
 });
 
 describe("resolveCommand's workspace path", () => {
+  // resolveCommand only resolves the executable; any real one works, so these tests do not depend
+  // on an omp being installed on the host.
+  beforeEach(() => {
+    vi.stubEnv("OMP_COMMAND", process.execPath);
+  });
+
   test("a relative path is refused", async () => {
     await expect(resolveCommand("./workspace")).rejects.toThrow(
       "The workspace path must be an absolute directory",

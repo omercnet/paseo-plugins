@@ -19,7 +19,7 @@ import {
 import { inOmpScope, readRegularFile } from "./omp-rules";
 import { runSettingsMutation } from "./omp-settings";
 import { ompAgentDir } from "./paths";
-import { OmpPublicError } from "./provider/security";
+import { OmpPublicError } from "./security";
 
 const MAX_ENTRIES_PER_DIR = 200;
 const MAX_ITEMS = 500;

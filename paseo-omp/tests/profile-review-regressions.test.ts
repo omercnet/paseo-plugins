@@ -2,9 +2,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { resolveListOmpMemory } from "../server/memory";
 import { resolveListOmpConfig } from "../server/omp-config";
+import { discoverOmpProfiles, planOmpProviderConfig } from "../server/omp-providers";
 import {
   ompAgentDir,
   ompCacheDir,
@@ -13,13 +14,14 @@ import {
   ompStateDir,
   withOmpStore,
 } from "../server/paths";
-import {
-  createProfileOmpProvider,
-  discoverOmpProfiles,
-} from "../server/provider/profile-providers";
 import { resolveListOmpQuotas } from "../server/quota";
-import { OmpProfileNameSchema, OmpStoreSchema, storeForProvider } from "../shared/omp-store";
+import { OmpProfileNameSchema, OmpStoreSchema } from "../shared/omp-store";
 
+beforeEach(() => {
+  for (const name of ["OMP_PROFILE", "PI_PROFILE", "PI_CODING_AGENT_DIR", "PI_CONFIG_DIR"]) {
+    vi.stubEnv(name, undefined);
+  }
+});
 const directories: string[] = [];
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -58,36 +60,51 @@ test("OMP 18.1.15 names agree across discovery, store selectors and provider ide
   }
   expect(await discoverOmpProfiles({ HOME: home })).toEqual(["team.prod", "work_2"]);
   expect(OmpStoreSchema.parse({ profile: " team.prod " })).toEqual({ profile: "team.prod" });
-  expect(createProfileOmpProvider("team.prod", { environment: { HOME: home } }).id).toBe(
-    "omp-plugin-team.prod",
+  // Daemon config ids allow only [a-z0-9-]: `.` and `_` become `-`, and a profile already named
+  // like the id keeps it over the one whose name maps to it.
+  const { patch } = planOmpProviderConfig(
+    { providers: {}, metadataGeneration: { providers: [] } } as never,
+    ["team.prod", "work_2", "team-prod"],
+    { enableOmp: false, managed: new Set(), environment: { HOME: home } },
   );
-  expect(storeForProvider("omp-plugin-team.prod")).toEqual({ profile: "team.prod" });
+  expect(patch?.providers).toEqual({
+    "omp-team-prod": expect.objectContaining({
+      env: expect.objectContaining({ OMP_PROFILE: "team-prod" }),
+    }),
+    "omp-work-2": expect.objectContaining({
+      env: expect.objectContaining({ OMP_PROFILE: "work_2" }),
+    }),
+  });
   for (const name of [...invalid, "", "..", ".hidden", "../other", "x".repeat(65)]) {
     expect(OmpProfileNameSchema.safeParse(name).success, name).toBe(false);
-    expect(storeForProvider(`omp-plugin-${name}`), name).toBeUndefined();
   }
-  expect(storeForProvider("omp-plugin- team.prod ")).toBeUndefined();
 });
 
-test("fixed-profile catalog keys distinguish effective commands, role models, env and settings", async () => {
+test("a migrated omp-plugin reference names a provider that discovery writes", async () => {
   const home = await fixture();
-  const provider = createProfileOmpProvider("work", { environment: { HOME: home } });
-  const key = (providerOptions: Record<string, unknown> = {}, settings = {}) =>
-    provider.getCatalogCacheKey({ scope: "workspace", cwd: "/repo", providerOptions, settings });
-  const baseline = await key();
-  for (const options of [
-    { command: ["/opt/other-omp"] },
-    { command: ["doppler", "run", "--project", "test", "--", "omp"] },
-    { params: { smolModel: "fixture/small" } },
-    { params: { slowModel: "fixture/large" } },
-    { params: { planModel: "fixture/plan" } },
-    { env: { MODEL_FILTER: "fixture/*" } },
-    { inheritEnv: ["CUSTOM_PROVIDER_KEY"] },
-  ])
-    expect(await key(options), JSON.stringify(options)).not.toBe(baseline);
-  expect(await key({}, { catalog: "alternate" })).not.toBe(baseline);
-  expect(await key({ env: { FIXTURE_API_KEY: "first" } })).toBeUndefined();
-  expect(await key({ env: { MODEL_FILTER: "fixture/*" } })).toBeUndefined();
+  for (const name of ["team.prod", "plugin", "work_2"]) {
+    await mkdir(join(home, ".omp", "profiles", name), { recursive: true });
+  }
+  const environment = { HOME: home };
+  const profiles = await discoverOmpProfiles(environment);
+  const legacy = ["omp-plugin-team.prod", "omp-plugin-plugin", "omp-plugin-work_2", "omp-plugin"];
+  const { patch } = planOmpProviderConfig(
+    {
+      providers: {},
+      metadataGeneration: { providers: [] },
+      agentProfiles: legacy.map((provider) => ({ id: provider, name: provider, provider })),
+    } as never,
+    profiles,
+    { enableOmp: false, managed: new Set(), environment },
+  );
+  const migrated = patch?.agentProfiles?.map((profile) => profile.provider);
+  expect(migrated).toEqual(["omp-team-prod", "omp-profile-plugin", "omp-work-2", "omp"]);
+  expect(Object.keys(patch?.providers ?? {}).sort()).toEqual([
+    "omp-profile-plugin",
+    "omp-team-prod",
+    "omp-work-2",
+  ]);
+  expect(patch?.removeProviders).toBeUndefined();
 });
 
 test.skipIf(process.platform !== "linux" && process.platform !== "darwin")(

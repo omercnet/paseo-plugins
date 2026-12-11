@@ -15,6 +15,13 @@ export function withOmpStore<T>(store: OmpStore | undefined, operation: () => T)
   return storeContext.run(ServerOmpStoreSchema.parse(store ?? {}), operation);
 }
 
+/** Paseo resolves its home the same way, so an isolated daemon keeps plugin data in its own home. */
+export function paseoHomeDir(environment: NodeJS.ProcessEnv = process.env): string {
+  const raw = environment.PASEO_HOME ?? "~/.paseo";
+  const home = raw === "~" || raw.startsWith("~/") ? join(homedir(), raw.slice(1)) : raw;
+  return resolve(home);
+}
+
 const WINDOWS_CASE_INSENSITIVE_ENV = ["PATH", "PATHEXT", "SystemRoot"] as const;
 
 /**

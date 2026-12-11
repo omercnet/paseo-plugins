@@ -2,13 +2,10 @@ import type { PaseoProviderSnapshotResult } from "@getpaseo/client";
 import { describe, expect, test } from "vitest";
 import {
   formatOmpVersion,
-  hasEnabledPluginProvider,
   loadReadyProviderSnapshot,
   lspTone,
   mcpTone,
-  pluginProviderEnabledFromSnapshot,
   processTone,
-  promptFileNotices,
   refreshProviderDiagnostics,
   rpcUiTone,
   selectKnownOmpProviders,
@@ -165,79 +162,20 @@ describe("storage summaries", () => {
 });
 
 describe("selectKnownOmpProviders", () => {
-  test("keeps native and plugin OMP ids, including prototype-like ids safely", () => {
+  test("keeps only the given OMP provider ids, including prototype-like ids safely", () => {
     const entries: PaseoProviderSnapshotResult["entries"] = [
       { provider: "omp", status: "ready", enabled: true, label: "OMP" },
       { provider: "omp-plugin", status: "ready", enabled: true, label: "OMP Plugin" },
-      { provider: "omp-plugin-team-beta", status: "ready", enabled: true, label: "OMP Team Beta" },
-      { provider: "omp-plugin-invalid/name", status: "ready", enabled: true },
+      { provider: "omp-work", status: "ready", enabled: false, label: "OMP · work" },
       { provider: "constructor", status: "ready", enabled: true },
       { provider: "toString", status: "ready", enabled: true },
       { provider: "claude", status: "ready", enabled: true, label: "Claude" },
     ];
 
-    expect(selectKnownOmpProviders(entries)).toEqual([
+    expect(selectKnownOmpProviders(entries, ["omp", "omp-work"])).toEqual([
       { id: "omp", label: "OMP", status: "ready", enabled: true },
-      { id: "omp-plugin", label: "OMP Plugin", status: "ready", enabled: true },
-      { id: "omp-plugin-team-beta", label: "OMP Team Beta", status: "ready", enabled: true },
+      { id: "omp-work", label: "OMP · work", status: "ready", enabled: false },
     ]);
-  });
-});
-
-describe("hasEnabledPluginProvider", () => {
-  const entry = (
-    provider: string,
-    enabled: boolean,
-  ): PaseoProviderSnapshotResult["entries"][number] => ({
-    provider,
-    status: "ready",
-    enabled,
-  });
-
-  test("the built-in omp provider never counts as the plugin provider", () => {
-    expect(hasEnabledPluginProvider([entry("omp", true), entry("omp-plugin", false)])).toBe(false);
-  });
-
-  test("a missing plugin provider is off", () => {
-    expect(hasEnabledPluginProvider([entry("omp", true), entry("claude", true)])).toBe(false);
-  });
-
-  test("an enabled profile provider keeps the tab when the base provider is off", () => {
-    expect(
-      hasEnabledPluginProvider([entry("omp-plugin", false), entry("omp-plugin-team-beta", true)]),
-    ).toBe(true);
-  });
-});
-
-describe("pluginProviderEnabledFromSnapshot", () => {
-  const files = {
-    appendSystemFile: true,
-    systemFile: false,
-    hostAppendPrompt: true,
-  } as Parameters<typeof promptFileNotices>[0];
-
-  // A query that is still loading or has failed both leave `data` undefined.
-  test("a pending snapshot keeps the APPEND_SYSTEM.md notice", () => {
-    const enabled = pluginProviderEnabledFromSnapshot(undefined);
-    expect(enabled).toBe(true);
-    expect(promptFileNotices(files, enabled).map((notice) => notice.file)).toEqual([
-      "APPEND_SYSTEM.md",
-    ]);
-  });
-
-  test("a failed snapshot keeps the APPEND_SYSTEM.md notice", () => {
-    const failed = { data: undefined, error: new Error("providers unavailable") };
-    expect(promptFileNotices(files, pluginProviderEnabledFromSnapshot(failed.data))).toHaveLength(
-      1,
-    );
-  });
-
-  test("a settled snapshot decides from its entries", () => {
-    expect(
-      pluginProviderEnabledFromSnapshot({
-        entries: [{ provider: "omp", status: "ready", enabled: true }],
-      }),
-    ).toBe(false);
   });
 });
 
@@ -309,6 +247,7 @@ describe("provider snapshot convergence and forced refresh", () => {
     };
 
     const result = await refreshProviderDiagnostics({
+      providerIds: ["omp"],
       providers,
       async loadForcedHealth() {
         return forcedHealth;
@@ -340,6 +279,7 @@ describe("provider snapshot convergence and forced refresh", () => {
     };
 
     const result = await refreshProviderDiagnostics({
+      providerIds: ["omp"],
       providers,
       async loadForcedHealth() {
         return health();
@@ -375,7 +315,7 @@ test("Hub historical metadata is never presented as live process health", () => 
   ).toContain("1 unknown; partial access");
 });
 
-test("provider refresh includes registered profile aliases but excludes other runtimes", async () => {
+test("provider refresh asks for exactly the OMP providers it is given", async () => {
   let requested: string[] | undefined;
   const snapshot: PaseoProviderSnapshotResult = {
     entries: [],
@@ -395,12 +335,12 @@ test("provider refresh includes registered profile aliases but excludes other ru
         return snapshot;
       },
     },
-    providerIds: ["omp-plugin-team-beta", "omp-plugin", "codex", "omp-plugin-../invalid"],
+    providerIds: ["omp", "omp-work"],
     async loadForcedHealth() {
       return health();
     },
     cacheHealth() {},
     cacheProviders() {},
   });
-  expect(requested).toEqual(["omp", "omp-plugin", "omp-plugin-team-beta"]);
+  expect(requested).toEqual(["omp", "omp-work"]);
 });

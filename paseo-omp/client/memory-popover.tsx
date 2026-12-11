@@ -3,8 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { listOmpMemory } from "../shared/memory";
-import { storeForProvider, storeLabel } from "../shared/omp-store";
-import { ompStoreKey } from "./omp-store-state";
+import { storeLabel } from "../shared/omp-store";
+import { ompStoreKey, useOmpProviderLookup } from "./omp-store-state";
 import { PopoverFrame } from "./popover-frame";
 
 const MEMORY_POLL_MS = 15_000;
@@ -21,12 +21,16 @@ export function MemoryPopover(props: PluginComposerPillPopoverProps) {
 function MemoryBody({ theme, layout, agentId }: PluginComposerPillPopoverProps) {
   const agent = useAgent(agentId, ({ cwd, provider }) => ({ cwd, provider }));
   const cwd = agent?.cwd ?? "";
-  const store = storeForProvider(agent?.provider);
+  // Memory is shown for every agent, but which store it reads depends on the provider: a derived
+  // `omp-<profile>` agent reads its profile's store. Until the provider list has loaded, such an
+  // agent looks like a non-OMP one, so wait rather than briefly show the default store's facts.
+  const { omp, status: providers } = useOmpProviderLookup(agent?.provider);
+  const store = omp?.store;
   const loadMemory = useRpc(listOmpMemory);
   const memory = useQuery({
     queryKey: ["paseo-omp", "memory", ompStoreKey(store), cwd],
     queryFn: () => loadMemory({ cwd, store }),
-    enabled: cwd.length > 0,
+    enabled: cwd.length > 0 && providers === "success",
     refetchInterval: MEMORY_POLL_MS,
   });
   const styles = useMemo(
@@ -51,6 +55,8 @@ function MemoryBody({ theme, layout, agentId }: PluginComposerPillPopoverProps) 
   );
 
   const facts = memory.data?.facts ?? [];
+  const loading = providers === "pending" || memory.isLoading;
+  const failed = providers === "error" || memory.error;
 
   return (
     <View style={styles.root}>
@@ -59,12 +65,12 @@ function MemoryBody({ theme, layout, agentId }: PluginComposerPillPopoverProps) 
         <Text style={styles.muted}>{facts.length} facts</Text>
       </View>
       <Text style={styles.muted}>Shows local facts only.</Text>
-      {memory.isLoading ? <Text style={styles.muted}>Loading local Mnemopi facts…</Text> : null}
-      {memory.error ? <Text style={styles.error}>Could not read local Mnemopi facts.</Text> : null}
-      {!memory.isLoading && !memory.error && facts.length === 0 ? (
+      {loading ? <Text style={styles.muted}>Loading local Mnemopi facts…</Text> : null}
+      {failed ? <Text style={styles.error}>Could not read local Mnemopi facts.</Text> : null}
+      {!loading && !failed && facts.length === 0 ? (
         <Text style={styles.muted}>No local Mnemopi facts for this workspace.</Text>
       ) : null}
-      {!memory.isLoading && !memory.error && memory.data?.bank ? (
+      {!loading && !failed && memory.data?.bank ? (
         <Text style={styles.muted}>{memory.data.bank}</Text>
       ) : null}
       {facts.slice(0, PREVIEW_LIMIT).map((fact) => (

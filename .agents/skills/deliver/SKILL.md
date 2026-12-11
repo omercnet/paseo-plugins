@@ -49,9 +49,9 @@ $S agents <plugin>                    # recorded agent configs, e.g. config.mcpS
 
 ### 3. Consult Astra on the design
 
-Use `list_profiles`, take profile `astra` (provider `omp-plugin`, high thinking), and create a read-only advisor with `create_agent`:
+Use `list_profiles`, take profile `astra` (provider `omp`, high thinking), and create a read-only advisor with `create_agent`:
 
-- `provider`: `omp-plugin/<model id from the profile>` (the provider/model form is required; a bare `omp-plugin` is rejected).
+- `provider`: `omp/<model id from the profile>` (the provider/model form is required; a bare `omp` is rejected).
 - `settings`: `{"modeId":"full","thinkingOptionId":"high"}`. Omit `workspaceId` to inherit yours.
 - Prompt: repo path, plugin dir, issue link, your repro result, the exact files and symbols, your proposed design, and specific questions. State "READ-ONLY: do not edit, push, or run daemon lifecycle commands".
 

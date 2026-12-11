@@ -58,13 +58,13 @@ function ProviderLaunchSettingsControls({ settings }: { settings: ReadySettings 
     <View style={{ gap: 12 }}>
       <SettingsSection
         title="Inherited environment"
-        info="Applies to every OMP Plugin agent on this host. Names are stored, but values are read only from the daemon environment when OMP starts."
+        info="Only for the omp commands this plugin runs itself, such as account sign-in and model refresh. OMP agents already get the whole daemon environment from Paseo. Names are stored; values are read from the daemon environment when the command starts."
       >
         <SettingsCard>
           <SettingsInput
             key={savedNames}
             label="Daemon variable names"
-            hint="Comma-separated names. Each selected value is available to OMP and its child processes."
+            hint="Comma-separated names, passed to those commands and anything they start."
             initialValue={savedNames}
             onChangeText={setRawNames}
             placeholder="ACME_OMP_API_KEY, ACME_OMP_URL"
@@ -73,7 +73,6 @@ function ProviderLaunchSettingsControls({ settings }: { settings: ReadySettings 
           />
           <SettingsAction
             label="Save inherited environment"
-            hint="Profile-specific names remain additive for narrow exceptions."
             actionLabel="Save"
             disabled={settings.saving || rawNames === savedNames || !next.success}
             onPress={() => void save()}
@@ -101,13 +100,13 @@ function ProviderLaunchSettingsControls({ settings }: { settings: ReadySettings 
       </SettingsSection>
       <SettingsSection
         title="Session limit"
-        info="Applies to all OMP Plugin agents on this host together, including idle ones."
+        info="Counts every OMP agent on this host together, including idle ones and those on providers that extend omp."
       >
         <SettingsCard>
           <SettingsInput
             key={savedMaxSessions}
             label="Open sessions"
-            hint="New OMP Plugin agents are refused while this many sessions are open. Archive idle agents to free sessions."
+            hint="Opening another OMP agent is refused while this many have open sessions. Archive idle agents to free sessions."
             initialValue={savedMaxSessions}
             onChangeText={setRawMaxSessions}
             error={

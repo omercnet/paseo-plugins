@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { buildOmpMcpServerCommand, type OmpMcpServerAction } from "../shared/mcp";
 
-import { isOmpPluginProvider } from "./omp-store-state";
+import { useOmpProvider } from "./omp-store-state";
 import { PopoverFrame } from "./popover-frame";
 
 const GENERAL_ACTIONS = [
@@ -73,7 +73,7 @@ function McpBody({ theme, layout, close, agentId }: PluginComposerPillPopoverPro
     label,
     command: buildOmpMcpServerCommand(action, serverName),
   }));
-  const unavailable = !isOmpPluginProvider(agent?.provider);
+  const unavailable = useOmpProvider(agent?.provider) === undefined;
 
   async function send(command: string): Promise<void> {
     setPendingCommand(command);
@@ -88,8 +88,7 @@ function McpBody({ theme, layout, close, agentId }: PluginComposerPillPopoverPro
     }
   }
 
-  if (unavailable)
-    return <Text style={styles.muted}>MCP controls require an OMP Plugin agent.</Text>;
+  if (unavailable) return <Text style={styles.muted}>MCP controls require an OMP agent.</Text>;
 
   return (
     <View style={styles.root}>

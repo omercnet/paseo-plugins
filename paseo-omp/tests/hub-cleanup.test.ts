@@ -1,33 +1,28 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { setImmediate } from "node:timers/promises";
-import type { ProviderConnection } from "@getpaseo/plugin/server/provider";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   type HubServiceOwners,
-  type OwnedHubCleanupResult,
   ownedHubCleanupDependencies,
   readFailure,
   stopOwnedHubProcesses,
 } from "../server/hub";
+import { type OwnedHubServiceStopper, registerOmpHubCleanup } from "../server/hub-cleanup";
 import type { OmpOperationalFailure } from "../server/operational-failure-diagnostics";
-import { ompDaemonDir, ompHubRunDir } from "../server/paths";
-import { OmpRpcRuntime } from "../server/provider/omp-rpc";
-import type { OmpStartOptions } from "../server/provider/omp-rpc-environment";
-import { createOmpProvider } from "../server/provider/registration";
+import { currentOmpEnvironment, ompDaemonDir, ompHubRunDir } from "../server/paths";
 import { writeDaemonUnits } from "./helpers/omp-daemon-store";
-import {
-  createHarness,
-  EventLog,
-  FakeOmpRuntime,
-  ManualScheduler,
-  MODEL_PUBLIC_ID,
-  NATIVE_SESSION_ID,
-  openSession,
-  sessionAt,
-  TEST_RUNTIME_ENV,
-} from "./helpers/provider-harness";
 
 const PROJECT = "/workspace/project";
 const OWNER = "01a1d075-838f-70bd-a76e-3761451eae39";
@@ -572,113 +567,6 @@ describe("owned Hub service cleanup", () => {
     expect(commands).toBe(0);
   });
 
-  // OMP strips `--profile` before it looks for the subcommand, so any bare flag left in front of
-  // `ps` would take it as its value.
-  for (const [command, launcher] of [
-    [
-      ["npx", "--yes", "omp", "--profile", "work"],
-      ["npx", ["--yes", "omp"]],
-    ],
-    [
-      ["omp", "--resume", "--profile", "work"],
-      ["omp", []],
-    ],
-    [
-      ["omp", "--weird", "--profile=work"],
-      ["omp", []],
-    ],
-    [
-      ["bunx", "omp", "--profile", "work", "--mode", "rpc-ui", "--resume"],
-      ["bunx", ["omp", "--mode", "rpc-ui"]],
-    ],
-  ] as const) {
-    test(`runs omp ps through ${command.join(" ")} in the profile's own broker root`, async () => {
-      const home = await mkdtemp(join(tmpdir(), "paseo-omp-hub-home-"));
-      temporaryDirectories.push(home);
-      // Named profiles keep their brokers under their own config root (pi-utils 18.18.9+).
-      const root = join(home, ".omp", "profiles", "work", "run", "daemons");
-      await mkdir(root, { recursive: true });
-      await runDir({ web: {} }, root);
-      await runDir({ elsewhere: {} }, join(home, ".omp", "run", "daemons"));
-      const calls: Array<{ command: string; args: readonly string[]; env: string[] }> = [];
-      const runtime = new OmpRpcRuntime({
-        environment: { PATH: "/usr/bin", HOME: home },
-        runOmpCommand: async (command, args, env, cwd) => {
-          expect(cwd).toBe(PROJECT);
-          calls.push({ command, args, env: [env.HOME ?? "", env.OMP_PROFILE ?? ""] });
-          await writeDaemon(root, args.at(-1) ?? "", { state: "exited" });
-          return true;
-        },
-      });
-      {
-        const result = await runtime.stopOwnedServices(
-          { cwd: PROJECT, command: [...command] },
-          new Map([[OWNER, Number.POSITIVE_INFINITY]]),
-        );
-        expect(result).toEqual({ stopped: ["web"], failed: [], complete: true });
-        expect(calls).toEqual([
-          {
-            command: launcher[0],
-            args: [...launcher[1], "ps", "stop", "--dir", PROJECT, "--", "web"],
-            env: [home, "work"],
-          },
-        ]);
-      }
-    });
-  }
-
-  // An env wrapper can move OMP to another profile or store root (or change PATH, or clear the
-  // environment) in ways the plugin cannot follow, so cleanup fails closed instead of guessing.
-  for (const command of [
-    ["env", "OMP_PROFILE=other", "omp", "--profile", "work"],
-    ["env", "PATH=/x", "omp"],
-    ["env", "-i", "OMP_PROFILE=work", "omp"],
-    ["/usr/bin/env", "omp"],
-    ["OMP_PROFILE=work", "omp"],
-  ]) {
-    test(`runs no omp ps and reports an unsupported launcher for ${command.join(" ")}`, async () => {
-      const root = await runDir({ web: {} });
-      let runs = 0;
-      const runtime = new OmpRpcRuntime({
-        environment: { PATH: "/usr/bin", HOME: "/home/test" },
-        hubRunDir: root,
-        runOmpCommand: async () => {
-          runs += 1;
-          return true;
-        },
-      });
-      const result = await runtime.stopOwnedServices({ cwd: PROJECT, command }, OWNED);
-      expect(result).toEqual({
-        stopped: [],
-        failed: [],
-        complete: false,
-        unsupportedLauncher: true,
-      });
-      expect(runs).toBe(0);
-      expect(await stateOf(root, "web")).toBe("running");
-    });
-  }
-
-  test("still stops services through a plain bunx omp launcher", async () => {
-    const root = await runDir({ web: {} });
-    const calls: string[][] = [];
-    const runtime = new OmpRpcRuntime({
-      environment: { PATH: "/usr/bin", HOME: "/home/test" },
-      hubRunDir: root,
-      runOmpCommand: async (command, args) => {
-        calls.push([command, ...args]);
-        await writeDaemon(root, args.at(-1) ?? "", { state: "exited" });
-        return true;
-      },
-    });
-    const result = await runtime.stopOwnedServices(
-      { cwd: PROJECT, command: ["bunx", "omp"] },
-      OWNED,
-    );
-    expect(result).toEqual({ stopped: ["web"], failed: [], complete: true });
-    expect(calls).toEqual([["bunx", "omp", "ps", "stop", "--dir", PROJECT, "--", "web"]]);
-  });
-
   test("treats only ENOENT as a gone record and any other read error as unknown", () => {
     expect(readFailure(Object.assign(new Error("gone"), { code: "ENOENT" }))).toEqual({
       missing: true,
@@ -738,237 +626,315 @@ describe("owned Hub service cleanup", () => {
       ompDaemonDir({ HOME: "/git-bash/home", USERPROFILE: home, XDG_STATE_HOME: state }, "win32"),
     ).toBe(daemon);
   });
-
-  test("reads the runtime's omp 19 daemon directory when stopping services", async () => {
-    const root = await runDir({});
-    const daemonDir = join(root, "daemon");
-    await writeDaemonUnits(daemonDir, [{ id: "u-web", key: "web", owner: OWNER }], PROJECT);
-    const calls: string[][] = [];
-    const runtime = new OmpRpcRuntime({
-      environment: { PATH: "/usr/bin", HOME: "/home/test" },
-      hubRunDir: root,
-      hubDaemonDir: daemonDir,
-      runOmpCommand: async (command, args) => {
-        calls.push([command, ...args]);
-        await writeDaemonUnits(
-          daemonDir,
-          [{ id: "u-web", key: "web", owner: OWNER, state: "exited" }],
-          PROJECT,
-        );
-        return true;
-      },
-    });
-    const result = await runtime.stopOwnedServices({ cwd: PROJECT, command: ["omp"] }, OWNED);
-    expect(result).toEqual({ stopped: ["web"], failed: [], complete: true });
-    expect(calls).toEqual([["omp", "ps", "stop", "--dir", PROJECT, "--", "u-web"]]);
-  });
 });
 
-class HubCleanupRuntime extends FakeOmpRuntime {
-  readonly cleanups: Array<{ cwd: string; owners: string[]; nativeCloses: number }> = [];
-  lastOwners: HubServiceOwners = new Map();
-  result: OwnedHubCleanupResult = { stopped: [], failed: [], complete: true };
-  async stopOwnedServices(
-    options: OmpStartOptions,
-    owners: HubServiceOwners,
-  ): Promise<OwnedHubCleanupResult> {
-    this.lastOwners = owners;
-    this.cleanups.push({
-      cwd: options.cwd,
-      owners: [...owners.keys()],
-      nativeCloses: this.sessions.reduce((count, session) => count + session.closes, 0),
-    });
-    return this.result;
-  }
+type AgentHook = (payload: unknown, context: unknown) => Promise<void>;
+
+/** The turn and close hooks as Paseo calls them, over a daemon config and the agent's persistence. */
+function closeHarness(options: {
+  providers: Record<string, unknown>;
+  persistence?: { sessionId?: string } | Error | null;
+  stop?: OwnedHubServiceStopper;
+}) {
+  const failures: OmpOperationalFailure[] = [];
+  const refreshed: string[] = [];
+  const hooks = new Map<string, AgentHook>();
+  const server = {
+    addHook: (name: string, handler: AgentHook) => {
+      expect(["agent.turn.after", "agent.close.after"]).toContain(name);
+      hooks.set(name, handler);
+      return () => hooks.delete(name);
+    },
+  } as unknown as Pick<PluginServerContext, "addHook">;
+  let persistence = options.persistence;
+  /** Refreshes that answer, with the persistence they read when called, only once released. */
+  const held: Promise<void>[] = [];
+  const paseo = {
+    config: { get: async () => ({ config: { providers: options.providers } }) },
+    agents: {
+      ref: (id: string) => ({
+        refresh: async () => {
+          refreshed.push(id);
+          const current = persistence;
+          await held.shift();
+          if (current instanceof Error) throw current;
+          // A deleted agent reads as null.
+          if (current === null) return null;
+          return { agent: { persistence: current ?? null } };
+        },
+      }),
+    },
+  };
+  const remove = registerOmpHubCleanup(server, (failure) => failures.push(failure), options.stop);
+  const fire = async (name: string, provider: string, cwd = "/repo") => {
+    const hook = hooks.get(name);
+    if (!hook) throw new Error(`The ${name} hook is not registered`);
+    await hook(
+      {
+        agent: {
+          id: "agent-1",
+          workspaceId: null,
+          parentAgentId: null,
+          provider,
+          cwd,
+          title: null,
+          background: false,
+          metadata: {},
+        },
+      },
+      { paseo, signal: new AbortController().signal },
+    );
+  };
+  return {
+    close: (provider: string, cwd?: string) => fire("agent.close.after", provider, cwd),
+    turn: (provider: string) => fire("agent.turn.after", provider),
+    delete: () => {
+      persistence = null;
+    },
+    /** Every refresh from now on rejects, as when the daemon cannot read the agent. */
+    failReads: () => {
+      persistence = new Error("unreadable");
+    },
+    setSession: (sessionId: string) => {
+      persistence = { sessionId };
+    },
+    /** Holds the next refresh's answer until the returned release runs. */
+    holdNextRefresh: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held.push(promise);
+      return resolve;
+    },
+    remove,
+    failures,
+    refreshed,
+    registered: () => hooks.size > 0,
+  };
 }
 
-async function closeSession(connection: ProviderConnection, events: EventLog, requestId: string) {
-  await connection.send({ type: "session.close", requestId, sessionId: "session-1" });
-  return events.waitFor(
-    (event) =>
-      (event.type === "request.completed" || event.type === "request.failed") &&
-      event.requestId === requestId,
-  );
+function recordingStopper() {
+  const stops: Array<{ cwd: string; owners: [string, number][]; profile?: string }> = [];
+  const stop: OwnedHubServiceStopper = async (cwd, owners) => {
+    stops.push({ cwd, owners: [...owners], profile: currentOmpEnvironment().OMP_PROFILE });
+    return { stopped: [], failed: [], complete: true };
+  };
+  return { stops, stop };
 }
+
+const OMP_PROVIDERS = {
+  omp: {},
+  "omp-work": { extends: "omp", env: { OMP_PROFILE: "work" } },
+  claude: {},
+};
 
 describe("closing an OMP agent", () => {
-  test("stops the Hub services its OMP session owns after the OMP tree is gone", async () => {
-    const runtime = new HubCleanupRuntime();
-    const { connection, events } = await createHarness(runtime);
-    await openSession(connection, events);
+  test("stops its OMP session's services in its cwd through its provider's store", async () => {
+    const { stops, stop } = recordingStopper();
+    const harness = closeHarness({
+      providers: OMP_PROVIDERS,
+      persistence: { sessionId: OWNER },
+      stop,
+    });
 
-    await closeSession(connection, events, "close-1");
+    await harness.close("omp-work");
 
-    expect(runtime.cleanups).toEqual([
-      { cwd: runtime.starts[0]?.cwd, owners: [NATIVE_SESSION_ID], nativeCloses: 1 },
+    expect(harness.refreshed).toEqual(["agent-1"]);
+    expect(stops).toEqual([
+      { cwd: "/repo", owners: [[OWNER, Number.POSITIVE_INFINITY]], profile: "work" },
     ]);
-    await connection.close();
+    expect(harness.failures).toEqual([]);
+    harness.remove();
+    expect(harness.registered()).toBe(false);
   });
 
-  test("leaves Hub services alone when the OMP tree cleanup is not verified", async () => {
-    const runtime = new HubCleanupRuntime();
-    const { connection, events } = await createHarness(runtime);
-    await openSession(connection, events);
-    sessionAt(runtime).closeError = new Error("native close failed");
+  test("leaves agents on providers that do not run OMP alone", async () => {
+    const { stops, stop } = recordingStopper();
+    const harness = closeHarness({
+      providers: { ...OMP_PROVIDERS, "omp-plugin": {} },
+      persistence: { sessionId: OWNER },
+      stop,
+    });
 
-    const outcome = await closeSession(connection, events, "close-2");
+    await harness.close("claude");
+    await harness.close("omp-plugin");
 
-    expect(outcome.type).toBe("request.failed");
-    expect(runtime.cleanups).toEqual([]);
+    expect(harness.refreshed).toEqual([]);
+    expect(stops).toEqual([]);
+    expect(harness.failures).toEqual([]);
   });
 
-  test("records an unsupported launcher as its own failure", async () => {
-    const failures: OmpOperationalFailure[] = [];
-    const runtime = new HubCleanupRuntime();
-    runtime.result = { stopped: [], failed: [], complete: false, unsupportedLauncher: true };
-    const { connection, events } = await createHarness(
-      runtime,
-      undefined,
-      undefined,
-      undefined,
-      (failure) => failures.push(failure),
-    );
-    await openSession(connection, events);
+  test("reports a closed OMP agent that names no OMP session, and stops nothing", async () => {
+    const { stops, stop } = recordingStopper();
+    const harness = closeHarness({ providers: OMP_PROVIDERS, persistence: {}, stop });
 
-    await closeSession(connection, events, "close-launcher");
+    await harness.close("omp");
+    await harness.close("claude");
 
-    expect(failures).toEqual([
-      { category: "session-close", stage: "hub-cleanup-unsupported-launcher" },
+    expect(stops).toEqual([]);
+    expect(harness.failures).toEqual([
+      { category: "session-close", stage: "hub-cleanup-no-session" },
     ]);
-    await connection.close();
   });
 
-  for (const [label, result, recorded] of [
+  test("stops a deleted agent's services under the session id of its last turn", async () => {
+    const { stops, stop } = recordingStopper();
+    const harness = closeHarness({
+      providers: OMP_PROVIDERS,
+      persistence: { sessionId: OWNER },
+      stop,
+    });
+
+    await harness.turn("omp");
+    harness.delete();
+    await harness.close("omp");
+
+    expect(stops).toEqual([{ cwd: "/repo", owners: [[OWNER, Number.POSITIVE_INFINITY]] }]);
+    expect(harness.failures).toEqual([]);
+  });
+
+  test("a turn that ends after its agent closed remembers no session", async () => {
+    const { stops, stop } = recordingStopper();
+    const harness = closeHarness({
+      providers: OMP_PROVIDERS,
+      persistence: { sessionId: OWNER },
+      stop,
+    });
+
+    const release = harness.holdNextRefresh();
+    const late = harness.turn("omp");
+    await vi.waitFor(() => expect(harness.refreshed).toHaveLength(1));
+    harness.delete();
+    await harness.close("omp");
+    release();
+    await late;
+    // Had the late turn recorded OWNER, this close would stop its services.
+    await harness.close("omp");
+
+    expect(stops).toEqual([]);
+  });
+
+  test("overlapping turns keep the newest turn's session id", async () => {
+    const { stops, stop } = recordingStopper();
+    const newer = "01a1d075-838f-70bd-a76e-3761451eae40";
+    const harness = closeHarness({
+      providers: OMP_PROVIDERS,
+      persistence: { sessionId: OWNER },
+      stop,
+    });
+
+    const release = harness.holdNextRefresh();
+    const older = harness.turn("omp");
+    await vi.waitFor(() => expect(harness.refreshed).toHaveLength(1));
+    harness.setSession(newer);
+    await harness.turn("omp");
+    release();
+    await older;
+    harness.delete();
+    await harness.close("omp");
+
+    expect(stops).toEqual([{ cwd: "/repo", owners: [[newer, Number.POSITIVE_INFINITY]] }]);
+  });
+
+  test("remembers no session for agents on providers that do not run OMP", async () => {
+    const harness = closeHarness({ providers: OMP_PROVIDERS, persistence: { sessionId: OWNER } });
+
+    await harness.turn("claude");
+
+    expect(harness.refreshed).toEqual([]);
+  });
+
+  for (const [label, outcome, recorded] of [
     ["the lookup is incomplete", { stopped: [], failed: [], complete: false }, true],
     ["a service did not stop", { stopped: ["api"], failed: ["web"], complete: true }, true],
+    ["the stop throws", new Error("omp failed"), true],
     ["every service stopped", { stopped: ["web"], failed: [], complete: true }, false],
   ] as const) {
     test(`${recorded ? "records" : "records no"} failure when ${label}`, async () => {
-      const failures: OmpOperationalFailure[] = [];
-      const runtime = new HubCleanupRuntime();
-      runtime.result = {
-        stopped: [...result.stopped],
-        failed: [...result.failed],
-        complete: result.complete,
-      };
-      const { connection, events } = await createHarness(
-        runtime,
-        undefined,
-        undefined,
-        undefined,
-        (failure) => failures.push(failure),
-      );
-      await openSession(connection, events);
+      const harness = closeHarness({
+        providers: OMP_PROVIDERS,
+        persistence: { sessionId: OWNER },
+        stop: async () => {
+          if (outcome instanceof Error) throw outcome;
+          return {
+            stopped: [...outcome.stopped],
+            failed: [...outcome.failed],
+            complete: outcome.complete,
+          };
+        },
+      });
 
-      await closeSession(connection, events, "close-3");
+      await harness.close("omp");
 
-      expect(failures).toEqual(
+      expect(harness.failures).toEqual(
         recorded ? [{ category: "session-close", stage: "hub-cleanup" }] : [],
       );
-      await connection.close();
     });
   }
 
-  test("still stops Hub services when only an MCP host-tool tree fails to close", async () => {
-    const runtime = new HubCleanupRuntime();
-    const connection = await createOmpProvider({
-      runtime,
-      timelineScheduler: new ManualScheduler(),
-      environment: TEST_RUNTIME_ENV,
-      mcpConnector: async () => ({
-        listTools: async () => ({ tools: [{ name: "read", inputSchema: { type: "object" } }] }),
-        callTool: async () => ({ content: [] }),
-        close: async () => {
-          throw new Error("MCP tree cleanup failed");
-        },
-      }),
-    }).connect({ versions: [1], capabilities: ["prompt.message"] });
-    const events = new EventLog();
-    connection.onEvent((event) => events.push(event));
-    await openSession(
-      connection,
-      events,
-      "open-mcp",
-      "session-1",
-      {},
-      MODEL_PUBLIC_ID,
-      "medium",
-      false,
-      {
-        mcpServers: { repo: { type: "stdio", command: "repo" } },
-      },
-    );
+  test("records a failure when the closed agent cannot be read", async () => {
+    const { stops, stop } = recordingStopper();
+    const harness = closeHarness({
+      providers: OMP_PROVIDERS,
+      persistence: new Error("gone"),
+      stop,
+    });
 
-    const outcome = await closeSession(connection, events, "close-4");
+    await harness.close("omp");
 
-    expect(outcome.type).toBe("request.failed");
-    expect(runtime.cleanups).toEqual([
-      { cwd: runtime.starts[0]?.cwd, owners: [NATIVE_SESSION_ID], nativeCloses: 1 },
-    ]);
+    expect(stops).toEqual([]);
+    expect(harness.failures).toEqual([{ category: "session-close", stage: "hub-cleanup" }]);
   });
 
-  for (const cleanupFails of [false, true]) {
-    test(`after a committed rewind fails, ${cleanupFails ? "skips" : "stops"} Hub services ${cleanupFails ? "when the OMP tree is unverified" : "for every OMP session id"}`, async () => {
-      const branched = "01a08f6b-8da9-72cb-9080-fc50139bdfd3";
-      const runtime = new HubCleanupRuntime();
-      runtime.descriptors.push({ id: NATIVE_SESSION_ID, cwd: "/repo" });
-      runtime.nextHistoryMessages = [{ role: "user", entryId: "replay-entry", content: "earlier" }];
-      const { connection, events } = await createHarness(runtime, new ManualScheduler(), [
-        "prompt.message",
-        "session.list",
-        "session.persistence",
-        "session.revert.conversation",
-      ]);
-      await connection.send({
-        type: "session.open",
-        requestId: "rewind-open",
-        sessionId: "session-1",
-        config: {
-          cwd: "/repo",
-          env: {},
-          mcpServers: {},
-          mode: "full",
-          settings: {},
-          persist: true,
-        },
-        persistence: { version: 1, data: { sessionId: NATIVE_SESSION_ID } },
-        history: "replay",
-      });
-      await events.waitFor(
-        (event) => event.type === "session.ready" && event.requestId === "rewind-open",
-      );
-      const user = events.find(
-        (event) => event.type === "timeline.item" && event.item.type === "user_message",
-      );
-      if (user?.type !== "timeline.item" || user.item.type !== "user_message") {
-        throw new Error("Missing rewind token");
-      }
-      const session = sessionAt(runtime);
-      if (cleanupFails) session.closeError = new Error("cleanup failed");
-      session.branchSessionIdAfter = branched;
-      session.branchHistoryErrorAfter = new Error("replay failed");
-
-      await connection.send({
-        type: "session.revert",
-        requestId: "rewind",
-        sessionId: "session-1",
-        token: user.item.revertToken ?? null,
-        scope: "conversation",
-      });
-      await events.waitFor(
-        (event) => event.type === "request.failed" && event.requestId === "rewind",
-      );
-
-      expect(runtime.cleanups).toEqual(
-        cleanupFails
-          ? []
-          : [{ cwd: "/repo", owners: [NATIVE_SESSION_ID, branched], nativeCloses: 1 }],
-      );
-      if (!cleanupFails) {
-        // The released id keeps only the services it started before the branch.
-        expect(runtime.lastOwners.get(NATIVE_SESSION_ID)).toBeLessThanOrEqual(Date.now());
-        expect(runtime.lastOwners.get(branched)).toBe(Number.POSITIVE_INFINITY);
-      }
+  test("stops a closed agent's services under its last turn's session when it cannot be read", async () => {
+    const { stops, stop } = recordingStopper();
+    const harness = closeHarness({
+      providers: OMP_PROVIDERS,
+      persistence: { sessionId: OWNER },
+      stop,
     });
-  }
+
+    await harness.turn("omp");
+    harness.failReads();
+    await harness.close("omp");
+
+    expect(stops).toEqual([{ cwd: "/repo", owners: [[OWNER, Number.POSITIVE_INFINITY]] }]);
+    expect(harness.failures).toEqual([]);
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "runs omp ps stop in the agent's cwd and waits for OMP to record the stop",
+    async () => {
+      const project = await realpath(await mkdtemp(join(tmpdir(), "paseo-omp-hub-project-")));
+      temporaryDirectories.push(project);
+      const root = await runDir({ web: {}, other: { owner: "someone-else" } });
+      await writeFile(
+        join(root, "0123456789abcdef", "scope.json"),
+        JSON.stringify({ projectDir: project }),
+      );
+      const log = join(root, "omp.log");
+      const omp = join(root, "omp");
+      const meta = join(root, "0123456789abcdef", "daemons", "web", "meta.json");
+      await writeFile(
+        omp,
+        [
+          "#!/bin/sh",
+          `printf '%s|%s\\n' "$*" "$PWD" >> '${log}'`,
+          `printf '%s' '{"daemon":{"state":"exited","owner":"${OWNER}","persist":true}}' > '${meta}'`,
+        ].join("\n"),
+      );
+      await chmod(omp, 0o755);
+      vi.stubEnv("OMP_COMMAND", omp);
+      vi.stubEnv("PASEO_OMP_RUN_DIR", root);
+      const harness = closeHarness({
+        providers: { omp: {} },
+        persistence: { sessionId: OWNER },
+      });
+
+      await harness.close("omp", project);
+
+      expect(await readFile(log, "utf8")).toBe(`ps stop --dir ${project} -- web|${project}\n`);
+      expect(await stateOf(root, "web")).toBe("exited");
+      expect(await stateOf(root, "other")).toBe("running");
+      expect(harness.failures).toEqual([]);
+    },
+  );
 });

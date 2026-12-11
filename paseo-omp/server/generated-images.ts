@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { resolveOmpGeneratedImages } from "../shared/generated-image";
-import { isValidImagePayload, type OmpImageMimeType } from "./provider/image";
-import { MAX_CACHED_IMAGE_BYTES, type OmpImageCache } from "./provider/image-cache";
+import { isValidImagePayload, type OmpImageMimeType } from "./image";
+import { MAX_CACHED_IMAGE_BYTES, type OmpImageCache } from "./image-cache";
 import { readRegularFile } from "./regular-file";
 
 /** The name OMP's `generate_image` gives its output files, written to the OS temp directory. */

@@ -9,7 +9,6 @@ import {
   type OmpImageTimelineData,
   ompImageRefetchInterval,
   ompImageStaleTime,
-  visibleOmpImageText,
 } from "../shared/provider-image";
 
 type OmpImageSource =
@@ -23,11 +22,9 @@ const IMAGE_QUERY_GC_MS = 60_000;
 
 export function useOmpImageSource(image: OmpImage, hostId: string): OmpImageSource {
   const fetchImage = useRpc(getOmpImage);
-  const ref = "ref" in image ? image.ref : null;
   const query = useQuery({
-    queryKey: ["omp-image", hostId, ref, image.mimeType],
-    queryFn: () => fetchImage({ ref: ref ?? "", mimeType: image.mimeType }),
-    enabled: ref !== null,
+    queryKey: ["omp-image", hostId, image.ref, image.mimeType],
+    queryFn: () => fetchImage({ ref: image.ref, mimeType: image.mimeType }),
     staleTime: (current) => ompImageStaleTime(current.state.data),
     refetchInterval: (current) =>
       ompImageRefetchInterval(
@@ -38,8 +35,6 @@ export function useOmpImageSource(image: OmpImage, hostId: string): OmpImageSour
     gcTime: IMAGE_QUERY_GC_MS,
     retry: 1,
   });
-  if ("data" in image)
-    return { status: "ready", uri: `data:${image.mimeType};base64,${image.data}` };
   if (query.isError) return { status: "failed" };
   if (!query.data) return { status: "loading" };
   if (query.data.status === "missing") return { status: "missing" };
@@ -58,7 +53,6 @@ function imageStyles(theme: Theme) {
   return {
     root: { gap: 8 },
     label: { color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" as const },
-    text: { color: theme.colors.foreground, fontSize: 13 },
     image: {
       width: "100%" as const,
       minHeight: 220,
@@ -92,11 +86,9 @@ export function OmpImageTimeline({
   const [enlargedId, setEnlargedId] = useState<string | null>(null);
   const enlarged = item.data.images.find((image) => image.id === enlargedId);
   const [failedImageIds, setFailedImageIds] = useState<ReadonlySet<string>>(() => new Set());
-  const visibleText = useMemo(() => visibleOmpImageText(item.data.text), [item.data.text]);
   return (
     <View style={styles.root}>
       <Text style={styles.label}>{item.data.label}</Text>
-      {visibleText ? <Text style={styles.text}>{visibleText}</Text> : null}
       {item.data.images.map((image, index) => (
         <OmpImageThumbnail
           key={image.id}

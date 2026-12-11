@@ -19,7 +19,9 @@ The built-in `omp` provider only sends prompt, steer, abort, compact, handoff, b
 | 14 | `!cmd` shell from the composer into the agent's context | `bash`, `abort_bash` |
 | 15 | Starting agents in an already running OMP process | `new_session`, `open_session` |
 
-Our own `omp-plugin` provider could implement these, but it is planned for deprecation.
+The plugin's own `omp-plugin` provider could send these, but paseo-omp 6.0 removed it.
+
+Subagent steer and stop (`steer_subagent`, `cancel_subagent`) are the one exception, behind an opt-in host setting. The plugin returns an `agent.open.before` launch wrap that runs OMP's RPC mode behind a small proxy on the JSONL pipe: it forwards every line, writes `get_subagents`, `cancel_subagent` and `steer_subagent` with `paseo-omp-proxy:` request ids between whole lines (Paseo's own ids are `req_<n>`), and drops only the answers to those ids. It reaches the plugin server over a Unix socket in a fresh 0700 temp directory, after sending a random token read from a 0600 file in the plugin's data directory. The limits come from Paseo: one wrap per open, so an agent whose launch another plugin wraps keeps a read-only strip (and a plugin that adds a different wrap after this one fails the open); the launcher is a POSIX shell script, so Windows is unsupported; a running agent picks the setting up only when it next opens. Paseo 0.20.3 checked: `omp` declares `supportsLaunchWrap`, derived `omp-<profile>` providers inherit it, and `agent-manager.js` reruns the hook on every create, resume and refresh. The other commands above could use the same route, but each needs its own UI and its own reason to accept those limits.
 
 ## Gap 2: rich tool results reduced to text
 
@@ -53,5 +55,5 @@ The built-in provider keeps only the text of most tool results, so structured de
 
 ## Bugs filed upstream
 
-- [getpaseo/paseo#8915](https://github.com/getpaseo/paseo/issues/8915): Paseo's built-in provider passed `--append-system-prompt` when Paseo's Append system prompt was set, and OMP treats that as a replacement for the user's `APPEND_SYSTEM.md` (item 25). Fixed in Paseo 0.20.0 by getpaseo/paseo#12037. The plugin's own `omp-plugin` provider still passes the flag, so Diagnostics now warns only while that provider is enabled.
-- [getpaseo/paseo#8914](https://github.com/getpaseo/paseo/issues/8914): the provider `disallowedTools` setting is merged for the built-in `omp` provider but never passed to OMP at launch, so it is silently ignored (items 35 and 40). Reproduced on Paseo 0.15.2; not rechecked for 0.20.
+- [getpaseo/paseo#8915](https://github.com/getpaseo/paseo/issues/8915): Paseo's built-in provider passed `--append-system-prompt` when Paseo's Append system prompt was set, and OMP treats that as a replacement for the user's `APPEND_SYSTEM.md` (item 25). Fixed in Paseo 0.20.0 by getpaseo/paseo#12037.
+- [getpaseo/paseo#8914](https://github.com/getpaseo/paseo/issues/8914): the provider `disallowedTools` setting is merged for the built-in `omp` provider but never passed to OMP at launch, so it is silently ignored (items 35 and 40). Reproduced on Paseo 0.15.2; still the case in 0.20.3, where `provider-config.js` merges it and nothing reads it.

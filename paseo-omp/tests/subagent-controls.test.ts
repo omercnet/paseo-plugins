@@ -1,0 +1,540 @@
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import {
+  OmpProxyCommandError,
+  OmpProxyTimeoutError,
+  OmpRpcControlServer,
+} from "../server/omp-rpc-control";
+import { installOmpRpcProxy, ompRpcProxyFiles } from "../server/omp-rpc-proxy";
+import {
+  type OmpSubagentChannel,
+  OmpSubagentStrips,
+  registerOmpSubagents,
+  resolveCancelOmpSubagent,
+  resolveSteerOmpSubagent,
+} from "../server/subagents";
+import type { OmpSubagentStrip } from "../shared/subagents";
+
+const posix = process.platform === "win32" ? test.skip : test;
+const directories: string[] = [];
+const children: ChildProcessWithoutNullStreams[] = [];
+
+afterEach(async () => {
+  for (const child of children.splice(0)) child.kill("SIGKILL");
+  await Promise.all(
+    directories.splice(0).map((path) => rm(path, { recursive: true, force: true })),
+  );
+});
+
+async function tempDirectory(): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), "paseo-omp-subagents-"));
+  directories.push(directory);
+  return directory;
+}
+
+/**
+ * Stands in for `omp --mode rpc-ui`: answers the subagent commands, echoes `echo` frames, and
+ * prints a frame larger than the proxy inspects on `big`.
+ */
+const FAKE_OMP = `
+import { createInterface } from "node:readline";
+const write = (frame) => process.stdout.write(JSON.stringify(frame) + "\\n");
+write({ type: "ready", protocolVersion: 1 });
+for await (const line of createInterface({ input: process.stdin })) {
+  const command = JSON.parse(line);
+  const reply = (fields) => write({ id: command.id, type: "response", command: command.type, ...fields });
+  if (command.type === "get_subagents") {
+    reply({ success: true, data: { subagents: [{ id: "Worker", agent: "task", status: "running", parentToolCallId: "call-1", index: 0, lastUpdate: 1 }] } });
+  } else if (command.type === "cancel_subagent") {
+    reply({ success: true, data: { cancelled: command.subagentId === "Worker" } });
+    write({ type: "subagent_lifecycle", payload: { id: "Worker", status: "aborted" } });
+  } else if (command.type === "steer_subagent") {
+    reply({ success: false, error: "Subagent not running: " + command.subagentId });
+  } else if (command.type === "echo") {
+    write({ type: "received", line });
+  } else if (command.type === "big") {
+    write({ type: "big", text: "x".repeat(2 * 1024 * 1024) });
+  } else if (command.type === "exit") {
+    process.exit(3);
+  }
+}
+`;
+
+interface Running {
+  child: ChildProcessWithoutNullStreams;
+  frames: Array<Record<string, unknown>>;
+  raw: () => string;
+  exited: Promise<number | null>;
+}
+
+function launch(wrap: readonly string[], command: readonly string[], agentId: string): Running {
+  const [executable, ...args] = [...wrap, ...command];
+  const child = spawn(executable ?? "", args, {
+    env: { ...process.env, PASEO_AGENT_ID: agentId },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  children.push(child);
+  let output = "";
+  const frames: Array<Record<string, unknown>> = [];
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (text: string) => {
+    output += text;
+    const lines = output.split("\n");
+    for (const line of lines.slice(frames.length, -1)) frames.push(JSON.parse(line));
+  });
+  const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+  return { child, frames, raw: () => output, exited };
+}
+
+async function until<T>(read: () => T | undefined, timeoutMs = 10_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = read();
+    if (value !== undefined) return value;
+    if (Date.now() > deadline) throw new Error("Timed out");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+async function proxyFixture() {
+  const directory = await tempDirectory();
+  const files = ompRpcProxyFiles(join(directory, "control"));
+  await installOmpRpcProxy(files);
+  const fakeOmp = join(directory, "fake-omp.mjs");
+  await writeFile(fakeOmp, FAKE_OMP);
+  const attached: string[] = [];
+  const changed: string[] = [];
+  const control = new OmpRpcControlServer(files.endpoint, {
+    attached: (agentId) => attached.push(agentId),
+    changed: (agentId) => changed.push(agentId),
+  });
+  await control.start();
+  return { files, fakeOmp, control, attached, changed };
+}
+
+describe("OMP RPC proxy", () => {
+  posix("installs private files whose wrap stays the same between installs", async () => {
+    const directory = await tempDirectory();
+    const files = ompRpcProxyFiles(join(directory, "control"));
+    await installOmpRpcProxy(files, "/opt/node's bin/node");
+    const first = await stat(files.launcher);
+    await installOmpRpcProxy(files, "/opt/node's bin/node");
+    expect((await stat(files.launcher)).mtimeMs).toBe(first.mtimeMs);
+    expect((await stat(files.directory)).mode & 0o777).toBe(0o700);
+    expect(first.mode & 0o777).toBe(0o600);
+  });
+
+  posix("injects plugin commands between Paseo's lines and keeps their answers", async () => {
+    const { files, fakeOmp, control, attached, changed } = await proxyFixture();
+    try {
+      const omp = launch(
+        ["/bin/sh", files.launcher],
+        [process.execPath, fakeOmp, "--mode", "rpc-ui"],
+        "agent-1",
+      );
+      await until(() => (attached.includes("agent-1") ? true : undefined));
+      expect(omp.frames[0]).toMatchObject({ type: "ready" });
+
+      // Paseo is midway through a line: the plugin command waits for its end.
+      omp.child.stdin.write('{"type":"echo","part":');
+      const cancelled = control.request("agent-1", {
+        type: "cancel_subagent",
+        subagentId: "Worker",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      omp.child.stdin.write('"whole"}\n');
+      await expect(cancelled).resolves.toEqual({ cancelled: true });
+      await until(() => omp.frames.find((frame) => frame.type === "received"));
+      expect(omp.frames.find((frame) => frame.type === "received")).toEqual({
+        type: "received",
+        line: '{"type":"echo","part":"whole"}',
+      });
+      await until(() => (changed.includes("agent-1") ? true : undefined));
+
+      await expect(control.request("agent-1", { type: "get_subagents" })).resolves.toMatchObject({
+        subagents: [{ id: "Worker", parentToolCallId: "call-1" }],
+      });
+      await expect(
+        control.request("agent-1", { type: "steer_subagent", subagentId: "Gone", message: "hi" }),
+      ).rejects.toBeInstanceOf(OmpProxyCommandError);
+      // Only the plugin's own commands cross; anything else is refused by the proxy.
+      await expect(control.request("agent-1", { type: "abort" } as never)).rejects.toBeInstanceOf(
+        OmpProxyCommandError,
+      );
+
+      // Paseo's own requests and frames too large to inspect pass through untouched.
+      omp.child.stdin.write('{"type":"get_subagents","id":"req_1"}\n{"type":"big"}\n');
+      const big = await until(() => omp.frames.find((frame) => frame.type === "big"));
+      expect(omp.frames.find((frame) => frame.id === "req_1")).toMatchObject({ success: true });
+      expect(big.text).toHaveLength(2 * 1024 * 1024);
+      expect(omp.raw()).not.toContain("paseo-omp-proxy:");
+
+      omp.child.stdin.write('{"type":"exit"}\n');
+      await expect(omp.exited).resolves.toBe(3);
+      await until(() => (control.isAttached("agent-1") ? undefined : true));
+    } finally {
+      await control.stop();
+    }
+  });
+
+  posix("starts anything but OMP's RPC mode unchanged", async () => {
+    const { files, attached, control } = await proxyFixture();
+    try {
+      const plain = launch(
+        ["/bin/sh", files.launcher],
+        ["/bin/sh", "-c", 'printf \'{"type":"ready"}\\n\'; exit 4'],
+        "agent-2",
+      );
+      await expect(plain.exited).resolves.toBe(4);
+      expect(plain.frames).toEqual([{ type: "ready" }]);
+      expect(attached).toEqual([]);
+    } finally {
+      await control.stop();
+    }
+  });
+
+  posix("refuses a proxy without the endpoint token", async () => {
+    const { files, control, attached } = await proxyFixture();
+    try {
+      const { path } = JSON.parse(
+        await import("node:fs/promises").then((fs) => fs.readFile(files.endpoint, "utf8")),
+      );
+      const { connect } = await import("node:net");
+      const socket = connect(path);
+      const closed = new Promise((resolve) => socket.on("close", resolve));
+      socket.write(`${JSON.stringify({ type: "hello", token: "guess", agentId: "agent-3" })}\n`);
+      await closed;
+      expect(attached).toEqual([]);
+      expect(control.isAttached("agent-3")).toBe(false);
+    } finally {
+      await control.stop();
+    }
+  });
+
+  posix("listens under /tmp when TMPDIR is too deep for a socket path", async () => {
+    const deep = join(await tempDirectory(), "d".repeat(100));
+    await mkdir(deep);
+    vi.stubEnv("TMPDIR", deep);
+    try {
+      const { files, control } = await proxyFixture();
+      try {
+        const { path } = JSON.parse(await readFile(files.endpoint, "utf8"));
+        expect(path).toMatch(/^\/tmp\/paseo-omp-[^/]+\/control\.sock$/);
+      } finally {
+        await control.stop();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+type FakeEvent = { event: { type: "timeline"; item: Record<string, unknown> } };
+
+function fakePaseo(ready: () => Promise<void> = () => Promise.resolve()) {
+  const appended: Array<{ id: string; data: OmpSubagentStrip }> = [];
+  const handlers = new Map<string, (event: FakeEvent) => void>();
+  const unsubscribed: string[] = [];
+  const paseo = {
+    agents: {
+      ref: (agentId: string) => ({
+        timeline: {
+          subscribe(handler: (event: FakeEvent) => void) {
+            handlers.set(agentId, handler);
+            const unsubscribe = () => unsubscribed.push(agentId);
+            return Object.assign(unsubscribe, { ready: ready() });
+          },
+          async append(item: { id: string; data: OmpSubagentStrip }) {
+            appended.push({ id: item.id, data: item.data });
+            return { seq: appended.length, epoch: "e" };
+          },
+        },
+      }),
+    },
+  };
+  const taskCall = (agentId: string, callId: string, status: string) =>
+    handlers.get(agentId)?.({
+      event: {
+        type: "timeline",
+        item: {
+          type: "tool_call",
+          name: "task",
+          callId,
+          status,
+          error: null,
+          detail: { type: "sub_agent", subAgentType: "explore", description: "Map the parser" },
+        },
+      },
+    });
+  return { paseo: paseo as never, appended, unsubscribed, taskCall };
+}
+
+describe("OMP subagent strips", () => {
+  test("lists a running task call from Paseo's timeline when no proxy is attached", async () => {
+    const { paseo, appended, unsubscribed, taskCall } = fakePaseo();
+    const channel: OmpSubagentChannel = { controls: () => "off", request: () => undefined };
+    const strips = new OmpSubagentStrips(
+      () => paseo,
+      channel,
+      () => 1_000,
+    );
+    await strips.observe("agent-1");
+    taskCall("agent-1", "call-1", "running");
+    taskCall("agent-1", "call-1", "running");
+    await vi.waitFor(() => expect(appended).toHaveLength(1));
+    expect(appended[0]).toEqual({
+      id: "omp:subagents:call-1",
+      data: {
+        controls: "off",
+        subagents: [
+          {
+            id: "task:call-1",
+            handle: null,
+            agent: "explore",
+            description: "Map the parser",
+            runningSince: 1_000,
+          },
+        ],
+      },
+    });
+    taskCall("agent-1", "call-1", "completed");
+    await vi.waitFor(() => expect(appended).toHaveLength(2));
+    expect(appended[1]?.data.subagents).toEqual([]);
+    strips.finish("agent-1");
+    expect(unsubscribed).toEqual(["agent-1"]);
+    expect(appended).toHaveLength(2);
+  });
+
+  test("lists every child of the call with its handle once OMP's roster answers", async () => {
+    const { paseo, appended, taskCall } = fakePaseo();
+    const request = vi.fn(async () => ({
+      subagents: [
+        { id: "A", agent: "explore", status: "running", parentToolCallId: "call-1" },
+        {
+          id: "B",
+          agent: "review",
+          description: "Check",
+          status: "pending",
+          parentToolCallId: "call-1",
+        },
+        { id: "C", agent: "nested", status: "running", parentToolCallId: "child-call" },
+        { id: "D", agent: "done", status: "completed", parentToolCallId: "call-1" },
+      ],
+    }));
+    const channel: OmpSubagentChannel = { controls: () => "attached", request };
+    const strips = new OmpSubagentStrips(
+      () => paseo,
+      channel,
+      () => 2_000,
+    );
+    await strips.observe("agent-1");
+    taskCall("agent-1", "call-1", "running");
+    await vi.waitFor(() => expect(appended).toHaveLength(2));
+    expect(request).toHaveBeenCalledWith("agent-1", { type: "get_subagents" });
+    expect(appended[1]?.data).toEqual({
+      controls: "attached",
+      subagents: [
+        { id: "A", handle: "A", agent: "explore", description: null, runningSince: 2_000 },
+        { id: "B", handle: "B", agent: "review", description: "Check", runningSince: 2_000 },
+      ],
+    });
+    strips.finish("agent-1");
+    await vi.waitFor(() => expect(appended).toHaveLength(3));
+    expect(appended[2]?.data.subagents).toEqual([]);
+  });
+
+  test("a roster answer that a newer request overtook never lands", async () => {
+    const { paseo, appended, taskCall } = fakePaseo();
+    const replies: Array<PromiseWithResolvers<unknown>> = [];
+    const request = vi.fn(() => {
+      const reply = Promise.withResolvers<unknown>();
+      replies.push(reply);
+      return reply.promise;
+    });
+    const strips = new OmpSubagentStrips(
+      () => paseo,
+      { controls: () => "attached", request },
+      () => 3_000,
+    );
+    const roster = (id: string) => ({
+      subagents: [{ id, agent: "explore", status: "running", parentToolCallId: "call-1" }],
+    });
+    await strips.observe("agent-1");
+    taskCall("agent-1", "call-1", "running");
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    strips.rosterChanged("agent-1");
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    replies[1]?.resolve(roster("newer"));
+    await vi.waitFor(() =>
+      expect(appended.at(-1)?.data.subagents.map((entry) => entry.id)).toEqual(["newer"]),
+    );
+    const published = appended.length;
+
+    replies[0]?.resolve(roster("older"));
+    await setImmediate();
+    await setImmediate();
+
+    expect(appended).toHaveLength(published);
+  });
+
+  test("a subscription that fails after its turn ended leaves the next turn's watch alone", async () => {
+    const first = Promise.withResolvers<void>();
+    const readies = [first.promise, Promise.resolve()];
+    const { paseo, appended, unsubscribed, taskCall } = fakePaseo(
+      () => readies.shift() ?? Promise.resolve(),
+    );
+    const strips = new OmpSubagentStrips(
+      () => paseo,
+      { controls: () => "off", request: () => undefined },
+      () => 4_000,
+    );
+    const stale = strips.observe("agent-1");
+    strips.finish("agent-1");
+    await strips.observe("agent-1");
+    first.reject(new Error("subscription closed"));
+    await stale;
+
+    expect(unsubscribed).toEqual(["agent-1"]);
+    taskCall("agent-1", "call-1", "running");
+    await vi.waitFor(() => expect(appended).toHaveLength(1));
+  });
+});
+
+describe("OMP subagent commands", () => {
+  const channel = (reply: Promise<unknown> | undefined): OmpSubagentChannel => ({
+    controls: () => "attached",
+    request: () => reply,
+  });
+
+  test("never forwards OMP's own error text", async () => {
+    const input = { agentId: "a", subagentId: "s" };
+    await expect(resolveCancelOmpSubagent(input, channel(undefined))).rejects.toThrow(
+      "Subagent controls are not attached to this agent",
+    );
+    await expect(
+      resolveCancelOmpSubagent(input, channel(Promise.resolve({ cancelled: false }))),
+    ).resolves.toEqual({ cancelled: false });
+    await expect(
+      resolveCancelOmpSubagent(input, channel(Promise.reject(new OmpProxyTimeoutError("t")))),
+    ).rejects.toThrow("OMP did not confirm the cancellation in time");
+    await expect(
+      resolveSteerOmpSubagent(
+        { ...input, message: "focus" },
+        channel(Promise.reject(new OmpProxyCommandError("secret subagent output"))),
+      ),
+    ).rejects.toThrow("OMP did not accept the message");
+    await expect(
+      resolveSteerOmpSubagent({ ...input, message: "focus" }, channel(Promise.resolve(undefined))),
+    ).resolves.toEqual({ accepted: true });
+  });
+});
+
+type Hooks = Record<string, (payload: never, context: never) => Promise<unknown>>;
+
+function fakeServer(enabled: boolean) {
+  const hooks: Hooks = {};
+  const handlers = new Map<string, (input: never) => Promise<unknown>>();
+  const server = {
+    addHook(name: string, handler: Hooks[string]) {
+      hooks[name] = handler;
+      return () => delete hooks[name];
+    },
+    handle(contract: { name: string }, handler: (input: never) => Promise<unknown>) {
+      handlers.set(contract.name, handler);
+    },
+    registerSettings: () => ({
+      read: async () => ({ status: "ready", revision: "1", values: { enabled } }),
+      subscribe: () => () => {},
+    }),
+  } as unknown as Pick<PluginServerContext, "addHook" | "handle" | "registerSettings">;
+  return { server, hooks, handlers };
+}
+
+function openRequest(overrides: Record<string, unknown> = {}) {
+  return {
+    agentId: "agent-1",
+    workspaceId: null,
+    provider: "omp",
+    cwd: "/w",
+    reason: "create",
+    purpose: "interactive",
+    title: null,
+    background: false,
+    labels: {},
+    metadata: {},
+    tools: [],
+    env: {},
+    mcpServers: {},
+    ...overrides,
+  };
+}
+
+describe("subagent control registration", () => {
+  posix("wraps OMP opens behind the proxy and steers through it", async () => {
+    const directory = await tempDirectory();
+    const files = ompRpcProxyFiles(join(directory, "control"));
+    const fakeOmp = join(directory, "fake-omp.mjs");
+    await writeFile(fakeOmp, FAKE_OMP);
+    const { server, hooks, handlers } = fakeServer(true);
+    const remove = registerOmpSubagents(server, { files });
+    const context = { paseo: {}, signal: new AbortController().signal } as never;
+    try {
+      const open = hooks["agent.open.before"];
+      const result = (await open?.({ request: openRequest() } as never, context)) as {
+        wrap?: string[];
+      };
+      expect(result.wrap).toEqual(["/bin/sh", files.launcher]);
+      await expect(
+        open?.({ request: openRequest({ purpose: "history" }) } as never, context),
+      ).resolves.toBeUndefined();
+      await expect(
+        open?.({ request: openRequest({ wrap: ["/usr/bin/sandbox"] }) } as never, context),
+      ).resolves.toBeUndefined();
+
+      const omp = launch(
+        result.wrap ?? [],
+        [process.execPath, fakeOmp, "--mode", "rpc-ui"],
+        "agent-1",
+      );
+      const cancel = handlers.get("paseo-omp.cancel-subagent");
+      await vi.waitFor(
+        () =>
+          expect(cancel?.({ agentId: "agent-1", subagentId: "Worker" } as never)).resolves.toEqual({
+            cancelled: true,
+          }),
+        { timeout: 10_000 },
+      );
+      await expect(cancel?.({ agentId: "agent-2", subagentId: "Worker" } as never)).rejects.toThrow(
+        "Subagent controls are not attached to this agent",
+      );
+      omp.child.stdin.end();
+    } finally {
+      await remove();
+    }
+  });
+
+  test("leaves the launch alone when controls are off or cannot apply", async () => {
+    const directory = await tempDirectory();
+    const files = ompRpcProxyFiles(join(directory, "control"));
+    const context = { paseo: {}, signal: new AbortController().signal } as never;
+    const off = fakeServer(false);
+    const removeOff = registerOmpSubagents(off.server, { files });
+    await expect(
+      off.hooks["agent.open.before"]?.({ request: openRequest() } as never, context),
+    ).resolves.toBeUndefined();
+    await removeOff();
+    // Nothing is installed until the host turns controls on.
+    await expect(stat(files.directory)).rejects.toMatchObject({ code: "ENOENT" });
+    const windows = fakeServer(true);
+    const removeWindows = registerOmpSubagents(windows.server, { files, platform: "win32" });
+    await expect(
+      windows.hooks["agent.open.before"]?.({ request: openRequest() } as never, context),
+    ).resolves.toBeUndefined();
+    await removeWindows();
+  });
+});

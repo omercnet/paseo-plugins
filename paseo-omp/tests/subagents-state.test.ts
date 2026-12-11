@@ -10,26 +10,26 @@ import {
   type SubagentStripAction,
   type SubagentStripState,
   stopOutcomeMessage,
+  subagentControlsNote,
   subagentRequestError,
   subagentStripReducer,
 } from "../client/subagents-state";
 import {
   cancelOmpSubagent,
-  isLiveOmpSubagentStatus,
   MAX_OMP_SUBAGENT_STRIP_ENTRIES,
   OMP_SUBAGENT_STEER_MAX_LENGTH,
-  OmpSubagentStatusSchema,
   ompSubagentStripSchema,
   steerOmpSubagent,
 } from "../shared/subagents";
 
 const CHILD: OmpSubagentRow = {
-  id: "opaque-handle-1",
+  id: "child-1",
+  handle: "child-1",
   agent: "reviewer",
   description: "Review the parser changes",
   runningSince: 1_000,
 };
-const OTHER: OmpSubagentRow = { ...CHILD, id: "opaque-handle-2", agent: "explore" };
+const OTHER: OmpSubagentRow = { ...CHILD, id: "child-2", handle: "child-2", agent: "explore" };
 
 function run(...actions: SubagentStripAction[]): SubagentStripState {
   return actions.reduce(subagentStripReducer, INITIAL_SUBAGENT_STRIP_STATE);
@@ -149,14 +149,37 @@ describe("OMP subagent strip state", () => {
     expect(
       cancelOmpSubagent.input.safeParse({ agentId: "a", subagentId: "x".repeat(257) }).success,
     ).toBe(false);
-    expect(ompSubagentStripSchema.safeParse({ subagents: [CHILD, OTHER] }).success).toBe(true);
+    expect(
+      ompSubagentStripSchema.safeParse({ controls: "attached", subagents: [CHILD, OTHER] }).success,
+    ).toBe(true);
     expect(
       ompSubagentStripSchema.safeParse({
+        controls: "attached",
         subagents: Array.from({ length: MAX_OMP_SUBAGENT_STRIP_ENTRIES + 1 }, () => CHILD),
       }).success,
     ).toBe(false);
-    expect(
-      OmpSubagentStatusSchema.options.filter((status) => isLiveOmpSubagentStatus(status)),
-    ).toEqual(["pending", "running"]);
+  });
+
+  test("reads strips the removed provider saved, without controls", () => {
+    const saved = { id: "opaque", agent: "reviewer", description: null, runningSince: 1 };
+    expect(ompSubagentStripSchema.parse({ subagents: [saved] })).toEqual({
+      controls: "reload",
+      subagents: [{ ...saved, handle: null }],
+    });
+  });
+
+  test("explains missing controls and offers to turn them on only when off", () => {
+    expect(subagentControlsNote("attached", false)).toBeNull();
+    expect(subagentControlsNote("off", false)).toEqual({
+      text: "Steer and stop are off",
+      canTurnOn: true,
+    });
+    expect(subagentControlsNote("off", true)).toEqual({
+      text: "Steer and stop apply when this agent next opens",
+      canTurnOn: false,
+    });
+    expect(subagentControlsNote("reload", false)?.canTurnOn).toBe(false);
+    expect(subagentControlsNote("wrapped", true)?.text).toContain("Another plugin wraps");
+    expect(subagentControlsNote("unsupported", true)?.text).toContain("Windows");
   });
 });

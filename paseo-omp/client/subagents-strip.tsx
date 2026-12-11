@@ -2,6 +2,7 @@ import {
   type PluginHostProps,
   type PluginTimelineItemProps,
   useRpc,
+  useSettings,
 } from "@getpaseo/plugin/client";
 import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useReducer, useState } from "react";
@@ -11,6 +12,7 @@ import {
   OMP_SUBAGENT_STEER_MAX_LENGTH,
   type OmpSubagentStrip as OmpSubagentStripData,
   steerOmpSubagent,
+  subagentControlSettings,
 } from "../shared/subagents";
 import {
   activeSubagent,
@@ -23,6 +25,7 @@ import {
   type SubagentStripAction,
   type SubagentStripState,
   stopOutcomeMessage,
+  subagentControlsNote,
   subagentRequestError,
   subagentStripReducer,
 } from "./subagents-state";
@@ -66,6 +69,9 @@ function createStyles(theme: PluginHostProps["theme"], compact: boolean) {
     disabled: { opacity: 0.5 },
     stopLabel: { color: theme.colors.statusDanger, fontSize: 12 },
     keepLabel: { color: theme.colors.foregroundMuted, fontSize: 12 },
+    note: { flexDirection: "row" as const, alignItems: "center" as const, gap: 4, paddingLeft: 18 },
+    noteText: { color: theme.colors.foregroundMuted, fontSize: 12, flexShrink: 1 },
+    turnOnLabel: { color: theme.colors.accent, fontSize: 12 },
     tooltip: {
       position: "absolute" as const,
       bottom: 28,
@@ -108,8 +114,9 @@ function useSecondTick(active: boolean): number {
 }
 
 /**
- * Running OMP subagents of one `task` call, published by the provider below its tool card. Paseo
- * shows provider subagents read-only, so the plugin adds steer and stop here.
+ * Running OMP subagents of one `task` call, published by the plugin server below its tool card.
+ * Paseo shows provider subagents read-only, so the plugin adds steer and stop here when its proxy
+ * runs the agent's OMP process.
  */
 export function OmpSubagentStrip({
   agentId,
@@ -122,23 +129,31 @@ export function OmpSubagentStrip({
   const toast = useToast();
   const styles = useMemo(() => createStyles(theme, layout.compact), [theme, layout.compact]);
   const [state, dispatch] = useReducer(subagentStripReducer, INITIAL_SUBAGENT_STRIP_STATE);
+  const settings = useSettings(subagentControlSettings);
   const listed = item.data.subagents;
   const active = activeSubagent(state);
   const unlisted = active && !listed.some((row) => row.id === active.id) ? active : null;
   const now = useSecondTick(listed.length > 0);
+  const note = listed.some((row) => !row.handle)
+    ? subagentControlsNote(
+        item.data.controls,
+        settings.status === "ready" && settings.values.enabled,
+      )
+    : null;
 
   async function submit(): Promise<void> {
     const request = requestedSubmission(state);
     dispatch({ type: "submit" });
-    if (!request) return;
+    const subagentId = request?.subagent.handle;
+    if (!request || !subagentId) return;
     try {
       if (request.kind === "stopping") {
-        const result = await cancel({ agentId, subagentId: request.subagent.id });
+        const result = await cancel({ agentId, subagentId });
         toast.show(stopOutcomeMessage(result.cancelled), {
           variant: result.cancelled ? "success" : "default",
         });
       } else {
-        await steer({ agentId, subagentId: request.subagent.id, message: request.draft });
+        await steer({ agentId, subagentId, message: request.draft });
         toast.show("Message sent to the subagent", { variant: "success" });
       }
       dispatch({ type: "settled" });
@@ -175,6 +190,25 @@ export function OmpSubagentStrip({
           dispatch={dispatch}
           submit={submit}
         />
+      ) : null}
+      {note ? (
+        <View style={styles.note}>
+          <Text numberOfLines={1} style={styles.noteText}>
+            {note.text}
+          </Text>
+          {note.canTurnOn && settings.status === "ready" ? (
+            <TextButton
+              label="Turn on"
+              accessibilityLabel="Turn on subagent controls. Paseo then starts each OMP agent through the plugin's proxy, which cannot be combined with another plugin that wraps agent launches"
+              labelStyle={styles.turnOnLabel}
+              disabled={settings.saving}
+              styles={styles}
+              onPress={() =>
+                void settings.save({ ...settings.values, enabled: true }, settings.revision)
+              }
+            />
+          ) : null}
+        </View>
       ) : null}
     </View>
   );
@@ -216,7 +250,7 @@ function SubagentRow(props: RowProps) {
               <Text style={styles.elapsed}>
                 {listed ? formatElapsed(now - row.runningSince) : "finished"}
               </Text>
-              {listed ? <RowActions {...props} /> : null}
+              {listed && row.handle ? <RowActions {...props} /> : null}
             </>
           )}
         </>

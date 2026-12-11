@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { resolveGeneratedImages } from "../server/generated-images";
-import { MAX_CACHED_IMAGE_BYTES, OmpImageCache, ompImageRef } from "../server/provider/image-cache";
+import { MAX_CACHED_IMAGE_BYTES, OmpImageCache, ompImageRef } from "../server/image-cache";
 import { transformOmpGeneratedImageItem } from "../shared/generated-image";
 
 const PNG = Buffer.concat([

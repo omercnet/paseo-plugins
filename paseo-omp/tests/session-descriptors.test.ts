@@ -1,14 +1,8 @@
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { OmpRpcRuntime } from "../server/provider/omp-rpc";
-import {
-  listOmpSessionDescriptors,
-  readOmpPersistedSessionTranscript,
-  readOmpPersistedSubagentTranscript,
-} from "../server/provider/session-descriptors";
+import { listOmpSessionDescriptors } from "../server/session-descriptors";
 
 const roots: string[] = [];
 const SESSION_ID = "01a08f6b-8da9-72cb-9080-fc50139bdfca";
@@ -40,52 +34,23 @@ async function writeSession(
   );
 }
 
-async function writeReplayTranscript(root: string, message: object): Promise<string> {
-  const sessionFile = join(root, `2026-09-11T00-00-00-000Z_${SESSION_ID}.jsonl`);
-  await writeFile(
-    sessionFile,
-    `${[
-      { type: "session", version: 3, id: SESSION_ID, cwd: root },
-      { type: "message", id: "message-1", parentId: null, message },
-    ]
-      .map((entry) => JSON.stringify(entry))
-      .join("\n")}\n`,
-  );
-  return sessionFile;
-}
-
 afterEach(async () => {
   vi.restoreAllMocks();
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
 describe("OMP session descriptor discovery", () => {
-  test("discovers nested transcripts only for the requested cwd and sanitizes preamble titles", async () => {
+  test("discovers nested transcripts only for the requested cwd", async () => {
     const root = await temporaryRoot();
     const sessionRoot = join(root, "custom-sessions");
-    const preamble = [
-      { type: "title", title: "  Safe\nTitle\u0007  " },
-      { type: "session_info", title: "ignored fallback" },
-    ];
-    const prefixBytes = Buffer.byteLength(
-      `${preamble.map((entry) => JSON.stringify(entry)).join("\n")}\n${JSON.stringify({
-        type: "session",
-        version: 3,
-        id: SESSION_ID,
-        cwd: "/repo",
-      })}\n`,
-    );
-    const splitUtf8Suffix = Buffer.concat([
-      Buffer.alloc(64 * 1024 - prefixBytes - 1, 0x78),
-      Buffer.from("é"),
-    ]);
+    const preamble = [{ type: "title", title: "Title" }];
     await writeSession(
       sessionRoot,
       "nested/subagent",
       SESSION_ID,
       "/repo",
       preamble,
-      splitUtf8Suffix,
+      Buffer.alloc(128 * 1024, 0x78),
     );
     await writeSession(sessionRoot, "other", OTHER_ID, "/other");
     await writeSession(sessionRoot, "exact", EXACT_CWD_ID, "/repo ");
@@ -95,7 +60,16 @@ describe("OMP session descriptor discovery", () => {
       { OMP_SESSION_DIR: sessionRoot },
     );
     expect(sessions).toEqual([
-      expect.objectContaining({ id: SESSION_ID, cwd: "/repo", title: "Safe Title" }),
+      {
+        id: SESSION_ID,
+        cwd: "/repo",
+        updatedAt: expect.any(String),
+        transcriptFile: join(
+          sessionRoot,
+          "nested/subagent",
+          `2026-09-11T00-00-00-000Z_${SESSION_ID}.jsonl`,
+        ),
+      },
     ]);
     expect(
       (await listOmpSessionDescriptors({ limit: 10 }, { OMP_SESSION_DIR: sessionRoot }))
@@ -140,66 +114,6 @@ describe("OMP session descriptor discovery", () => {
     ).toBe(OTHER_ID);
   });
 
-  test("returns bounded distinct first and last user prompt previews", async () => {
-    const root = await temporaryRoot();
-    const sessionRoot = join(root, "preview-sessions");
-    await mkdir(sessionRoot, { recursive: true });
-    const file = join(sessionRoot, `2026-09-11T00-00-00-000Z_${SESSION_ID}.jsonl`);
-    await writeFile(
-      file,
-      `${[
-        JSON.stringify({ type: "session", version: 3, id: SESSION_ID, cwd: "/repo" }),
-        JSON.stringify({
-          type: "message",
-          message: { role: "user", content: "  First prompt\nwith spacing  " },
-        }),
-        JSON.stringify({
-          type: "message",
-          message: { role: "assistant", content: "x".repeat(70 * 1024) },
-        }),
-        JSON.stringify({
-          type: "message",
-          message: { role: "user", content: "Later prompt" },
-        }),
-      ].join("\n")}\n`,
-    );
-
-    await expect(
-      listOmpSessionDescriptors({ cwd: "/repo", limit: 1 }, { OMP_SESSION_DIR: sessionRoot }),
-    ).resolves.toEqual([
-      expect.objectContaining({
-        id: SESSION_ID,
-        firstPromptPreview: "First prompt with spacing",
-        lastPromptPreview: "Later prompt",
-      }),
-    ]);
-  });
-
-  test("retains bounded multibyte first and last user prompt previews", async () => {
-    const root = await temporaryRoot();
-    const sessionRoot = join(root, "oversized-preview-sessions");
-    await mkdir(sessionRoot, { recursive: true });
-    const first = "🙂".repeat(3_000);
-    const last = "🫠".repeat(3_000);
-    await writeFile(
-      join(sessionRoot, `2026-09-11T00-00-00-000Z_${SESSION_ID}.jsonl`),
-      `${[
-        JSON.stringify({ type: "session", version: 3, id: SESSION_ID, cwd: "/repo" }),
-        JSON.stringify({ type: "message", message: { role: "user", content: first } }),
-        JSON.stringify({ type: "message", message: { role: "assistant", content: "between" } }),
-        JSON.stringify({ type: "message", message: { role: "user", content: last } }),
-      ].join("\n")}\n`,
-    );
-
-    await expect(
-      listOmpSessionDescriptors({ cwd: "/repo", limit: 1 }, { OMP_SESSION_DIR: sessionRoot }),
-    ).resolves.toEqual([
-      expect.objectContaining({
-        firstPromptPreview: `${"🙂".repeat(159)}…`,
-        lastPromptPreview: `${"🫠".repeat(159)}…`,
-      }),
-    ]);
-  });
   test("yields while bounding large junk-root retention", async () => {
     const root = await temporaryRoot();
     const sessionRoot = join(root, "large-root");
@@ -224,606 +138,6 @@ describe("OMP session descriptor discovery", () => {
     const sessions = await scan;
     expect(sessions.length).toBeLessThanOrEqual(7);
     expect(new Set(sessions.map((session) => session.id)).size).toBe(sessions.length);
-  });
-
-  test("reads the active root transcript branch through failed tool turns and credential pins", async () => {
-    const root = await temporaryRoot();
-    const cwd = root;
-    const blobDirectory = join(root, "blobs");
-    await mkdir(blobDirectory);
-    const imageBytes = Buffer.from("89504e470d0a1a0a", "hex");
-    const imageHash = createHash("sha256").update(imageBytes).digest("hex");
-    await writeFile(join(blobDirectory, imageHash), imageBytes);
-    const sessionFile = join(root, `2026-09-11T00-00-00-000Z_${SESSION_ID}.jsonl`);
-    const assistantContent = [
-      ...Array.from({ length: 64 }, (_, index) => ({ type: "text", text: `part-${index}` })),
-      { type: "image", data: `blob:sha256:${imageHash}`, mimeType: "image/png" },
-      { type: "toolCall", id: "call-1", name: "read", arguments: { path: "README.md" } },
-    ];
-    const hydratedAssistantContent = assistantContent.map((part) =>
-      part.type === "image" ? { ...part, data: imageBytes.toString("base64") } : part,
-    );
-    await writeFile(
-      sessionFile,
-      `${[
-        { type: "session", version: 3, id: SESSION_ID, cwd },
-        {
-          type: "message",
-          id: "user-1",
-          parentId: null,
-          message: { role: "user", content: "prompt" },
-        },
-        {
-          type: "message",
-          id: "assistant-failed",
-          parentId: "user-1",
-          message: { role: "assistant", content: assistantContent, stopReason: "error" },
-        },
-        {
-          type: "message",
-          id: "sibling-assistant",
-          parentId: "user-1",
-          message: { role: "assistant", content: "inactive sibling" },
-        },
-        {
-          type: "credential_pin",
-          id: "pin-1",
-          parentId: "assistant-failed",
-          timestamp: "2026-09-11T00:00:01.000Z",
-          provider: "anthropic",
-          hash: "pin-hash",
-        },
-        {
-          type: "message",
-          id: "tool-1",
-          parentId: "pin-1",
-          message: {
-            role: "toolResult",
-            toolCallId: "call-1",
-            toolName: "read",
-            content: [{ type: "text", text: "completed result" }],
-          },
-        },
-      ]
-        .map((entry) => JSON.stringify(entry))
-        .join("\n")}\n`,
-    );
-
-    const runtime = new OmpRpcRuntime({ environment: { PASEO_OMP_AGENT_DIR: root } });
-    await expect(
-      runtime.readPersistedSessionTranscript({
-        sessionFile,
-        sessionId: SESSION_ID,
-        cwd,
-      }),
-    ).resolves.toEqual({
-      sessionFile: await realpath(sessionFile),
-      nativeSessionId: SESSION_ID,
-      byteLength: expect.any(Number),
-      messages: [
-        expect.objectContaining({ role: "user", entryId: "user-1", content: "prompt" }),
-        expect.objectContaining({
-          role: "assistant",
-          entryId: "assistant-failed",
-          content: hydratedAssistantContent,
-          stopReason: "error",
-        }),
-        expect.objectContaining({
-          role: "toolResult",
-          entryId: "tool-1",
-          toolCallId: "call-1",
-        }),
-      ],
-    });
-    await expect(readOmpPersistedSessionTranscript(sessionFile, OTHER_ID, cwd)).rejects.toThrow(
-      "identity does not match",
-    );
-    const linkedSession = join(root, "linked.jsonl");
-    await symlink(sessionFile, linkedSession);
-    await expect(readOmpPersistedSessionTranscript(linkedSession, SESSION_ID, cwd)).rejects.toThrow(
-      /could not be opened|failed ownership validation/u,
-    );
-  });
-
-  test("retains bounded raw display text and safely degrades larger history", async () => {
-    const root = await temporaryRoot();
-    const cwd = root;
-    const sessionFile = join(root, `2026-09-11T00-00-00-000Z_${SESSION_ID}.jsonl`);
-    const displayLimit = 4 * 1024 * 1024;
-    const rawDisplayLimit = 8 * 1024 * 1024;
-    const twoMiB = "a".repeat(2 * 1024 * 1024);
-    const fourMiB = "b".repeat(displayLimit);
-    const overLimit = `${fourMiB}c`;
-    const tooLarge = "d".repeat(rawDisplayLimit + 1);
-    await writeFile(
-      sessionFile,
-      `${[
-        { type: "session", version: 3, id: SESSION_ID, cwd },
-        {
-          type: "message",
-          id: "assistant-two-mib",
-          parentId: null,
-          message: {
-            role: "assistant",
-            content: [{ type: "text", text: twoMiB }],
-            stopReason: "stop",
-          },
-        },
-        {
-          type: "message",
-          id: "assistant-four-mib",
-          parentId: "assistant-two-mib",
-          message: {
-            role: "assistant",
-            content: [
-              { type: "text", text: twoMiB },
-              { type: "thinking", thinking: twoMiB },
-            ],
-            stopReason: "stop",
-          },
-        },
-        {
-          type: "message",
-          id: "assistant-over-limit",
-          parentId: "assistant-four-mib",
-          message: {
-            role: "assistant",
-            responseId: "response-over-limit",
-            content: [
-              { type: "text", text: fourMiB },
-              { type: "thinking", thinking: "c" },
-            ],
-            stopReason: "length",
-          },
-        },
-        {
-          type: "message",
-          id: "bash-over-limit",
-          parentId: "assistant-over-limit",
-          message: {
-            role: "bashExecution",
-            command: "generate-output",
-            output: overLimit,
-            exitCode: 137,
-            cancelled: true,
-            truncated: true,
-          },
-        },
-        {
-          type: "message",
-          id: "assistant-too-large",
-          parentId: "bash-over-limit",
-          message: {
-            role: "assistant",
-            responseId: "response-too-large",
-            content: tooLarge,
-            stopReason: "error",
-          },
-        },
-        {
-          type: "message",
-          id: "bash-too-large",
-          parentId: "assistant-too-large",
-          message: {
-            role: "bashExecution",
-            command: "generate-more-output",
-            output: tooLarge,
-            exitCode: 1,
-            cancelled: false,
-            truncated: true,
-          },
-        },
-      ]
-        .map((entry) => JSON.stringify(entry))
-        .join("\n")}\n`,
-    );
-
-    const runtime = new OmpRpcRuntime({ environment: { PASEO_OMP_AGENT_DIR: root } });
-    const transcript = await runtime.readPersistedSessionTranscript({
-      sessionFile,
-      sessionId: SESSION_ID,
-      cwd,
-    });
-
-    expect(transcript.messages).toHaveLength(6);
-    expect(transcript.messages[0]).toEqual(
-      expect.objectContaining({
-        role: "assistant",
-        entryId: "assistant-two-mib",
-        content: [{ type: "text", text: twoMiB }],
-        stopReason: "stop",
-      }),
-    );
-    expect(transcript.messages[1]).toEqual(
-      expect.objectContaining({
-        role: "assistant",
-        entryId: "assistant-four-mib",
-        content: [
-          { type: "text", text: twoMiB },
-          { type: "thinking", thinking: twoMiB },
-        ],
-        stopReason: "stop",
-      }),
-    );
-    const assistant = transcript.messages[2];
-    expect(assistant).toEqual(
-      expect.objectContaining({
-        role: "assistant",
-        entryId: "assistant-over-limit",
-        responseId: "response-over-limit",
-        stopReason: "length",
-      }),
-    );
-    const assistantContent = assistant && "content" in assistant ? assistant.content : undefined;
-    expect(assistantContent).toEqual([
-      { type: "text", text: fourMiB },
-      { type: "thinking", thinking: "c" },
-    ]);
-    const bash = transcript.messages[3];
-    expect(bash).toEqual(
-      expect.objectContaining({
-        role: "bashExecution",
-        entryId: "bash-over-limit",
-        command: "generate-output",
-        exitCode: 137,
-        cancelled: true,
-        truncated: true,
-      }),
-    );
-    expect(bash && "output" in bash ? bash.output : undefined).toBe(overLimit);
-    expect(transcript.messages[4]).toEqual(
-      expect.objectContaining({
-        role: "assistant",
-        entryId: "assistant-too-large",
-        responseId: "response-too-large",
-        content: "<truncated>",
-        stopReason: "error",
-      }),
-    );
-    expect(transcript.messages[5]).toEqual(
-      expect.objectContaining({
-        role: "bashExecution",
-        entryId: "bash-too-large",
-        command: "generate-more-output",
-        output: "<truncated>",
-        exitCode: 1,
-        cancelled: false,
-        truncated: true,
-      }),
-    );
-  });
-
-  test("hydrates valid blobs without changing mixed text and image history", async () => {
-    const root = await temporaryRoot();
-    const blobDirectory = join(root, "blobs");
-    await mkdir(blobDirectory);
-    const imageBytes = Buffer.from("89504e470d0a1a0a", "hex");
-    const imageHash = createHash("sha256").update(imageBytes).digest("hex");
-    await writeFile(join(blobDirectory, imageHash), imageBytes);
-    const image = { type: "image", data: `blob:sha256:${imageHash}`, mimeType: "image/png" };
-    const sessionFile = await writeReplayTranscript(root, {
-      role: "assistant",
-      content: [{ type: "text", text: "before" }, image, { type: "text", text: "after" }],
-      images: [image],
-    });
-
-    const runtime = new OmpRpcRuntime({ environment: { PASEO_OMP_AGENT_DIR: root } });
-    const transcript = await runtime.readPersistedSessionTranscript({
-      sessionFile,
-      sessionId: SESSION_ID,
-      cwd: root,
-    });
-
-    const hydrated = { ...image, data: imageBytes.toString("base64") };
-    expect(transcript.imageReplayWarning).toBeUndefined();
-    expect(transcript.messages).toEqual([
-      expect.objectContaining({
-        role: "assistant",
-        content: [{ type: "text", text: "before" }, hydrated, { type: "text", text: "after" }],
-        images: [hydrated],
-      }),
-    ]);
-  });
-
-  test("preserves mixed messages when a persisted image blob is missing", async () => {
-    const root = await temporaryRoot();
-    await mkdir(join(root, "blobs"));
-    const missingHash = "0".repeat(64);
-    const image = { type: "image", data: `blob:sha256:${missingHash}`, mimeType: "image/png" };
-    const sessionFile = await writeReplayTranscript(root, {
-      role: "assistant",
-      content: [{ type: "text", text: "before" }, image, { type: "text", text: "after" }],
-      images: [image],
-    });
-
-    const runtime = new OmpRpcRuntime({ environment: { PASEO_OMP_AGENT_DIR: root } });
-    const transcript = await runtime.readPersistedSessionTranscript({
-      sessionFile,
-      sessionId: SESSION_ID,
-      cwd: root,
-    });
-
-    expect(transcript.imageReplayWarning).toBe(true);
-    expect(transcript.messages).toEqual([
-      expect.objectContaining({
-        role: "assistant",
-        content: [
-          { type: "text", text: "before" },
-          { type: "text", text: "[Image unavailable during session replay]" },
-          { type: "text", text: "after" },
-        ],
-        images: [],
-      }),
-    ]);
-  });
-
-  test("drops only corrupt blobs while preserving valid images in the same message", async () => {
-    const root = await temporaryRoot();
-    const blobDirectory = join(root, "blobs");
-    await mkdir(blobDirectory);
-    const validBytes = Buffer.from("89504e470d0a1a0a", "hex");
-    const validHash = createHash("sha256").update(validBytes).digest("hex");
-    await writeFile(join(blobDirectory, validHash), validBytes);
-    const corruptHash = createHash("sha256").update("expected image").digest("hex");
-    await writeFile(join(blobDirectory, corruptHash), Buffer.from("replaced image"));
-    const corrupt = {
-      type: "image",
-      data: `blob:sha256:${corruptHash}`,
-      mimeType: "image/png",
-    };
-    const valid = { type: "image", data: `blob:sha256:${validHash}`, mimeType: "image/png" };
-    const sessionFile = await writeReplayTranscript(root, {
-      role: "assistant",
-      content: [{ type: "text", text: "before" }, corrupt, valid],
-      images: [corrupt, valid],
-    });
-
-    const runtime = new OmpRpcRuntime({ environment: { PASEO_OMP_AGENT_DIR: root } });
-    const transcript = await runtime.readPersistedSessionTranscript({
-      sessionFile,
-      sessionId: SESSION_ID,
-      cwd: root,
-    });
-
-    const hydratedValid = { ...valid, data: validBytes.toString("base64") };
-    expect(transcript.imageReplayWarning).toBe(true);
-    expect(transcript.messages).toEqual([
-      expect.objectContaining({
-        role: "assistant",
-        content: [
-          { type: "text", text: "before" },
-          { type: "text", text: "[Image unavailable during session replay]" },
-          hydratedValid,
-        ],
-        images: [hydratedValid],
-      }),
-    ]);
-  });
-
-  test("charges corrupt blobs before aggregate replay budget checks", async () => {
-    const root = await temporaryRoot();
-    const blobDirectory = join(root, "blobs");
-    await mkdir(blobDirectory);
-    const corruptImages = await Promise.all(
-      Array.from({ length: 3 }, async (_, index) => {
-        const hash = createHash("sha256").update(`expected-${index}`).digest("hex");
-        await writeFile(join(blobDirectory, hash), Buffer.alloc(5 * 1024 * 1024, index + 1));
-        return { type: "image", data: `blob:sha256:${hash}`, mimeType: "image/png" };
-      }),
-    );
-    const validBytes = Buffer.alloc(2 * 1024 * 1024);
-    Buffer.from("89504e470d0a1a0a", "hex").copy(validBytes);
-    const validHash = createHash("sha256").update(validBytes).digest("hex");
-    await writeFile(join(blobDirectory, validHash), validBytes);
-    const sessionFile = await writeReplayTranscript(root, {
-      role: "assistant",
-      content: [
-        ...corruptImages,
-        { type: "image", data: `blob:sha256:${validHash}`, mimeType: "image/png" },
-      ],
-    });
-
-    const runtime = new OmpRpcRuntime({ environment: { PASEO_OMP_AGENT_DIR: root } });
-    const transcript = await runtime.readPersistedSessionTranscript({
-      sessionFile,
-      sessionId: SESSION_ID,
-      cwd: root,
-    });
-
-    expect(transcript.imageReplayWarning).toBe(true);
-    expect(transcript.messages).toEqual([
-      expect.objectContaining({
-        content: Array.from({ length: 4 }, () => ({
-          type: "text",
-          text: "[Image unavailable during session replay]",
-        })),
-      }),
-    ]);
-  });
-
-  test("degrades invalid-MIME and oversized blobs independently", async () => {
-    const root = await temporaryRoot();
-    const blobDirectory = join(root, "blobs");
-    await mkdir(blobDirectory);
-    const pngBytes = Buffer.from("89504e470d0a1a0a", "hex");
-    const pngHash = createHash("sha256").update(pngBytes).digest("hex");
-    await writeFile(join(blobDirectory, pngHash), pngBytes);
-    const oversizedBytes = Buffer.alloc(6 * 1024 * 1024 + 1);
-    pngBytes.copy(oversizedBytes);
-    const oversizedHash = createHash("sha256").update(oversizedBytes).digest("hex");
-    await writeFile(join(blobDirectory, oversizedHash), oversizedBytes);
-    const sessionFile = await writeReplayTranscript(root, {
-      role: "assistant",
-      content: [
-        { type: "text", text: "kept" },
-        { type: "image", data: `blob:sha256:${pngHash}`, mimeType: "image/jpeg" },
-        { type: "image", data: `blob:sha256:${oversizedHash}`, mimeType: "image/png" },
-      ],
-    });
-
-    const runtime = new OmpRpcRuntime({ environment: { PASEO_OMP_AGENT_DIR: root } });
-    const transcript = await runtime.readPersistedSessionTranscript({
-      sessionFile,
-      sessionId: SESSION_ID,
-      cwd: root,
-    });
-
-    expect(transcript.imageReplayWarning).toBe(true);
-    expect(transcript.messages).toEqual([
-      expect.objectContaining({
-        content: [
-          { type: "text", text: "kept" },
-          { type: "text", text: "[Image unavailable during session replay]" },
-          { type: "text", text: "[Image unavailable during session replay]" },
-        ],
-      }),
-    ]);
-  });
-
-  test("reads only canonically owned child transcripts", async () => {
-    const root = await temporaryRoot();
-    const sessionRoot = join(root, "sessions");
-    await writeSession(sessionRoot, "", SESSION_ID, "/repo");
-    const parentFile = join(sessionRoot, `2026-09-11T00-00-00-000Z_${SESSION_ID}.jsonl`);
-    const childDirectory = parentFile.slice(0, -".jsonl".length);
-    await mkdir(childDirectory);
-    const childFile = join(childDirectory, "ChildOne.jsonl");
-    await writeFile(
-      childFile,
-      `${JSON.stringify({ type: "session", version: 3, id: OTHER_ID, cwd: "/repo" })}\n${JSON.stringify(
-        {
-          type: "message",
-          message: { role: "assistant", content: "safe child output" },
-        },
-      )}\n`,
-    );
-
-    await expect(
-      readOmpPersistedSubagentTranscript(parentFile, "ChildOne", "/repo"),
-    ).resolves.toEqual({
-      sessionFile: await realpath(childFile),
-      nativeSessionId: OTHER_ID,
-      byteLength: expect.any(Number),
-      messages: [{ role: "assistant", content: "safe child output" }],
-    });
-    await expect(
-      readOmpPersistedSubagentTranscript(parentFile, "../outside", "/repo"),
-    ).rejects.toThrow("Invalid OMP child transcript descriptor");
-
-    const outside = join(root, "outside.jsonl");
-    await writeFile(
-      outside,
-      `${JSON.stringify({ type: "session", version: 3, id: OTHER_ID, cwd: "/repo" })}\n`,
-    );
-    await symlink(outside, join(childDirectory, "Linked.jsonl"));
-    await expect(readOmpPersistedSubagentTranscript(parentFile, "Linked", "/repo")).rejects.toThrow(
-      /could not be opened|failed ownership validation/u,
-    );
-  });
-
-  test("reads an explicitly advertised nested child transcript within the parent tree", async () => {
-    const root = await temporaryRoot();
-    const sessionRoot = join(root, "sessions");
-    await writeSession(sessionRoot, "", SESSION_ID, "/repo");
-    const parentFile = join(sessionRoot, `2026-09-11T00-00-00-000Z_${SESSION_ID}.jsonl`);
-    const childDirectory = join(parentFile.slice(0, -".jsonl".length), "nested");
-    await mkdir(childDirectory, { recursive: true });
-    const childFile = join(childDirectory, "advertised.jsonl");
-    await writeFile(
-      childFile,
-      `${JSON.stringify({ type: "session", version: 3, id: OTHER_ID, cwd: "/repo" })}\n${JSON.stringify(
-        {
-          type: "message",
-          id: "assistant-entry",
-          message: { role: "assistant", content: "nested output" },
-        },
-      )}\n`,
-    );
-
-    await expect(
-      readOmpPersistedSubagentTranscript(parentFile, "advertised", "/repo", undefined, childFile),
-    ).resolves.toEqual({
-      sessionFile: await realpath(childFile),
-      nativeSessionId: OTHER_ID,
-      byteLength: expect.any(Number),
-      messages: [{ role: "assistant", content: "nested output", entryId: "assistant-entry" }],
-    });
-    const outside = join(root, "outside-child.jsonl");
-    await writeFile(
-      outside,
-      `${JSON.stringify({ type: "session", id: OTHER_ID, cwd: "/repo" })}\n`,
-    );
-    await expect(
-      readOmpPersistedSubagentTranscript(parentFile, "outside-child", "/repo", undefined, outside),
-    ).rejects.toThrow("failed ownership validation");
-  });
-
-  test("sanitizes root and child transcript metadata with the RPC history budget", async () => {
-    const root = await temporaryRoot();
-    const cwd = root;
-    const sessionFile = join(root, `2026-09-11T00-00-00-000Z_${SESSION_ID}.jsonl`);
-    const details = {
-      displayContent: {
-        lineNumbers: Array.from({ length: 1_223 }, (_, index) => index + 1),
-      },
-    };
-    const messages = Array.from({ length: 4 }, (_, index) => ({
-      role: "toolResult" as const,
-      toolCallId: `read-${index}`,
-      toolName: "read",
-      content: [{ type: "text", text: `result-${index}` }],
-      details,
-    }));
-    const rootEntries = [
-      { type: "session", version: 3, id: SESSION_ID, cwd },
-      ...messages.map((message, index) => ({
-        type: "message",
-        id: `message-${index}`,
-        parentId: index === 0 ? null : `message-${index - 1}`,
-        message,
-      })),
-    ];
-    await writeFile(
-      sessionFile,
-      `${rootEntries.map((entry) => JSON.stringify(entry)).join("\n")}\n`,
-    );
-
-    const childDirectory = sessionFile.slice(0, -".jsonl".length);
-    await mkdir(childDirectory);
-    const childFile = join(childDirectory, "MetadataChild.jsonl");
-    await writeFile(
-      childFile,
-      `${[
-        { type: "session", version: 3, id: OTHER_ID, cwd },
-        ...messages.map((message) => ({ type: "message", message })),
-      ]
-        .map((entry) => JSON.stringify(entry))
-        .join("\n")}\n`,
-    );
-
-    const runtime = new OmpRpcRuntime({ environment: { PASEO_OMP_AGENT_DIR: root } });
-    const rootTranscript = await runtime.readPersistedSessionTranscript({
-      sessionFile,
-      sessionId: SESSION_ID,
-      cwd,
-    });
-    const childTranscript = await runtime.readPersistedSubagentTranscript({
-      parentSessionFile: sessionFile,
-      childTranscriptId: "MetadataChild",
-      cwd,
-    });
-    expect(rootTranscript.messages.map((message) => message.details !== undefined)).toEqual([
-      true,
-      true,
-      true,
-      false,
-    ]);
-    expect(childTranscript.messages.map((message) => message.details !== undefined)).toEqual([
-      true,
-      true,
-      true,
-      false,
-    ]);
   });
 
   test("finds sessions beyond the first thousand workspace directories", async () => {
@@ -920,67 +234,26 @@ describe("OMP session descriptor discovery", () => {
     ).rejects.toThrow("requires an absolute working directory when scoped");
   });
 
-  test("filters invalid descriptors and extracts array prompt content", async () => {
+  test("filters invalid descriptors", async () => {
     const root = await temporaryRoot();
     const sessionRoot = join(root, "mixed-sessions");
     const validDir = join(sessionRoot, "valid");
     await mkdir(validDir, { recursive: true });
     await writeFile(
       join(validDir, `2026-09-12T00-00-00-000Z_${SESSION_ID}.jsonl`),
-      `${[
-        { type: "session", version: 3, id: SESSION_ID, cwd: "/repo" },
-        {
-          type: "message",
-          message: {
-            role: "user",
-            content: [
-              { type: "text", text: "array prompt" },
-              { type: "image", data: "ignored" },
-            ],
-          },
-        },
-        "not-json",
-      ]
-        .map((entry) => (typeof entry === "string" ? entry : JSON.stringify(entry)))
-        .join("\n")}\n`,
+      `not-json\n${JSON.stringify({ type: "session", version: 3, id: SESSION_ID, cwd: "/repo" })}\n`,
     );
     await writeSession(sessionRoot, "relative", OTHER_ID, "relative/path");
+    await writeSession(sessionRoot, "bad-id", "bad id!", "/repo");
 
     await expect(
-      listOmpSessionDescriptors(
-        { cwd: "/repo", query: "array prompt", limit: 10 },
-        { OMP_SESSION_DIR: sessionRoot },
-      ),
-    ).resolves.toEqual([
-      expect.objectContaining({
-        id: SESSION_ID,
-        firstPromptPreview: "array prompt",
-        lastPromptPreview: "array prompt",
-      }),
-    ]);
-    await expect(
-      listOmpSessionDescriptors(
-        { cwd: "/repo", query: "does-not-match", limit: 10 },
-        { OMP_SESSION_DIR: sessionRoot },
-      ),
-    ).resolves.toEqual([]);
+      listOmpSessionDescriptors({ limit: 10 }, { OMP_SESSION_DIR: sessionRoot }),
+    ).resolves.toEqual([expect.objectContaining({ id: SESSION_ID, cwd: "/repo" })]);
     await expect(
       listOmpSessionDescriptors(
         { cwd: "/repo", limit: 10 },
         { OMP_SESSION_DIR: join(root, "missing") },
       ),
     ).resolves.toEqual([]);
-  });
-
-  test("rejects missing child transcript ownership directories", async () => {
-    const root = await temporaryRoot();
-    const parent = join(root, `2026-09-12T00-00-00-000Z_${SESSION_ID}.jsonl`);
-    await writeFile(
-      parent,
-      `${JSON.stringify({ type: "session", version: 3, id: SESSION_ID, cwd: "/repo" })}\n`,
-    );
-    await expect(
-      readOmpPersistedSubagentTranscript(parent, "MissingChild", "/repo"),
-    ).rejects.toThrow("not canonically owned");
   });
 });

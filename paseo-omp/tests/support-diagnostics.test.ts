@@ -1,9 +1,8 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
   OMP_OPERATIONAL_FAILURES,
   OmpOperationalFailureCollector,
 } from "../server/operational-failure-diagnostics";
-import { OmpProtocolViolationCollector } from "../server/protocol-violation-diagnostics";
 import {
   formatOmpSupportReport,
   type OmpSupportReportData,
@@ -50,10 +49,7 @@ function providerHealth(): OmpProviderHealth {
 }
 
 function reportData(
-  collector = new OmpProtocolViolationCollector(
-    () => new Date("2026-09-19T12:00:00.000Z"),
-    vi.fn(),
-  ),
+  operational = new OmpOperationalFailureCollector(() => new Date("2026-09-19T12:00:00.000Z")),
 ): OmpSupportReportData {
   return {
     collectedAt: "2026-09-19T12:00:00.000Z",
@@ -64,43 +60,17 @@ function reportData(
     scope: "workspace",
     store: "named-profile",
     health: providerHealth(),
-    violations: collector.snapshot(),
-    operationalFailures: new OmpOperationalFailureCollector(
-      () => new Date("2026-09-19T12:00:00.000Z"),
-    ).snapshot(),
+    operationalFailures: operational.snapshot(),
   };
 }
 
 describe("OMP support report", () => {
   test("is schema-valid, complete, deterministic, and bounded", () => {
-    const collector = new OmpProtocolViolationCollector(
+    const operational = new OmpOperationalFailureCollector(
       () => new Date("2026-09-19T12:00:00.000Z"),
-      vi.fn(),
     );
-    collector.report({
-      category: "invalid-json",
-      reason: "json-decode",
-      phase: "idle",
-      field: "frame",
-      expected: "valid-json",
-      actualType: "invalid-json",
-      occurrenceCount: 4,
-      frameType: "response",
-      maxByteSize: 777,
-    });
-    collector.report({
-      category: "invalid-event",
-      reason: "notice-level-type",
-      phase: "active-turn",
-      eventType: "notice",
-      frameType: "notice",
-      field: "notice.level",
-      expected: "notice-level-enum",
-      actualType: "number",
-      occurrenceCount: 1,
-      maxByteSize: 762,
-    });
-    const data = reportData(collector);
+    operational.report({ category: "session-close", stage: "hub-cleanup" });
+    const data = reportData(operational);
     const first = formatOmpSupportReport(data);
     const second = formatOmpSupportReport(data);
 
@@ -124,33 +94,20 @@ describe("OMP support report", () => {
     expect(first).toContain("storage.session_root: unreadable");
     expect(first).toContain("storage.memory_backend: mnemopi");
     expect(first).toContain("hub.active_count: 2");
-    expect(first).toContain("protocol.invalid-json.occurrence_count: 4");
-    expect(first).toContain("protocol.invalid-json.latest_reason: json-decode");
-    expect(first).toContain("protocol.invalid-json.latest_phase: idle");
-    expect(first).toContain("protocol.invalid-json.latest_field: frame");
-    expect(first).toContain("protocol.invalid-json.latest_expected: valid UTF-8 JSON");
-    expect(first).toContain("protocol.invalid-json.latest_actual_type: invalid-json");
-    expect(first).toContain("protocol.invalid-json.reason.json-decode.occurrence_count: 4");
-    expect(first).toContain("protocol.invalid-json.latest_frame_type: response");
-    expect(first).toContain("protocol.invalid-json.max_byte_size: 777");
-    expect(first).not.toContain("operational.session-open.startup");
-    expect(first).toContain("protocol.invalid-event.latest_phase: active-turn");
-    expect(first).toContain("protocol.invalid-event.latest_event_type: notice");
-    expect(first).toContain("protocol.invalid-event.latest_field: notice.level");
-    expect(first).toContain("protocol.invalid-event.latest_expected: info, warning, or error");
-    expect(first).toContain("protocol.invalid-event.latest_actual_type: number");
+    expect(first).toContain("operational.session-close.hub-cleanup.occurrence_count: 1");
+    expect(first).toContain(
+      "operational.session-close.hub-cleanup.first_at_utc: 2026-09-19T12:00:00.000Z",
+    );
     expect(first).not.toMatch(/: (?:0|unknown|unavailable)$/mu);
   });
 
   test("excludes paths and private payloads at the resolver boundary", async () => {
-    const collector = new OmpProtocolViolationCollector(() => new Date(), vi.fn());
     const operational = new OmpOperationalFailureCollector(() => new Date());
     const result = await resolveGetOmpSupportReport(
       {
         cwd: "/Users/alice/repositories/private-project",
         store: { agentDir: "/Users/alice/custom-secret-store" },
       },
-      collector,
       operational,
       {
         loadHealth: async () => providerHealth(),
@@ -170,7 +127,6 @@ describe("OMP support report", () => {
 
     const namedProfile = await resolveGetOmpSupportReport(
       { store: { profile: "private-team" } },
-      collector,
       operational,
       {
         loadHealth: async () => providerHealth(),
@@ -205,9 +161,8 @@ describe("OMP support report", () => {
   });
 
   test("omits unavailable placeholder rows when collection fails", async () => {
-    const collector = new OmpProtocolViolationCollector(() => new Date(), vi.fn());
     const operational = new OmpOperationalFailureCollector(() => new Date());
-    const result = await resolveGetOmpSupportReport({}, collector, operational, {
+    const result = await resolveGetOmpSupportReport({}, operational, {
       loadHealth: async () => {
         throw new Error("secret failure payload");
       },
@@ -228,158 +183,68 @@ describe("OMP support report", () => {
   });
 
   test("falls back to a valid bounded report if formatting would exceed 64 KiB", () => {
-    const sample = {
-      ...reportData().violations[0],
-      occurrenceCount: 1,
-      batchCount: 1,
-      maxOccurrenceCount: 1,
-      latestReason: "event-schema" as const,
-      firstAt: "2026-09-19T12:00:00.000Z",
-      lastAt: "2026-09-19T12:00:00.000Z",
-    };
     const oversized = formatOmpSupportReport({
       ...reportData(),
-      violations: Array.from({ length: 2_000 }, () => sample),
+      health: {
+        ...providerHealth(),
+        mcp: { status: "unavailable", serverCount: null, reason: "x".repeat(70 * 1024) },
+      },
     });
 
     expect(supportReportByteLength(oversized)).toBeLessThanOrEqual(OMP_SUPPORT_REPORT_MAX_BYTES);
     expect(oversized).toContain("collection_error: report-size-limit");
     expect(getOmpSupportReport.output.safeParse({ report: oversized }).success).toBe(true);
   });
+
+  test("counts the provider conflicts of the last sync without naming them", async () => {
+    const operational = new OmpOperationalFailureCollector(() => new Date());
+    const result = await resolveGetOmpSupportReport({}, operational, {
+      loadHealth: async () => providerHealth(),
+      providerConflicts: () => 2,
+    });
+    expect(result.report).toContain("providers.conflict_count: 2\n");
+    const none = await resolveGetOmpSupportReport({}, operational, {
+      loadHealth: async () => providerHealth(),
+      providerConflicts: () => 0,
+    });
+    expect(none.report).not.toContain("providers.conflict_count");
+  });
 });
 
 describe("operational failure aggregation", () => {
-  test("covers every fixed failure class with bounded timestamp-only cells", () => {
-    const times = OMP_OPERATIONAL_FAILURES.map(
-      (_, index) => new Date(Date.UTC(2026, 8, 19, 12, index)),
-    );
+  test("counts each fixed failure class with timestamp-only cells", () => {
+    const times = [0, 1, 2, 3].map((minute) => new Date(Date.UTC(2026, 8, 19, 12, minute)));
     const collector = new OmpOperationalFailureCollector(() => times.shift() ?? new Date(0));
-    for (const failure of OMP_OPERATIONAL_FAILURES) collector.report(failure);
+    for (const failure of OMP_OPERATIONAL_FAILURES) {
+      collector.report(failure);
+      collector.report(failure);
+    }
 
-    const snapshot = collector.snapshot();
-    expect(snapshot).toHaveLength(18);
-    expect(snapshot.map(({ category, stage }) => ({ category, stage }))).toEqual(
-      OMP_OPERATIONAL_FAILURES,
-    );
-    expect(snapshot.every((entry) => entry.occurrenceCount === 1)).toBe(true);
-    expect(snapshot.every((entry) => entry.firstAt === entry.lastAt)).toBe(true);
-    expect(snapshot).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ category: "session-open", stage: "startup" }),
-        expect.objectContaining({ category: "session-open", stage: "catalog" }),
-        expect.objectContaining({ category: "replay-recovery", stage: "runtime-recovery" }),
-        expect.objectContaining({ category: "tool-projector", stage: "host-tool-timeout" }),
-        expect.objectContaining({ category: "tool-projector", stage: "timeline-projector" }),
-        expect.objectContaining({ category: "terminal-outcome", stage: "unresolved" }),
-      ]),
-    );
+    expect(collector.snapshot()).toEqual([
+      {
+        category: "session-close",
+        stage: "hub-cleanup",
+        occurrenceCount: 2,
+        firstAt: "2026-09-19T12:00:00.000Z",
+        lastAt: "2026-09-19T12:01:00.000Z",
+      },
+      {
+        category: "session-close",
+        stage: "hub-cleanup-no-session",
+        occurrenceCount: 2,
+        firstAt: "2026-09-19T12:02:00.000Z",
+        lastAt: "2026-09-19T12:03:00.000Z",
+      },
+    ]);
   });
 
-  test("stays constant-space, ignores unknown cells, and resets with a new plugin instance", () => {
+  test("ignores unknown cells and resets with a new plugin instance", () => {
     const collector = new OmpOperationalFailureCollector(() => new Date(0));
-    for (let index = 0; index < 10_000; index += 1) {
-      collector.report({ category: "terminal-outcome", stage: "failed" });
-    }
     collector.report({ category: "unsafe", stage: "payload" } as never);
 
-    expect(collector.snapshot()).toHaveLength(18);
-    expect(
-      collector
-        .snapshot()
-        .find((entry) => entry.category === "terminal-outcome" && entry.stage === "failed"),
-    ).toMatchObject({ occurrenceCount: 10_000 });
+    expect(collector.snapshot().map((entry) => entry.occurrenceCount)).toEqual([0, 0]);
     expect(
       new OmpOperationalFailureCollector().snapshot().every((entry) => entry.occurrenceCount === 0),
     ).toBe(true);
-  });
-});
-
-describe("protocol violation aggregation", () => {
-  test("keeps fixed categories, saturating counts, timestamps, and safe metadata", () => {
-    const times = [new Date("2026-09-19T12:00:00.000Z"), new Date("2026-09-19T12:01:00.000Z")];
-    const log = vi.fn();
-    const collector = new OmpProtocolViolationCollector(() => times.shift() ?? new Date(0), log);
-
-    collector.report({
-      category: "frame-limit",
-      reason: "physical-frame-limit",
-      phase: "startup",
-      occurrenceCount: Number.MAX_SAFE_INTEGER,
-      frameType: "rpc_chunk",
-      maxByteSize: 1024,
-    });
-    collector.report({
-      category: "frame-limit",
-      reason: "semantic-frame-limit",
-      phase: "idle",
-      occurrenceCount: 9,
-      frameType: "rpc_frame_error",
-      maxByteSize: 4096,
-    });
-
-    const snapshot = collector.snapshot();
-    const frameLimit = snapshot.find((entry) => entry.category === "frame-limit");
-    expect(frameLimit).toMatchObject({
-      category: "frame-limit",
-      occurrenceCount: Number.MAX_SAFE_INTEGER,
-      batchCount: 2,
-      maxOccurrenceCount: Number.MAX_SAFE_INTEGER,
-      firstAt: "2026-09-19T12:00:00.000Z",
-      lastAt: "2026-09-19T12:01:00.000Z",
-      latestReason: "semantic-frame-limit",
-      latestPhase: "idle",
-      latestFrameType: "rpc_frame_error",
-      maxByteSize: 4096,
-    });
-    expect(frameLimit?.reasonCounts["physical-frame-limit"]).toBe(Number.MAX_SAFE_INTEGER);
-    expect(frameLimit?.reasonCounts["semantic-frame-limit"]).toBe(9);
-    expect(log).toHaveBeenCalledTimes(2);
-  });
-
-  test("never throws into provider flow when time or logging fails", () => {
-    const collector = new OmpProtocolViolationCollector(
-      () => {
-        throw new Error("clock failed");
-      },
-      () => {
-        throw new Error("logger failed");
-      },
-    );
-
-    expect(() =>
-      collector.report({
-        category: "invalid-event",
-        phase: "idle",
-        reason: "event-schema",
-        occurrenceCount: 1,
-      }),
-    ).not.toThrow();
-    expect(collector.snapshot().find((entry) => entry.category === "invalid-event")).toMatchObject({
-      occurrenceCount: 1,
-      firstAt: null,
-      lastAt: null,
-    });
-  });
-
-  test("suppresses asynchronous logger rejection", async () => {
-    const collector = new OmpProtocolViolationCollector(
-      () => new Date("2026-09-19T12:00:00.000Z"),
-      async () => {
-        throw new Error("async logger failed");
-      },
-    );
-
-    expect(() =>
-      collector.report({
-        category: "invalid-json",
-        phase: "idle",
-        reason: "json-decode",
-        occurrenceCount: 1,
-      }),
-    ).not.toThrow();
-    await Promise.resolve();
-    expect(collector.snapshot().find((entry) => entry.category === "invalid-json")).toMatchObject({
-      occurrenceCount: 1,
-    });
   });
 });

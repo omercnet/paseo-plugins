@@ -4,10 +4,6 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import {
-  negotiateProviderCapabilities,
-  requireProviderCapabilities,
-} from "@getpaseo/plugin/server/provider";
 import { compilePlugin } from "../node_modules/@getpaseo/server/dist/server/server/plugins/compiler.js";
 
 const executeFile = promisify(execFile);
@@ -16,8 +12,6 @@ const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const sdkStub = {
   defineRpc: (definition: unknown) => definition,
   defineSettings: (definition: unknown) => definition,
-  negotiateProviderCapabilities,
-  requireProviderCapabilities,
 };
 
 async function run(
@@ -46,7 +40,7 @@ async function run(
 
 async function verifyRuntimeDependencies(root: string): Promise<void> {
   const probe = join(root, ".package-install-smoke.mjs");
-  await writeFile(probe, 'import "@modelcontextprotocol/sdk/server/index.js";\nimport "yaml";\n');
+  await writeFile(probe, 'import "yaml";\n');
   try {
     await run([process.execPath, probe], root);
   } finally {
@@ -71,12 +65,18 @@ async function verifyHostCompilationAndServerLoad(root: string): Promise<void> {
     throw new Error("Paseo host compilation did not produce both plugin bundles");
   }
   const installedRequire = createRequire(join(root, "package.json"));
+  // The host provides zod to plugin bundles, so it never ships with the plugin.
+  const hostRequire = createRequire(import.meta.url);
   // biome-ignore lint/security/noGlobalEval: mirrors the Paseo host's plugin bundle loader
   const factory = globalThis.eval(serverBundle) as (require: (name: string) => unknown) => {
     default?: unknown;
   };
   const loaded = factory((name) =>
-    name.startsWith("@getpaseo/plugin") ? sdkStub : installedRequire(name),
+    name.startsWith("@getpaseo/plugin")
+      ? sdkStub
+      : name === "zod"
+        ? hostRequire(name)
+        : installedRequire(name),
   );
   if (typeof loaded.default !== "function") {
     throw new Error("Paseo host compilation produced no server contribution");

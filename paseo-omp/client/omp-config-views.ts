@@ -2,7 +2,6 @@ export type OmpConfigSurfaceView =
   | "overview"
   | "accounts"
   | "mcps"
-  | "plugin"
   | "plugins"
   | "rules"
   | "skills"
@@ -17,7 +16,6 @@ const SURFACE_VIEWS: readonly { id: OmpConfigSurfaceView; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "accounts", label: "Accounts" },
   { id: "mcps", label: "MCPs" },
-  { id: "plugin", label: "Plugin provider" },
   { id: "plugins", label: "OMP plugins" },
   { id: "rules", label: "Rules" },
   { id: "skills", label: "Skills" },
@@ -36,21 +34,12 @@ export function isOmpConfigSurfaceView(value: string): value is OmpConfigSurface
 /** Views about one project: the workspace panel adds them, and the global OMP screen has no project for them. Every other view is on both surfaces. */
 const WORKSPACE_ONLY_VIEWS: readonly OmpConfigSurfaceView[] = ["security"];
 
-interface SurfaceScope {
-  workspaceScoped: boolean;
-  /** The plugin's own `omp-plugin` providers; the Plugin provider view only applies to them. */
-  pluginProviderEnabled: boolean;
-}
-
-export function surfaceViewsForScope({ workspaceScoped, pluginProviderEnabled }: SurfaceScope) {
+export function surfaceViewsForScope({ workspaceScoped }: { workspaceScoped: boolean }) {
   const hidden = workspaceScoped ? [] : WORKSPACE_ONLY_VIEWS;
-  return SURFACE_VIEWS.filter(
-    (candidate) =>
-      !hidden.includes(candidate.id) && (pluginProviderEnabled || candidate.id !== "plugin"),
-  );
+  return SURFACE_VIEWS.filter((candidate) => !hidden.includes(candidate.id));
 }
 
-/** A view the current scope or provider state hides falls back to Overview, never a blank screen. */
+/** A view the current scope hides falls back to Overview, never a blank screen. */
 export function resolveSurfaceView(
   views: readonly { id: OmpConfigSurfaceView }[],
   selected: OmpConfigSurfaceView,

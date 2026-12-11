@@ -7,7 +7,7 @@ import {
   readProjectConfigText,
   writeProjectChanges,
 } from "./omp-settings";
-import { OmpPublicError } from "./provider/security";
+import { OmpPublicError } from "./security";
 
 export type OmpListName = "skills.ignoredSkills" | "disabledExtensions" | "ttsr.disabledRules";
 

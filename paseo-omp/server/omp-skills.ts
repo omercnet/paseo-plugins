@@ -21,7 +21,7 @@ import {
 import { inOmpScope, runJson } from "./omp-rules";
 import { runSettingsMutation } from "./omp-settings";
 import { ompAgentDir } from "./paths";
-import { OmpPublicError } from "./provider/security";
+import { OmpPublicError } from "./security";
 
 const MAX_SKILLS = 500;
 const MAX_OFF_ENTRIES = 200;
