@@ -3,15 +3,14 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
-import { storeForProvider, storeLabel } from "../shared/omp-store";
-import { getOmpSessionModelProvider, listOmpQuotas } from "../shared/quota";
-import { isOmpProvider, ompStoreKey } from "./omp-store-state";
+import { storeLabel } from "../shared/omp-store";
+import { listOmpQuotas } from "../shared/quota";
+import { ompStoreKey, useOmpProvider } from "./omp-store-state";
 import { PopoverFrame } from "./popover-frame";
 import {
-  needsSessionModelProvider,
   type QuotaProviderGroup,
   quotaDetailLabel,
-  quotaProviderFromSession,
+  quotaProviderFromModel,
   quotaProviderGroups,
   quotaProviderIconName,
   quotaProviderLabel,
@@ -20,46 +19,20 @@ import {
 
 export const QUOTA_POLL_MS = 30_000;
 
-/** The agent's OMP store, the provider its live session is on, and that store's recorded quotas. */
+/** The agent's OMP provider and store, the provider of its model, and that store's quotas. */
 export function useAgentQuotas(agentId: string, enabled = true) {
-  const session = useAgent(agentId, (agent) => ({
-    model: agent.model,
-    provider: agent.provider,
-    status: agent.status,
-  }));
-  const active = enabled && session !== null && isOmpProvider(session.provider);
-  const loadSessionModelProvider = useRpc(getOmpSessionModelProvider);
-  const sessionModelProvider = useQuery({
-    // The answer comes from the live session, so a closed or resumed session asks again.
-    queryKey: [
-      "paseo-omp",
-      "session-model-provider",
-      agentId,
-      session?.model ?? null,
-      session?.status ?? null,
-    ],
-    queryFn: () => loadSessionModelProvider({ agentId }),
-    // A closed agent has no live session to ask.
-    enabled:
-      active &&
-      session !== null &&
-      session.status !== "closed" &&
-      needsSessionModelProvider(session.provider, session.model),
-    retry: false,
-  });
-  const currentProvider =
-    quotaProviderFromSession(session?.provider ?? "", session?.model ?? null) ??
-    sessionModelProvider.data?.provider ??
-    null;
-  const store = storeForProvider(session?.provider);
+  const session = useAgent(agentId, (agent) => ({ model: agent.model, provider: agent.provider }));
+  const omp = useOmpProvider(session?.provider);
+  const store = omp?.store;
   const loadQuotas = useRpc(listOmpQuotas);
   const quotas = useQuery({
     queryKey: ["paseo-omp", "quotas", ompStoreKey(store)],
     queryFn: () => loadQuotas({ store }),
-    enabled: active,
+    enabled: enabled && omp !== undefined,
     refetchInterval: QUOTA_POLL_MS,
   });
-  return { session, currentProvider, store, quotas };
+  const currentProvider = quotaProviderFromModel(session?.model ?? null);
+  return { session, omp, currentProvider, store, quotas };
 }
 
 export function QuotaPopover(props: PluginComposerPillPopoverProps) {

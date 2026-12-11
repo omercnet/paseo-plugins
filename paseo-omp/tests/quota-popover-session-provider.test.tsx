@@ -5,24 +5,26 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { QuotaPopover } from "../client/quota-popover";
-import { getOmpSessionModelProvider, type OmpQuota } from "../shared/quota";
+import { listOmpProviders } from "../shared/omp-store";
+import { listOmpQuotas, type OmpQuota } from "../shared/quota";
 
-// The agent as Paseo reports it, and the provider its live session names (null once it ends).
+// The agent as Paseo reports it, and the quota stores the popover asked for.
 const agent = vi.hoisted(() => ({
-  status: "idle",
-  sessionProvider: null as string | null,
-  asked: 0,
+  provider: "omp-work",
+  model: "anthropic/claude-opus-5" as string | null,
+  stores: [] as unknown[],
 }));
 
 vi.mock("@getpaseo/plugin/client", () => ({
-  useAgent: () => ({ provider: "omp-plugin", model: "omp:model:opaque", status: agent.status }),
+  useAgent: () => ({ provider: agent.provider, model: agent.model }),
   usePaseo: () => ({}),
-  useRpc: (definition: unknown) => async () => {
-    if (definition === getOmpSessionModelProvider) {
-      agent.asked += 1;
-      return { provider: agent.sessionProvider };
+  useRpc: (definition: unknown) => async (input: { store?: unknown }) => {
+    if (definition === listOmpProviders) {
+      return { providers: [{ id: "omp" }, { id: "omp-work", store: { profile: "work" } }] };
     }
-    return { quotas: [quota("anthropic"), quota("openai-codex")], accounts: [] };
+    if (definition !== listOmpQuotas) throw new Error("unexpected RPC");
+    agent.stores.push(input.store);
+    return { quotas: [quota("anthropic"), quota("openai-codex")] };
   },
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
@@ -110,10 +112,10 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-/** Re-renders the open popover, as Paseo does when the agent's status changes. */
-async function show(status: string, sessionProvider: string | null) {
-  agent.status = status;
-  agent.sessionProvider = sessionProvider;
+async function show(provider: string, model: string | null) {
+  agent.provider = provider;
+  agent.model = model;
+  agent.stores.length = 0;
   await act(async () => {
     root.render(
       <QueryClientProvider client={client}>
@@ -125,20 +127,14 @@ async function show(status: string, sessionProvider: string | null) {
 
 const currentProvider = () => container.textContent?.includes("CURRENT PROVIDER") ?? false;
 
-test("asks the live session for its provider when it starts or resumes while the popover is open", async () => {
-  // Opened on a closed agent: no live session to ask, nothing to name.
-  await show("closed", null);
-  await act(async () => {});
-  expect(agent.asked).toBe(0);
-  expect(currentProvider()).toBe(false);
-
-  // The same model resumes: the popover asks and marks the provider.
-  await show("idle", "anthropic");
+test("reads a derived provider's quotas from its store and marks its model's provider", async () => {
+  await show("omp-work", "anthropic/claude-opus-5");
   await vi.waitFor(() => expect(currentProvider()).toBe(true));
-  expect(agent.asked).toBe(1);
+  expect(agent.stores).toContainEqual({ profile: "work" });
+});
 
-  // The session ends: the earlier answer is not kept and nothing is asked.
-  await show("closed", null);
-  await vi.waitFor(() => expect(currentProvider()).toBe(false));
-  expect(agent.asked).toBe(1);
+test("asks nothing for an agent that does not run OMP", async () => {
+  await show("claude", "anthropic/claude-opus-5");
+  await act(async () => {});
+  expect(agent.stores).toEqual([]);
 });

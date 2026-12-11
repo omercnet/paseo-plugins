@@ -8,11 +8,9 @@ import type {
   OmpVersionStatus,
   PathState,
 } from "../shared/provider-diagnostics";
-import { isOmpPluginProvider, isOmpProvider } from "./omp-store-state";
 import type { PaseoApi, PaseoProviderSnapshotResult } from "./paseo-types";
 
 export type ProviderHealthTone = "ok" | "warning" | "danger" | "muted";
-export const OMP_PROVIDER_IDS = ["omp", "omp-plugin"] as const;
 
 export function isUnsupportedHostError(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
@@ -41,7 +39,8 @@ export async function loadReadyProviderSnapshot(
 
 export interface RefreshDiagnosticsOptions {
   providers: ProviderActions;
-  providerIds?: readonly string[];
+  /** Paseo's `omp` and the providers extending it. */
+  providerIds: readonly string[];
   loadForcedHealth(): Promise<OmpProviderHealth>;
   cacheHealth(health: OmpProviderHealth): void;
   cacheProviders(snapshot: PaseoProviderSnapshotResult): void;
@@ -53,11 +52,7 @@ export async function refreshProviderDiagnostics(
   options: RefreshDiagnosticsOptions,
 ): Promise<{ failed: boolean }> {
   const [providerRefresh, forcedHealth] = await Promise.allSettled([
-    options.providers.refresh({
-      providers: [
-        ...new Set([...OMP_PROVIDER_IDS, ...(options.providerIds ?? []).filter(isOmpProvider)]),
-      ],
-    }),
+    options.providers.refresh({ providers: [...options.providerIds] }),
     options.loadForcedHealth(),
   ]);
   if (forcedHealth.status === "fulfilled") options.cacheHealth(forcedHealth.value);
@@ -243,12 +238,13 @@ export function summarizeProviderStatus(
   }
 }
 
-/** Narrows a full provider snapshot to the native and plugin OMP identities. */
+/** Narrows a full provider snapshot to `omp` and the providers extending it. */
 export function selectKnownOmpProviders(
   entries: readonly PaseoProviderSnapshotResult["entries"][number][],
+  ompProviderIds: readonly string[],
 ): KnownOmpProviderSummary[] {
   return entries.flatMap((entry) =>
-    isOmpProvider(entry.provider)
+    ompProviderIds.includes(entry.provider)
       ? [
           {
             id: entry.provider,
@@ -261,49 +257,18 @@ export function selectKnownOmpProviders(
   );
 }
 
-/** True while any provider this plugin registers (`omp-plugin`, `omp-plugin-<profile>`) is enabled. */
-export function hasEnabledPluginProvider(
-  entries: readonly PaseoProviderSnapshotResult["entries"][number][],
-): boolean {
-  return selectKnownOmpProviders(entries).some(
-    (provider) => provider.enabled && isOmpPluginProvider(provider.id),
-  );
-}
-
-/** A pending or failed provider snapshot counts as enabled, so nothing the plugin shows disappears. */
-export function pluginProviderEnabledFromSnapshot(
-  snapshot: { entries: readonly PaseoProviderSnapshotResult["entries"][number][] } | undefined,
-): boolean {
-  return snapshot ? hasEnabledPluginProvider(snapshot.entries) : true;
-}
-
 export interface PromptFileNotice {
-  file: "APPEND_SYSTEM.md" | "SYSTEM.md";
+  file: "SYSTEM.md";
   text: string;
 }
 
-/**
- * The omp-plugin provider passes the host Append system prompt as `--append-system-prompt` on
- * create, which makes OMP skip a discovered APPEND_SYSTEM.md. Paseo 0.20.0 fixed this for its
- * built-in omp provider (#12037), so the notice applies only while the plugin provider is enabled.
- * Per-agent prompts are not visible to a plugin.
- */
-export function promptFileNotices(
-  files: OmpPromptFiles,
-  pluginProviderEnabled: boolean,
-): PromptFileNotice[] {
-  const notices: PromptFileNotice[] = [];
-  if (pluginProviderEnabled && files.appendSystemFile && files.hostAppendPrompt) {
-    notices.push({
-      file: "APPEND_SYSTEM.md",
-      text: "Paseo's Append system prompt is set, so new agents on the OMP Plugin provider ignore this file. Agents on the built-in omp provider use both.",
-    });
-  }
-  if (files.systemFile) {
-    notices.push({
-      file: "SYSTEM.md",
-      text: "Active. It replaces OMP's default prompt, so OMP's default tool policy is off.",
-    });
-  }
-  return notices;
+export function promptFileNotices(files: OmpPromptFiles): PromptFileNotice[] {
+  return files.systemFile
+    ? [
+        {
+          file: "SYSTEM.md",
+          text: "Active. It replaces OMP's default prompt, so OMP's default tool policy is off.",
+        },
+      ]
+    : [];
 }

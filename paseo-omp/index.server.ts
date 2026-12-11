@@ -24,7 +24,8 @@ import {
   resolveMutateOmpPlugin,
   resolveMutateOmpPluginConfig,
 } from "./server/omp-plugins";
-import { readHostAppendPrompt, readOmpPromptFiles } from "./server/omp-prompt-files";
+import { readOmpPromptFiles } from "./server/omp-prompt-files";
+import { resolveListOmpProviders } from "./server/omp-providers";
 import { resolveListOmpRuleFirings } from "./server/omp-rule-firings";
 import { resolveSetOmpRuleEnabled } from "./server/omp-rule-switch";
 import { resolveTestOmpRules } from "./server/omp-rule-test";
@@ -57,7 +58,6 @@ import { OmpPublicError } from "./server/security";
 import {
   OmpSubagentControlRegistry,
   resolveCancelOmpSubagent,
-  resolveGetOmpSessionModelProvider,
   resolveSteerOmpSubagent,
 } from "./server/subagents";
 import { resolveGetOmpSupportReport } from "./server/support-diagnostics";
@@ -110,13 +110,13 @@ import {
 import { listOmpSecurity } from "./shared/omp-security";
 import { listOmpSettings, updateOmpSettings } from "./shared/omp-settings";
 import { deleteOmpManagedSkill, listOmpSkills, setOmpSkillEnabled } from "./shared/omp-skills";
-import { listOmpStores, type OmpStore } from "./shared/omp-store";
+import { listOmpProviders, listOmpStores, type OmpStore } from "./shared/omp-store";
 import { readOmpToolConfig, writeOmpToolConfig } from "./shared/omp-tool-config";
 import { getOmpUpdateStatus, installOmpUpdate } from "./shared/omp-update";
 import { getOmpProviderHealth } from "./shared/provider-diagnostics";
 import { getOmpImage } from "./shared/provider-image";
 import { providerLaunchSettings } from "./shared/provider-launch-settings";
-import { getOmpSessionModelProvider, listOmpQuotas } from "./shared/quota";
+import { listOmpQuotas } from "./shared/quota";
 import { cancelOmpSubagent, steerOmpSubagent } from "./shared/subagents";
 import { getOmpSupportReport } from "./shared/support-diagnostics";
 
@@ -147,6 +147,7 @@ export default function contribute(server: PluginServerContext) {
   const profiles = discoverOmpProfilesSync();
   const requiresConfiguration = pluginProvidersRequireConfiguration();
   server.handle(listOmpStores, async () => ({ profiles: await discoverOmpProfiles() }));
+  server.handle(listOmpProviders, (_input, { paseo }) => resolveListOmpProviders(paseo));
   for (const profile of profiles) {
     server.registerProvider({
       ...createProfileOmpProvider(profile, {
@@ -256,9 +257,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(listOmpLocalModels, scoped(resolveListOmpLocalModels));
   server.handle(downloadOmpLocalModel, scoped(resolveDownloadOmpLocalModel));
   server.handle(getOmpProviderHealth, scoped(resolveGetOmpProviderHealth));
-  // Not `scoped`: the handler also needs the host context to read Paseo's Append system prompt.
-  server.handle(getOmpPromptFiles, ({ store, cwd }, { paseo }) =>
-    withOmpStore(store, async () => readOmpPromptFiles(cwd, await readHostAppendPrompt(paseo))),
+  server.handle(
+    getOmpPromptFiles,
+    scoped(({ cwd }) => readOmpPromptFiles(cwd)),
   );
   server.handle(getOmpModelsFileStatus, scoped(resolveGetOmpModelsFileStatus));
   server.handle(
@@ -283,9 +284,6 @@ export default function contribute(server: PluginServerContext) {
   );
   server.handle(steerOmpSubagent, (input) =>
     resolveSteerOmpSubagent(input, subagentControlRegistry),
-  );
-  server.handle(getOmpSessionModelProvider, (input) =>
-    resolveGetOmpSessionModelProvider(input, subagentControlRegistry),
   );
   const removeTurnRows = registerOmpTurnRows(server, [ompRuleNoticeRow]);
   const removeSessionOpenHook = server.before("agent.session_open", ({ request }) => {

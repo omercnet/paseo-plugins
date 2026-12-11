@@ -65,7 +65,7 @@ import { OmpSecuritySection } from "./omp-security-section";
 import { SECURITY_QUERY_KEY } from "./omp-security-state";
 import { OmpSkillsSection } from "./omp-skills-section";
 import { OmpStorePicker } from "./omp-store-picker";
-import { ompStoreKey } from "./omp-store-state";
+import { ompStoreKey, useOmpProviders } from "./omp-store-state";
 import { OmpToolConfigSection } from "./omp-tool-config-section";
 import { ToolPolicyCard } from "./omp-tool-policy";
 import { OmpUpdateRow, UPDATE_QUERY_KEY } from "./omp-update-row";
@@ -75,7 +75,6 @@ import {
   lspTone,
   mcpTone,
   type PathStateSummary,
-  pluginProviderEnabledFromSnapshot,
   processTone,
   promptFileNotices,
   refreshProviderDiagnostics,
@@ -167,76 +166,6 @@ function DocumentationLink({
   );
 }
 
-function ProviderSetupSection({ styles }: { styles: OmpConfigStyles }) {
-  return (
-    <SectionCard styles={styles} title="Provider">
-      <Text style={styles.muted}>
-        Host-wide inherited environment names apply to every OMP provider. Profile launch overrides
-        remain available for narrower exceptions.
-      </Text>
-      <KeyValueRow styles={styles} label="Host policy" value="Inherited daemon environment names" />
-      <KeyValueRow
-        styles={styles}
-        label="Per agent"
-        value="Model, mode, thinking, MCP servers, and persistence"
-      />
-      <KeyValueRow
-        styles={styles}
-        label="Provider profile"
-        value="Command, additional environment, session directory, RPC timeout, role models, and denied tools"
-      />
-    </SectionCard>
-  );
-}
-
-function PluginConfigurationSection({ styles }: { styles: OmpConfigStyles }) {
-  return (
-    <>
-      <SectionCard styles={styles} title="Plugin provider launch options">
-        <Text style={styles.muted}>
-          Configure inherited daemon environment names below. Paseo does not expose effective
-          profile options for active launches, so this tab documents profile overrides without
-          claiming they are active.
-        </Text>
-        <KeyValueRow styles={styles} label="Command" value="Executable and argument prefix" />
-        <KeyValueRow
-          styles={styles}
-          label="Inherited environment"
-          value="Additional profile names copied at OMP spawn time"
-        />
-        <KeyValueRow
-          styles={styles}
-          label="Explicit environment"
-          value="Stored non-secret overrides"
-        />
-        <KeyValueRow styles={styles} label="Output redaction" value="None or configured values" />
-        <KeyValueRow
-          styles={styles}
-          label="Runtime parameters"
-          value="Session directory, RPC timeout, small, slow, and plan models"
-        />
-        <KeyValueRow styles={styles} label="Denied tools" value="Native OMP tool restrictions" />
-      </SectionCard>
-      <Text style={styles.muted}>
-        Inherited environment configuration stores names only. Values stay in the daemon environment
-        and are resolved only when OMP starts.
-      </Text>
-    </>
-  );
-}
-
-function ToolBoundaryCard({ styles }: { styles: OmpConfigStyles }) {
-  return (
-    <SectionCard styles={styles} title="Tool access boundary (fail-closed)">
-      <Text style={styles.muted}>
-        A session toolPolicy (exact preapproval grants) is rejected at startup. OMP set_host_tools
-        cannot preserve those grants exactly, and the plugin never broadens them. Use paseoTools to
-        scope which caller-scoped Paseo tools reach OMP as MCP host tools. Use disallowedTools only
-        for known native OMP built-ins: unknown names are rejected, and it never filters MCP tools.
-      </Text>
-    </SectionCard>
-  );
-}
 function toneColor(theme: PluginSurfaceProps["theme"], tone: BinaryHealthSummary["tone"]): string {
   if (tone === "ok") return theme.colors.statusSuccess;
   if (tone === "warning") return theme.colors.statusWarning;
@@ -407,16 +336,10 @@ function PromptFilesSection({
     queryKey: [...PROMPT_FILES_QUERY_KEY, ompStoreKey(store), cwd ?? "global"],
     queryFn: () => loadPromptFiles({ store, ...(cwd ? { cwd } : {}) }),
   });
-  const paseo = usePaseo();
-  const providers = useQuery({
-    queryKey: PROVIDERS_QUERY_KEY,
-    queryFn: () => loadReadyProviderSnapshot(paseo.providers),
-  });
-  const pluginProviderEnabled = pluginProviderEnabledFromSnapshot(providers.data);
   if (files.error) {
     return <Text style={styles.error}>Could not read the OMP prompt files. Try refreshing.</Text>;
   }
-  const notices = files.data ? promptFileNotices(files.data, pluginProviderEnabled) : [];
+  const notices = files.data ? promptFileNotices(files.data) : [];
   if (notices.length === 0) return null;
   return (
     <SectionCard styles={styles} title="Prompt files">
@@ -523,17 +446,13 @@ function ProviderHealthSection({
     queryKey: PROVIDERS_QUERY_KEY,
     queryFn: () => loadReadyProviderSnapshot(paseo.providers),
   });
+  const ompProviderIds = useOmpProviders().map((provider) => provider.id);
   const refresh = useMutation({
     mutationFn: async () => {
       const [result, update] = await Promise.all([
         refreshProviderDiagnostics({
           providers: paseo.providers,
-          providerIds: [
-            ...selectKnownOmpProviders(providers.data?.entries ?? []).map(
-              (provider) => provider.id,
-            ),
-            ...(store?.profile ? [`omp-plugin-${store.profile}`] : []),
-          ],
+          providerIds: ompProviderIds,
           loadForcedHealth: () => loadHealth({ store, force: true, ...(cwd ? { cwd } : {}) }),
           cacheHealth: (value) => queryClient.setQueryData(healthKey, value),
           cacheProviders: (value) => queryClient.setQueryData(PROVIDERS_QUERY_KEY, value),
@@ -552,7 +471,9 @@ function ProviderHealthSection({
     onSuccess: (value) => queryClient.setQueryData(healthKey, value),
   });
   const isRefreshing = refresh.isPending || health.isFetching || providers.isFetching;
-  const knownProviders = providers.data ? selectKnownOmpProviders(providers.data.entries) : [];
+  const knownProviders = providers.data
+    ? selectKnownOmpProviders(providers.data.entries, ompProviderIds)
+    : [];
 
   return (
     <>
@@ -1222,17 +1143,7 @@ function OmpConfigContent({
   const [documentationError, setDocumentationError] = useState<string | null>(null);
   const styles = useConfigStyles(theme, layout.compact);
   const normalizedSearch = search.trim().toLocaleLowerCase();
-  const paseo = usePaseo();
-  const providers = useQuery({
-    queryKey: PROVIDERS_QUERY_KEY,
-    queryFn: () => loadReadyProviderSnapshot(paseo.providers),
-  });
-  // Until the snapshot settles, keep the tab the plugin has always shown.
-  const pluginProviderEnabled = pluginProviderEnabledFromSnapshot(providers.data);
-  const surfaceViews = surfaceViewsForScope({
-    workspaceScoped: cwd !== undefined,
-    pluginProviderEnabled,
-  });
+  const surfaceViews = surfaceViewsForScope({ workspaceScoped: cwd !== undefined });
   const view = resolveSurfaceView(surfaceViews, selectedView);
   const catalog = useMemo(() => {
     const sourceSettings = settingsQuery.data?.available
@@ -1378,7 +1289,7 @@ function OmpConfigContent({
 
       {view === "overview" ? (
         <>
-          <ProviderSetupSection styles={styles} />
+          <ProviderLaunchSettingsSection theme={theme} />
           {configQuery.isLoading ? (
             <Text style={styles.muted}>Loading the native configuration…</Text>
           ) : configQuery.error ? (
@@ -1430,14 +1341,6 @@ function OmpConfigContent({
 
       {view === "mcps" ? (
         <OmpMcpsSection theme={theme} styles={styles} store={store} cwd={cwd} />
-      ) : null}
-
-      {view === "plugin" ? (
-        <>
-          <PluginConfigurationSection styles={styles} />
-          <ToolBoundaryCard styles={styles} />
-          <ProviderLaunchSettingsSection theme={theme} />
-        </>
       ) : null}
 
       {view === "plugins" ? (

@@ -22,28 +22,34 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({ ComposerPill: "ComposerPill" }));
 vi.mock("@tanstack/react-query", () => ({
   // Mirrors the shared cache: rows recorded by an OMP agent are visible to every caller.
   useQuery: (options: { queryKey: unknown[] }) =>
-    options.queryKey[1] === "quotas"
+    options.queryKey[1] === "providers"
       ? {
           data: {
-            quotas: [
-              {
-                provider: "anthropic",
-                accountKey: "account",
-                limitId: "five-hour",
-                email: null,
-                accountId: null,
-                accountService: null,
-                label: "Five hour",
-                windowLabel: "5h",
-                usedFraction: 0.5,
-                status: "ok",
-                resetsAt: null,
-                recordedAt: 1,
-              },
-            ],
+            providers: [{ id: "omp" }, { id: "omp-team-alpha", store: { profile: "team-alpha" } }],
           },
         }
-      : { data: undefined },
+      : options.queryKey[1] === "quotas"
+        ? {
+            data: {
+              quotas: [
+                {
+                  provider: "anthropic",
+                  accountKey: "account",
+                  limitId: "five-hour",
+                  email: null,
+                  accountId: null,
+                  accountService: null,
+                  label: "Five hour",
+                  windowLabel: "5h",
+                  usedFraction: 0.5,
+                  status: "ok",
+                  resetsAt: null,
+                  recordedAt: 1,
+                },
+              ],
+            },
+          }
+        : { data: undefined },
 }));
 vi.mock("react-native", () => ({ Text: "Text", View: "View" }));
 vi.mock("../client/provider-icon", () => ({ quotaProviderIcon: () => "Gauge" }));
@@ -77,7 +83,7 @@ function quotaPill(provider: string | null) {
 describe("quota composer pill", () => {
   test("shows recorded quotas on OMP agents", () => {
     expect(quotaPill("omp")).not.toBeNull();
-    expect(quotaPill("omp-plugin-team-alpha")).not.toBeNull();
+    expect(quotaPill("omp-team-alpha")).not.toBeNull();
   });
 
   test("stays hidden on non-OMP agents that share the quota cache", () => {

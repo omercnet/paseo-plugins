@@ -96,7 +96,7 @@ describe("OMP rule notices", () => {
     ["0.14 host with only on()", hostWithOnOnly],
     ["0.15 host with on() and addHook()", hostWithAddHook],
   ])(
-    "on a %s, registers both turn hooks and appends one row per bundled omp turn",
+    "on a %s, registers both turn hooks and appends one row per omp or omp-derived turn",
     async (_, makeHost) => {
       const turnStart = Date.parse("2026-11-05T09:10:00.000Z");
       const file = await sessionFile(
@@ -109,6 +109,11 @@ describe("OMP rule notices", () => {
           ref: () => ({
             refresh: async () => ({ agent: { persistence: { nativeHandle: file } } }),
             timeline: { append },
+          }),
+        },
+        config: {
+          get: async () => ({
+            config: { providers: { "omp-work": { extends: "omp", label: "OMP · work" } } },
           }),
         },
       };
@@ -125,7 +130,7 @@ describe("OMP rule notices", () => {
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
-        for (const provider of ["claude", "omp"]) {
+        for (const provider of ["claude", "omp", "omp-work"]) {
           const agent = { id: provider, provider };
           vi.setSystemTime(turnStart);
           await fire(host.started, agent);
@@ -138,7 +143,7 @@ describe("OMP rule notices", () => {
         vi.useRealTimers();
       }
 
-      expect(append).toHaveBeenCalledTimes(1);
+      expect(append).toHaveBeenCalledTimes(2);
       expect(append).toHaveBeenCalledWith({
         type: "plugin",
         id: "rule-notice:fired",

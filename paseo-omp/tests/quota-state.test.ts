@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   quotaDetailLabel,
-  quotaProviderFromSession,
+  quotaProviderFromModel,
   quotaProviderGroups,
   quotaProviderIconName,
   quotaRecordedLabel,
@@ -62,10 +62,11 @@ const quotas: OmpQuota[] = [
 ];
 
 describe("session-specific quota selection", () => {
-  test("derives the omp model provider from Paseo's provider string", () => {
-    expect(quotaProviderFromSession("omp/anthropic/claude-opus-5")).toBe("anthropic");
-    expect(quotaProviderFromSession("omp", "azure/gpt-5.6-terra")).toBe("azure");
-    expect(quotaProviderFromSession("codex/gpt-5.4")).toBeNull();
+  test("derives the quota provider from an OMP model id", () => {
+    expect(quotaProviderFromModel("anthropic/claude-opus-5")).toBe("anthropic");
+    expect(quotaProviderFromModel("openai-codex/gpt-5.6-sol")).toBe("openai-codex");
+    expect(quotaProviderFromModel("opaque")).toBeNull();
+    expect(quotaProviderFromModel(null)).toBeNull();
   });
   test("shows only the current session provider quota", () => {
     expect(quotasForProvider(quotas, "anthropic")).toEqual([quotas[0]]);
@@ -778,13 +779,6 @@ describe("OMP quota reader", () => {
 });
 
 describe("profile alias and opaque-model quotas", () => {
-  test("recognizes native and profile plugin model providers without guessing opaque ids", () => {
-    expect(quotaProviderFromSession("omp-plugin", "anthropic/claude-fable-5")).toBe("anthropic");
-    expect(quotaProviderFromSession("omp-plugin-team-beta", "openai-codex/gpt-5.6-sol")).toBe(
-      "openai-codex",
-    );
-    expect(quotaProviderFromSession("omp-plugin-team-beta", "omp:model:opaque-hash")).toBeNull();
-  });
   test("opaque OMP models retain an explicitly aggregate quota pill", () => {
     expect(quotaSummaryForProvider(quotas, null, true)).toEqual({
       visible: true,

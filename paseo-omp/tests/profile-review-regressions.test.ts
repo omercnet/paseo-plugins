@@ -18,7 +18,7 @@ import {
   discoverOmpProfiles,
 } from "../server/provider/profile-providers";
 import { resolveListOmpQuotas } from "../server/quota";
-import { OmpProfileNameSchema, OmpStoreSchema, storeForProvider } from "../shared/omp-store";
+import { OmpProfileNameSchema, OmpStoreSchema } from "../shared/omp-store";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -61,12 +61,9 @@ test("OMP 18.1.15 names agree across discovery, store selectors and provider ide
   expect(createProfileOmpProvider("team.prod", { environment: { HOME: home } }).id).toBe(
     "omp-plugin-team.prod",
   );
-  expect(storeForProvider("omp-plugin-team.prod")).toEqual({ profile: "team.prod" });
   for (const name of [...invalid, "", "..", ".hidden", "../other", "x".repeat(65)]) {
     expect(OmpProfileNameSchema.safeParse(name).success, name).toBe(false);
-    expect(storeForProvider(`omp-plugin-${name}`), name).toBeUndefined();
   }
-  expect(storeForProvider("omp-plugin- team.prod ")).toBeUndefined();
 });
 
 test("fixed-profile catalog keys distinguish effective commands, role models, env and settings", async () => {

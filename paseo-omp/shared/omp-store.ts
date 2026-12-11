@@ -44,11 +44,17 @@ export const listOmpStores = defineRpc({
   output: z.object({ profiles: z.array(OmpProfileNameSchema).max(128) }),
 });
 
-export function storeForProvider(provider: string | undefined): OmpStore | undefined {
-  if (!provider?.startsWith("omp-plugin-")) return;
-  const profile = provider.slice("omp-plugin-".length);
-  return isOmpProfileName(profile) ? { profile } : undefined;
-}
+/** A Paseo provider that runs OMP: the bundled `omp` or one extending it, and the store it uses. */
+export const OmpProviderSchema = z
+  .object({ id: z.string().min(1).max(128), store: OmpStoreSchema.optional() })
+  .strict();
+export type OmpProvider = z.infer<typeof OmpProviderSchema>;
+export const listOmpProviders = defineRpc({
+  name: "paseo-omp.list-providers",
+  input: z.object({}).strict(),
+  output: z.object({ providers: z.array(OmpProviderSchema).max(256) }),
+});
+
 export function storeLabel(store?: OmpStore): string {
   return store?.profile
     ? `Profile: ${store.profile}`

@@ -1,6 +1,5 @@
 import { accountTags } from "../shared/account-tags";
 import type { OmpQuota } from "../shared/quota";
-import { isOmpProvider } from "./omp-store-state";
 
 const PROVIDER_LABELS: Record<string, string> = {
   anthropic: "Anthropic",
@@ -34,23 +33,9 @@ export function quotaSeverityFromFraction(fraction: number | null): QuotaSeverit
   if (fraction >= 0.7) return "warning";
   return "ok";
 }
-export function quotaProviderFromSession(
-  provider: string,
-  model: string | null = null,
-): string | null {
-  const [runtime, modelProvider] = provider.split("/");
-  if (!isOmpProvider(runtime)) return null;
-  if (modelProvider) return modelProvider;
+/** An OMP model id is `<provider>/<model>`; the quota rows to show are that provider's. */
+export function quotaProviderFromModel(model: string | null): string | null {
   return model?.includes("/") ? model.split("/")[0] : null;
-}
-
-/** An OMP Plugin agent's model reaches Paseo as an opaque id; its live session names the provider. */
-export function needsSessionModelProvider(provider: string, model: string | null): boolean {
-  return (
-    isOmpProvider(provider.split("/")[0]) &&
-    Boolean(model) &&
-    quotaProviderFromSession(provider, model) === null
-  );
 }
 
 export function quotaProviderLabel(provider: string | null): string {

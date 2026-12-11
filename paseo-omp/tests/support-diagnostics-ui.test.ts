@@ -91,15 +91,10 @@ describe("OMP Help surface state", () => {
   });
 
   test("adds Help without changing existing global tabs; workspace gains the store-level tabs", () => {
-    expect(
-      surfaceViewsForScope({ workspaceScoped: false, pluginProviderEnabled: true }).map(
-        (view) => view.id,
-      ),
-    ).toEqual([
+    expect(surfaceViewsForScope({ workspaceScoped: false }).map((view) => view.id)).toEqual([
       "overview",
       "accounts",
       "mcps",
-      "plugin",
       "plugins",
       "rules",
       "skills",
@@ -109,15 +104,10 @@ describe("OMP Help surface state", () => {
       "diagnostics",
       "help",
     ]);
-    expect(
-      surfaceViewsForScope({ workspaceScoped: true, pluginProviderEnabled: true }).map(
-        (view) => view.id,
-      ),
-    ).toEqual([
+    expect(surfaceViewsForScope({ workspaceScoped: true }).map((view) => view.id)).toEqual([
       "overview",
       "accounts",
       "mcps",
-      "plugin",
       "plugins",
       "rules",
       "skills",
@@ -131,15 +121,13 @@ describe("OMP Help surface state", () => {
   });
 
   test("the workspace panel offers every global tab, and adds only Security", () => {
-    for (const pluginProviderEnabled of [true, false]) {
-      const global = surfaceViewsForScope({ workspaceScoped: false, pluginProviderEnabled });
-      const workspace = surfaceViewsForScope({ workspaceScoped: true, pluginProviderEnabled });
-      const workspaceIds = workspace.map((view) => view.id);
-      for (const view of global) expect(workspaceIds).toContain(view.id);
-      expect(workspace.filter((view) => !global.some((g) => g.id === view.id))).toEqual([
-        { id: "security", label: "Security" },
-      ]);
-    }
+    const global = surfaceViewsForScope({ workspaceScoped: false });
+    const workspace = surfaceViewsForScope({ workspaceScoped: true });
+    const workspaceIds = workspace.map((view) => view.id);
+    for (const view of global) expect(workspaceIds).toContain(view.id);
+    expect(workspace.filter((view) => !global.some((g) => g.id === view.id))).toEqual([
+      { id: "security", label: "Security" },
+    ]);
   });
 
   test("a local-model role set from a workspace is a project override request", () => {
@@ -152,20 +140,9 @@ describe("OMP Help surface state", () => {
     expect(input.changes[0]).toMatchObject({ operation: "set", path: "modelRoles" });
   });
 
-  test("hides the Plugin provider tab, and only it, while the plugin provider is off", () => {
-    for (const workspaceScoped of [false, true]) {
-      const on = surfaceViewsForScope({ workspaceScoped, pluginProviderEnabled: true });
-      const off = surfaceViewsForScope({ workspaceScoped, pluginProviderEnabled: false });
-      expect(on.find((view) => view.id === "plugin")?.label).toBe("Plugin provider");
-      expect(off).toEqual(on.filter((view) => view.id !== "plugin"));
-    }
-  });
-
   test("a selected view the scope hides falls back to Overview, a visible one is kept", () => {
-    const off = surfaceViewsForScope({ workspaceScoped: false, pluginProviderEnabled: false });
-    expect(resolveSurfaceView(off, "plugin")).toBe("overview");
-    expect(resolveSurfaceView(off, "rules")).toBe("rules");
-    const on = surfaceViewsForScope({ workspaceScoped: false, pluginProviderEnabled: true });
-    expect(resolveSurfaceView(on, "plugin")).toBe("plugin");
+    const global = surfaceViewsForScope({ workspaceScoped: false });
+    expect(resolveSurfaceView(global, "security")).toBe("overview");
+    expect(resolveSurfaceView(global, "rules")).toBe("rules");
   });
 });

@@ -3,8 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { listOmpMemory } from "../shared/memory";
-import { storeForProvider, storeLabel } from "../shared/omp-store";
-import { ompStoreKey } from "./omp-store-state";
+import { storeLabel } from "../shared/omp-store";
+import { ompStoreKey, useOmpProvider } from "./omp-store-state";
 import { PopoverFrame } from "./popover-frame";
 
 const MEMORY_POLL_MS = 15_000;
@@ -21,7 +21,7 @@ export function MemoryPopover(props: PluginComposerPillPopoverProps) {
 function MemoryBody({ theme, layout, agentId }: PluginComposerPillPopoverProps) {
   const agent = useAgent(agentId, ({ cwd, provider }) => ({ cwd, provider }));
   const cwd = agent?.cwd ?? "";
-  const store = storeForProvider(agent?.provider);
+  const store = useOmpProvider(agent?.provider)?.store;
   const loadMemory = useRpc(listOmpMemory);
   const memory = useQuery({
     queryKey: ["paseo-omp", "memory", ompStoreKey(store), cwd],

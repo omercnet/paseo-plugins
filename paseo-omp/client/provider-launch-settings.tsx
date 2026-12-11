@@ -8,7 +8,6 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import {
-  MAX_SESSIONS_UPPER_BOUND,
   providerLaunchSettings,
   providerLaunchSettingsSchema,
 } from "../shared/provider-launch-settings";
@@ -24,11 +23,6 @@ function ProviderLaunchSettingsControls({ settings }: { settings: ReadySettings 
   useEffect(() => {
     setRawNames(savedNames);
   }, [savedNames]);
-  const savedMaxSessions = String(settings.values.maxSessions);
-  const [rawMaxSessions, setRawMaxSessions] = useState(() => savedMaxSessions);
-  useEffect(() => {
-    setRawMaxSessions(savedMaxSessions);
-  }, [savedMaxSessions]);
   const inheritEnv = [
     ...new Set(
       rawNames
@@ -45,20 +39,12 @@ function ProviderLaunchSettingsControls({ settings }: { settings: ReadySettings 
     if (!next.success) return;
     await settings.save(next.data, settings.revision);
   }, [next, settings]);
-  const nextMaxSessions = providerLaunchSettingsSchema.safeParse({
-    ...settings.values,
-    maxSessions: Number(rawMaxSessions.trim()),
-  });
-  const saveMaxSessions = useCallback(async () => {
-    if (!nextMaxSessions.success) return;
-    await settings.save(nextMaxSessions.data, settings.revision);
-  }, [nextMaxSessions, settings]);
 
   return (
     <View style={{ gap: 12 }}>
       <SettingsSection
         title="Inherited environment"
-        info="Applies to every OMP Plugin agent on this host. Names are stored, but values are read only from the daemon environment when OMP starts."
+        info="Applies to the OMP commands this plugin runs on this host, such as account sign-in and model refresh. Names are stored, but values are read only from the daemon environment when OMP starts."
       >
         <SettingsCard>
           <SettingsInput
@@ -73,7 +59,6 @@ function ProviderLaunchSettingsControls({ settings }: { settings: ReadySettings 
           />
           <SettingsAction
             label="Save inherited environment"
-            hint="Profile-specific names remain additive for narrow exceptions."
             actionLabel="Save"
             disabled={settings.saving || rawNames === savedNames || !next.success}
             onPress={() => void save()}
@@ -97,34 +82,6 @@ function ProviderLaunchSettingsControls({ settings }: { settings: ReadySettings 
               onPress={settings.reload}
             />
           ) : null}
-        </SettingsCard>
-      </SettingsSection>
-      <SettingsSection
-        title="Session limit"
-        info="Applies to all OMP Plugin agents on this host together, including idle ones."
-      >
-        <SettingsCard>
-          <SettingsInput
-            key={savedMaxSessions}
-            label="Open sessions"
-            hint="New OMP Plugin agents are refused while this many sessions are open. Archive idle agents to free sessions."
-            initialValue={savedMaxSessions}
-            onChangeText={setRawMaxSessions}
-            error={
-              nextMaxSessions.success
-                ? undefined
-                : `Enter a whole number from 1 to ${MAX_SESSIONS_UPPER_BOUND}.`
-            }
-            disabled={settings.saving}
-          />
-          <SettingsAction
-            label="Save session limit"
-            actionLabel="Save"
-            disabled={
-              settings.saving || rawMaxSessions === savedMaxSessions || !nextMaxSessions.success
-            }
-            onPress={() => void saveMaxSessions()}
-          />
         </SettingsCard>
       </SettingsSection>
     </View>
