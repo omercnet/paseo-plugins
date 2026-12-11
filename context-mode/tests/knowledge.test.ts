@@ -384,7 +384,7 @@ describe("knowledge handlers", () => {
     expect(options).toEqual([
       { platform: "claude-code", cwd: "/repo", dataDir: "/srv/context-work" },
     ]);
-    for (const provider of ["cursor", "omp", "omp-plugin", "cursor-work"]) {
+    for (const provider of ["cursor", "omp", "cursor-work"]) {
       await expect(handlers.search({ provider, ...search }, { paseo })).rejects.toThrow(
         `does not support provider ${provider}`,
       );

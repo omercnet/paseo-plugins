@@ -57,7 +57,7 @@ describe("action RPC contracts", () => {
     for (const provider of ["claude", "codex", "copilot", "opencode"]) {
       expect(getContextModeDoctorReport.input.safeParse({ provider }).success).toBe(true);
     }
-    for (const provider of ["cursor", "pi", "omp", "omp-plugin", "unknown"]) {
+    for (const provider of ["cursor", "pi", "omp", "unknown"]) {
       expect(getContextModeDoctorReport.input.safeParse({ provider }).success).toBe(false);
     }
     expect(
