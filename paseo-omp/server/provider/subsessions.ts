@@ -522,6 +522,7 @@ export class OmpSubsessionProjector {
       if (entries.length >= MAX_OMP_SUBAGENT_STRIP_ENTRIES) continue;
       entries.push({
         id: ompSubagentHandle(this.rootSessionId, child.nativeId),
+        handle: null,
         agent: child.title,
         description: child.description
           ? this.dataFilter.text(child.description, OMP_SUBAGENT_DESCRIPTION_MAX_LENGTH)
@@ -531,7 +532,7 @@ export class OmpSubsessionProjector {
       strips.set(id, entries);
     }
     for (const id of new Set([...this.controlStrips.keys(), ...strips.keys()])) {
-      const data: OmpSubagentStrip = { subagents: strips.get(id) ?? [] };
+      const data: OmpSubagentStrip = { controls: "reload", subagents: strips.get(id) ?? [] };
       const payload = JSON.stringify(data);
       if (this.controlStrips.get(id) === payload) continue;
       if (data.subagents.length > 0) this.controlStrips.set(id, payload);

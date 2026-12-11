@@ -6,7 +6,6 @@ import type {
   ProviderInput,
   ProviderSessionConfig,
 } from "@getpaseo/plugin/server/provider";
-import { isLiveOmpSubagentStatus } from "../../shared/subagents";
 import { isOmpImageMimeType, OmpImageMaterializer } from "../image";
 import type {
   OmpOperationalFailure,
@@ -25,7 +24,6 @@ import {
 } from "../security";
 import type { OmpSessionDescriptor } from "../session-descriptors";
 import { validateNativeSessionId } from "../session-descriptors";
-import { type OmpSubagentControls, OmpSubagentNotRunningError } from "../subagents";
 import {
   mapOmpModels,
   nativeOmpModelId,
@@ -86,7 +84,7 @@ import {
   unknownTerminalOutcomeError,
 } from "./session-terminal";
 import { OmpSessionUsage } from "./session-usage";
-import { OmpSubsessionProjector, ompSubagentHandle } from "./subsessions";
+import { OmpSubsessionProjector } from "./subsessions";
 import {
   defaultOmpTimelineScheduler,
   OmpTimelineProjector,
@@ -301,7 +299,7 @@ async function settleSessionCleanup(promises: readonly Promise<void>[]): Promise
     throw new AggregateError(failures, "OMP session initialization cleanup failed");
   }
 }
-export class OmpProviderSession implements OmpOpenedSession, OmpSubagentControls {
+export class OmpProviderSession implements OmpOpenedSession {
   readonly id: string;
   readonly cwd: string;
 
@@ -472,17 +470,6 @@ export class OmpProviderSession implements OmpOpenedSession, OmpSubagentControls
     this.projector.setBrowserAuthorizationIssuer(issue);
   }
 
-  async cancelSubagent(handle: string): Promise<boolean> {
-    const target = await this.liveSubagent(handle);
-    return target ? await target.runtime.cancelSubagent(target.nativeId) : false;
-  }
-
-  async steerSubagent(handle: string, message: string): Promise<void> {
-    const target = await this.liveSubagent(handle);
-    if (!target) throw new OmpSubagentNotRunningError();
-    await target.runtime.steerSubagent(target.nativeId, message);
-  }
-
   /** Paseo publishes the model as an opaque id; only the session can map it back to OMP's model. */
   modelProvider(): string | null {
     if (this.closed || this.runtimeDead) return null;
@@ -490,25 +477,6 @@ export class OmpProviderSession implements OmpOpenedSession, OmpSubagentControls
       ? this.nativeModelsByPublicId.get(this.configState.model)
       : undefined;
     return model?.provider ?? null;
-  }
-
-  /**
-   * The native ID and runtime of a subagent this session's current runtime lists as running, or
-   * `null`. OMP repeats the check; this scopes the request to this session and answers exactly.
-   */
-  private async liveSubagent(
-    handle: string,
-  ): Promise<{ runtime: OmpRuntimeSession; nativeId: string } | null> {
-    if (this.closed || this.runtimeDead) return null;
-    const runtime = this.runtime;
-    const snapshots = await runtime.getSubagents();
-    if (runtime !== this.runtime || this.closed || this.runtimeDead) return null;
-    const live = snapshots.find(
-      (snapshot) =>
-        ompSubagentHandle(this.id, snapshot.id) === handle &&
-        isLiveOmpSubagentStatus(snapshot.status),
-    );
-    return live ? { runtime, nativeId: live.id } : null;
   }
 
   private readonly imageMaterializer = new OmpImageMaterializer();

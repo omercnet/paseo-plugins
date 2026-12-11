@@ -1,4 +1,4 @@
-import type { OmpSubagentStrip } from "../shared/subagents";
+import type { OmpSubagentControls, OmpSubagentStrip } from "../shared/subagents";
 
 export type OmpSubagentRow = OmpSubagentStrip["subagents"][number];
 
@@ -86,6 +86,33 @@ function settle(state: PendingState, action: SubagentStripAction): SubagentStrip
 
 export function stopOutcomeMessage(cancelled: boolean): string {
   return cancelled ? "Subagent stopped" : "The subagent had already finished";
+}
+
+/**
+ * Why a strip's rows have no steer and stop buttons, or `null` when they have them. `enabled` is
+ * the host setting as this client last saw it, which can be newer than the row.
+ */
+export function subagentControlsNote(
+  controls: OmpSubagentControls,
+  enabled: boolean,
+): { text: string; canTurnOn: boolean } | null {
+  switch (controls) {
+    case "attached":
+      return null;
+    case "off":
+      return enabled
+        ? { text: "Steer and stop apply when this agent next opens", canTurnOn: false }
+        : { text: "Steer and stop are off", canTurnOn: true };
+    case "reload":
+      return { text: "Steer and stop apply when this agent next opens", canTurnOn: false };
+    case "wrapped":
+      return {
+        text: "Another plugin wraps this agent's launch, so steer and stop are unavailable",
+        canTurnOn: false,
+      };
+    case "unsupported":
+      return { text: "Steer and stop are not available on Windows", canTurnOn: false };
+  }
 }
 
 /** The host's RPC error keeps the handler's text in `userMessage`, without transport details. */
