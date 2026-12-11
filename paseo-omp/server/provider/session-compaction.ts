@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ProviderEvent } from "@getpaseo/plugin/server/provider";
+import type { OmpPublicDataSerializer } from "../security";
 import type { OmpRpcEvent } from "./omp-rpc-protocol";
-import type { OmpPublicDataSerializer } from "./security";
 import type { ActiveTurn } from "./session-terminal";
 import type { OmpSessionUsage } from "./session-usage";
 import type { OmpTimelineProjector } from "./timeline-projector";

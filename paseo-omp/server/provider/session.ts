@@ -7,10 +7,24 @@ import type {
   ProviderSessionConfig,
 } from "@getpaseo/plugin/server/provider";
 import { isLiveOmpSubagentStatus } from "../../shared/subagents";
+import { isOmpImageMimeType, OmpImageMaterializer } from "../image";
 import type {
   OmpOperationalFailure,
   OmpOperationalFailureReporter,
 } from "../operational-failure-diagnostics";
+import {
+  BoundedStringSet,
+  boundedJsonBytes,
+  configuredOutputRedactionValues,
+  isOmpCleanupFailure,
+  isOmpPublicError,
+  OmpCleanupFailure,
+  OmpPublicDataSerializer,
+  OmpPublicError,
+  utf8Bytes,
+} from "../security";
+import type { OmpSessionDescriptor } from "../session-descriptors";
+import { validateNativeSessionId } from "../session-descriptors";
 import { type OmpSubagentControls, OmpSubagentNotRunningError } from "../subagents";
 import {
   mapOmpModels,
@@ -33,7 +47,6 @@ import {
   type OmpMcpConnector,
   validateOmpHostToolConfig,
 } from "./host-tools";
-import { isOmpImageMimeType, OmpImageMaterializer } from "./image";
 import type { OmpRuntime, OmpRuntimeSession } from "./omp-rpc";
 import { buildOmpSpawnRequest, type OmpStartOptions } from "./omp-rpc-environment";
 import type {
@@ -54,20 +67,7 @@ import {
   promptPayload,
   slashCommandName,
 } from "./prompt-payload";
-import {
-  BoundedStringSet,
-  boundedJsonBytes,
-  configuredOutputRedactionValues,
-  isOmpCleanupFailure,
-  isOmpPublicError,
-  OmpCleanupFailure,
-  OmpPublicDataSerializer,
-  OmpPublicError,
-  utf8Bytes,
-} from "./security";
 import { OmpSessionCompaction } from "./session-compaction";
-import type { OmpSessionDescriptor } from "./session-descriptors";
-import { validateNativeSessionId } from "./session-descriptors";
 import { isNativeTurnActivity, isPassiveUiMethod, isRuntimeConfigEvent } from "./session-events";
 import { OmpSessionPermissions } from "./session-permissions";
 import {

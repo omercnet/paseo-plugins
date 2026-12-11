@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import { describe, expect, test } from "vitest";
-import { OmpImageMaterializer } from "../server/provider/image";
+import { OmpImageMaterializer } from "../server/image";
 import {
   ompImageTimelineSchema,
   transformOmpImageToolItem,

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { utf8Bytes } from "./security";
+import { utf8Bytes } from "../security";
 
 export const MAX_ID_LENGTH = 256;
 export const MAX_NAME_LENGTH = 256;

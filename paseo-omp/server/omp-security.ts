@@ -13,7 +13,7 @@ import {
   requireOmpExecutable,
 } from "./omp-list-setting";
 import { inOmpScope, readSetting } from "./omp-rules";
-import { OmpPublicError } from "./provider/security";
+import { OmpPublicError } from "./security";
 
 const MAX_SCANS = 20;
 const MAX_PARALLEL_READS = 4;

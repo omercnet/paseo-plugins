@@ -9,10 +9,7 @@ import {
 import { buildOmpSpawnRequest } from "../server/provider/omp-rpc-environment";
 import { parseOmpProviderOptions } from "../server/provider/provider-options";
 import { createOmpProvider } from "../server/provider/registration";
-import {
-  configuredOutputRedactionValues,
-  OmpPublicDataSerializer,
-} from "../server/provider/security";
+import { configuredOutputRedactionValues, OmpPublicDataSerializer } from "../server/security";
 import { providerLaunchSettingsSchema } from "../shared/provider-launch-settings";
 
 const TEST_ENV: NodeJS.ProcessEnv = {

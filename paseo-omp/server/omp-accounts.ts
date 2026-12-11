@@ -22,11 +22,11 @@ import {
 } from "../shared/omp-accounts";
 import type { OmpStore } from "../shared/omp-store";
 import { SerialMutationQueue } from "./mutation-queue";
+import { buildOmpEnvironment } from "./omp-environment";
 import { resolveOmpExecutable } from "./omp-settings";
 import { currentOmpEnvironment, ompAgentDir } from "./paths";
-import { buildOmpEnvironment } from "./provider/omp-rpc-environment";
-import { configuredOutputRedactionValues, OmpPublicError } from "./provider/security";
 import { buildStatefulCommandEnv, defaultSpawn, runBounded } from "./provider-diagnostics";
+import { configuredOutputRedactionValues, OmpPublicError } from "./security";
 
 /** Polls read OMP again at most this often; an explicit refresh reads it now. */
 const SNAPSHOT_TTL_MS = 5 * 60_000;

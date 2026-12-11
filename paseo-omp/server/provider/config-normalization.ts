@@ -11,8 +11,8 @@ type ProviderCatalogOptionsCompat = {
 };
 
 import { MAX_INHERITED_ENVIRONMENT_NAMES } from "../../shared/provider-launch-settings";
+import { OmpPublicError } from "../security";
 import { parseOmpProviderOptions } from "./provider-options";
-import { OmpPublicError } from "./security";
 import { withoutOmpSessionPurpose } from "./session-purpose";
 import { OmpModeSchema } from "./settings";
 

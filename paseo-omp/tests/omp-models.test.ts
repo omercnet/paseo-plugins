@@ -1,18 +1,15 @@
 import { homedir } from "node:os";
 import { describe, expect, test } from "vitest";
-import { resolveListOmpModels } from "../server/omp-models";
-import { withOmpStore } from "../server/paths";
-import type { OmpRuntime, OmpRuntimeSession } from "../server/provider/omp-rpc";
-import type { OmpStartOptions } from "../server/provider/omp-rpc-environment";
-import type { OmpModel } from "../server/provider/omp-rpc-protocol";
-import { OmpCleanupFailure } from "../server/provider/security";
+import { type OmpModelsRun, resolveListOmpModels } from "../server/omp-models";
+import { currentOmpEnvironment, withOmpStore } from "../server/paths";
+import type { BoundedRun } from "../server/provider-diagnostics";
 import {
   listOmpModels,
   type OmpModelCandidate,
   OmpModelListResultSchema,
 } from "../shared/omp-models";
 
-const MODEL: OmpModel = {
+const MODEL = {
   provider: "anthropic",
   id: "claude-sonnet-4-5",
   name: "Claude Sonnet 4.5",
@@ -22,41 +19,40 @@ const MODEL: OmpModel = {
   contextWindow: 200_000,
 };
 
-interface RuntimeHarness {
-  runtime: OmpRuntime;
-  starts: OmpStartOptions[];
-  getAvailableModelsCalls: number;
-  closeCalls: number;
+interface RunHarness {
+  run: OmpModelsRun;
+  calls: Array<{ cwd: string; request: string; profile?: string }>;
 }
 
-function createRuntimeHarness(
-  options: { models?: OmpModel[]; modelError?: Error; closeError?: Error } = {},
-): RuntimeHarness {
-  const starts: OmpStartOptions[] = [];
-  const harness: RuntimeHarness = {
-    runtime: undefined as unknown as OmpRuntime,
-    starts,
-    getAvailableModelsCalls: 0,
-    closeCalls: 0,
+/** A fake OMP that prints its ready frame, an unrelated event, then the given response. */
+function createRunHarness(response: unknown = { success: true, data: { models: [MODEL] } }) {
+  const harness: RunHarness = {
+    calls: [],
+    async run(cwd, request) {
+      harness.calls.push({ cwd, request, profile: currentOmpEnvironment().OMP_PROFILE });
+      const { id } = JSON.parse(request) as { id: string };
+      const stdout = [
+        JSON.stringify({ type: "ready", protocolVersion: 1 }),
+        "not json",
+        JSON.stringify({ type: "available_commands_update", commands: [] }),
+        JSON.stringify({
+          id,
+          type: "response",
+          command: "get_available_models",
+          ...(response as object),
+        }),
+      ].join("\n");
+      return {
+        outcome: "exited",
+        stdout,
+        truncated: false,
+        exitCode: 0,
+        signal: null,
+        spawnErrorCode: null,
+        cleanupFailed: false,
+      } satisfies BoundedRun;
+    },
   };
-  const session = {
-    async getAvailableModels() {
-      harness.getAvailableModelsCalls += 1;
-      if (options.modelError) throw options.modelError;
-      return options.models ?? [MODEL];
-    },
-    async close() {
-      harness.closeCalls += 1;
-      if (options.closeError) throw options.closeError;
-    },
-  } as unknown as OmpRuntimeSession;
-  harness.runtime = {
-    supportsPersistence: true,
-    async startSession(startOptions: OmpStartOptions) {
-      starts.push(startOptions);
-      return session;
-    },
-  } as unknown as OmpRuntime;
   return harness;
 }
 
@@ -106,77 +102,71 @@ describe("OMP model catalog contract", () => {
 });
 
 describe("resolveListOmpModels", () => {
-  test("starts a no-session runtime in the default store and daemon home", async () => {
-    const harness = createRuntimeHarness();
+  const withModels = (models: unknown[]) => createRunHarness({ success: true, data: { models } });
 
-    await resolveListOmpModels({}, harness.runtime);
+  test("asks OMP for its models once, from the daemon home by default", async () => {
+    const harness = createRunHarness();
 
-    expect(harness.starts).toHaveLength(1);
-    expect(harness.starts[0]).toMatchObject({ cwd: homedir(), noSession: true });
-    expect(harness.starts[0]?.environment).toBe(process.env);
-    expect(harness.closeCalls).toBe(1);
+    await resolveListOmpModels({}, harness.run);
+
+    expect(harness.calls).toHaveLength(1);
+    expect(harness.calls[0]?.cwd).toBe(homedir());
+    expect(JSON.parse(harness.calls[0]?.request ?? "")).toMatchObject({
+      type: "get_available_models",
+    });
+    expect(harness.calls[0]?.request.endsWith("\n")).toBe(true);
   });
 
   test("lists a registry-scale catalog that exceeds the former 256-model result limit", async () => {
-    const models = Array.from({ length: 1_500 }, (_, index) => ({
-      ...MODEL,
-      id: `model-${index}`,
-    }));
-    const harness = createRuntimeHarness({ models });
+    const harness = withModels(
+      Array.from({ length: 1_500 }, (_, index) => ({ ...MODEL, id: `model-${index}` })),
+    );
 
-    const result = await resolveListOmpModels({}, harness.runtime);
+    const result = await resolveListOmpModels({}, harness.run);
 
     expect(result.models).toHaveLength(1_500);
     expect(OmpModelListResultSchema.parse(result)).toEqual(result);
   });
 
-  test("passes a named profile through request-local environment without mutating process.env", async () => {
-    const harness = createRuntimeHarness();
+  test("runs OMP inside the selected store without mutating process.env", async () => {
+    const harness = createRunHarness();
     const ambientProfile = process.env.OMP_PROFILE;
 
-    await withOmpStore({ profile: "team-models" }, () => resolveListOmpModels({}, harness.runtime));
+    await withOmpStore({ profile: "team-models" }, () => resolveListOmpModels({}, harness.run));
 
-    expect(harness.starts[0]?.environment).not.toBe(process.env);
-    expect(harness.starts[0]?.environment?.OMP_PROFILE).toBe("team-models");
+    expect(harness.calls[0]?.profile).toBe("team-models");
     expect(process.env.OMP_PROFILE).toBe(ambientProfile);
   });
 
   test("passes the selected cwd to OMP", async () => {
-    const harness = createRuntimeHarness();
+    const harness = createRunHarness();
 
-    await resolveListOmpModels({ cwd: "/workspace/project" }, harness.runtime);
+    await resolveListOmpModels({ cwd: "/workspace/project" }, harness.run);
 
-    expect(harness.starts[0]?.cwd).toBe("/workspace/project");
+    expect(harness.calls[0]?.cwd).toBe("/workspace/project");
   });
 
-  test("rejects a relative cwd without starting OMP", async () => {
-    const harness = createRuntimeHarness();
+  test.each(["relative/project", "/workspace/\0project"])(
+    "rejects the cwd %j without starting OMP",
+    async (cwd) => {
+      const harness = createRunHarness();
 
-    await expect(
-      resolveListOmpModels({ cwd: "relative/project" }, harness.runtime),
-    ).rejects.toThrow("The workspace path is invalid.");
-
-    expect(harness.starts).toEqual([]);
-    expect(harness.closeCalls).toBe(0);
-  });
-
-  test("rejects a NUL-containing cwd without starting OMP", async () => {
-    const harness = createRuntimeHarness();
-
-    await expect(
-      resolveListOmpModels({ cwd: "/workspace/\0project" }, harness.runtime),
-    ).rejects.toThrow("The workspace path is invalid.");
-
-    expect(harness.starts).toEqual([]);
-    expect(harness.closeCalls).toBe(0);
-  });
+      await expect(resolveListOmpModels({ cwd }, harness.run)).rejects.toThrow(
+        "The workspace path is invalid.",
+      );
+      expect(harness.calls).toEqual([]);
+    },
+  );
 
   test("maps concrete OMP metadata to bounded picker candidates", async () => {
-    const harness = createRuntimeHarness({
-      models: [MODEL, { provider: "openai", id: "gpt-5", contextWindow: null }],
-    });
+    const harness = withModels([
+      MODEL,
+      { provider: "openai", id: "gpt-5", contextWindow: null },
+      { provider: "", id: "dropped" },
+      "not a model",
+    ]);
 
-    const result = await resolveListOmpModels({}, harness.runtime);
+    const result = await resolveListOmpModels({}, harness.run);
 
     expect(result).toEqual({
       models: [
@@ -204,20 +194,18 @@ describe("resolveListOmpModels", () => {
     expect(OmpModelListResultSchema.parse(result)).toEqual(result);
   });
 
-  test("sanitizes native model strings to public byte bounds", async () => {
-    const harness = createRuntimeHarness({
-      models: [
-        {
-          provider: "p".repeat(400),
-          id: "m".repeat(400),
-          name: "n".repeat(400),
-          input: ["i".repeat(400)],
-          thinking: { efforts: ["t".repeat(100)] },
-        },
-      ],
-    });
+  test("bounds native model strings to the public byte limits", async () => {
+    const harness = withModels([
+      {
+        provider: "p".repeat(400),
+        id: "m".repeat(400),
+        name: "n".repeat(400),
+        input: ["i".repeat(400)],
+        thinking: { efforts: ["t".repeat(100)] },
+      },
+    ]);
 
-    const result = await resolveListOmpModels({}, harness.runtime);
+    const result = await resolveListOmpModels({}, harness.run);
     const [model] = result.models;
 
     expect(model).toBeDefined();
@@ -229,23 +217,25 @@ describe("resolveListOmpModels", () => {
     expect(OmpModelListResultSchema.parse(result)).toEqual(result);
   });
 
-  test("propagates runtime errors after closing the no-session process", async () => {
-    const harness = createRuntimeHarness({ modelError: new Error("catalog unavailable") });
+  test("fails publicly when OMP refuses the request", async () => {
+    const harness = createRunHarness({ success: false, error: "catalog unavailable" });
 
-    await expect(resolveListOmpModels({}, harness.runtime)).rejects.toThrow("catalog unavailable");
-    expect(harness.closeCalls).toBe(1);
+    await expect(resolveListOmpModels({}, harness.run)).rejects.toThrow(
+      "Could not list OMP models.",
+    );
   });
 
-  test("reports cleanup failures deterministically", async () => {
-    const harness = createRuntimeHarness({ closeError: new Error("native close failed") });
+  test("fails publicly when OMP exits without answering", async () => {
+    const run: OmpModelsRun = async () => ({
+      outcome: "timeout",
+      stdout: JSON.stringify({ type: "ready" }),
+      truncated: false,
+      exitCode: null,
+      signal: "SIGKILL",
+      spawnErrorCode: null,
+      cleanupFailed: false,
+    });
 
-    const failure = await resolveListOmpModels({}, harness.runtime).catch(
-      (error: unknown) => error,
-    );
-
-    expect(failure).toBeInstanceOf(OmpCleanupFailure);
-    expect(failure).toMatchObject({ message: "OMP model catalog cleanup failed" });
-    await expect((failure as OmpCleanupFailure).cleanup).rejects.toThrow("native close failed");
-    expect(harness.closeCalls).toBe(1);
+    await expect(resolveListOmpModels({}, run)).rejects.toThrow("Could not list OMP models.");
   });
 });

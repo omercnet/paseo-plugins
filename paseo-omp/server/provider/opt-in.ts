@@ -8,9 +8,9 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { z } from "zod";
+import { paseoHomeDir } from "../paths";
 
 const MARKER_FILE = "provider-opt-in.json";
 const MAX_EVIDENCE_FILES = 10_000;
@@ -35,13 +35,6 @@ const AgentRecordSchema = z.object({ provider: z.string() });
 const ScheduleSchema = z.object({
   target: z.object({ config: z.object({ provider: z.string() }).optional() }),
 });
-
-/** Paseo resolves its home the same way, so an isolated daemon keeps plugin data in its own home. */
-export function paseoHomeDir(environment: NodeJS.ProcessEnv = process.env): string {
-  const raw = environment.PASEO_HOME ?? "~/.paseo";
-  const home = raw === "~" || raw.startsWith("~/") ? join(homedir(), raw.slice(1)) : raw;
-  return resolve(home);
-}
 
 function isPluginProviderId(provider: string | undefined): boolean {
   return provider === "omp-plugin" || provider?.startsWith("omp-plugin-") === true;

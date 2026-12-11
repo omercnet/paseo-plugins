@@ -13,6 +13,14 @@ import type {
   OmpOperationalFailure,
   OmpOperationalFailureReporter,
 } from "../operational-failure-diagnostics";
+import {
+  boundedJsonBytes,
+  isOmpCleanupFailure,
+  isOmpPublicError,
+  OmpCleanupFailure,
+  OmpPublicError,
+  utf8Bytes,
+} from "../security";
 import type { OmpSubagentControlRegistry } from "../subagents";
 import { discoverOmpCatalog } from "./catalog";
 import { hasOmpProviderSettings, normalizeOmpCatalogOptions } from "./config-normalization";
@@ -25,14 +33,6 @@ import {
   type OmpRpcDiagnosticCommand,
 } from "./omp-rpc-protocol";
 import { OmpRpcResponseLimitError } from "./omp-rpc-transport";
-import {
-  boundedJsonBytes,
-  isOmpCleanupFailure,
-  isOmpPublicError,
-  OmpCleanupFailure,
-  OmpPublicError,
-  utf8Bytes,
-} from "./security";
 import { type OmpOpenedSession, OmpProviderSession, ompPersistenceSessionId } from "./session";
 import { OmpHistorySession } from "./session-history";
 import { OmpSessionLimit } from "./session-limit";

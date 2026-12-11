@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import type { OmpOperationalFailure } from "../server/operational-failure-diagnostics";
 import { OmpNativeSessionReservations } from "../server/provider/connection";
 import { createOmpProvider } from "../server/provider/registration";
-import { OmpCleanupFailure } from "../server/provider/security";
+import { OmpCleanupFailure } from "../server/security";
 import {
   createHarness,
   EventLog,

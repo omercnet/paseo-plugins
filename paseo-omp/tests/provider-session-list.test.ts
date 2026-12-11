@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 import type { OmpOperationalFailure } from "../server/operational-failure-diagnostics";
 import { OmpRpcRuntime } from "../server/provider/omp-rpc";
 import { createOmpProvider } from "../server/provider/registration";
-import type { OmpSessionListOptions } from "../server/provider/session-descriptors";
+import type { OmpSessionListOptions } from "../server/session-descriptors";
 import {
   ALTERNATE_MODEL,
   ALTERNATE_MODEL_PUBLIC_ID,

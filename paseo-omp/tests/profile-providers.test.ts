@@ -15,7 +15,7 @@ import {
   profileProviderId,
 } from "../server/provider/profile-providers";
 import { createOmpProvider } from "../server/provider/registration";
-import type { OmpSessionListOptions } from "../server/provider/session-descriptors";
+import type { OmpSessionListOptions } from "../server/session-descriptors";
 
 const temporary: string[] = [];
 afterEach(async () => {

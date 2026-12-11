@@ -8,7 +8,7 @@ import {
   ompCommandDependencies,
   runJson,
 } from "./omp-rules";
-import { OmpPublicError } from "./provider/security";
+import { OmpPublicError } from "./security";
 
 const MAX_HITS = 100;
 const MAX_TEXT_CHARS = 2_000;

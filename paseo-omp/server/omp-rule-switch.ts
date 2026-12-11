@@ -8,7 +8,7 @@ import {
 } from "./omp-list-setting";
 import { inOmpScope } from "./omp-rules";
 import { runSettingsMutation } from "./omp-settings";
-import { OmpPublicError } from "./provider/security";
+import { OmpPublicError } from "./security";
 
 /** Off adds the rule to `ttsr.disabledRules`; on removes it. A workspace saves the whole project list. */
 export async function setOmpRuleEnabledWithDependencies(

@@ -17,7 +17,7 @@ import type {
   OmpHostToolResult,
   OmpHostToolUpdate,
 } from "../server/provider/omp-rpc-protocol";
-import { OmpCleanupFailure } from "../server/provider/security";
+import { OmpCleanupFailure } from "../server/security";
 
 function sessionConfig(overrides: Partial<ProviderSessionConfig> = {}): ProviderSessionConfig {
   return {

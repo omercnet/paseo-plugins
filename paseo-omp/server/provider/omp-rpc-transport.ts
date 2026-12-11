@@ -1,6 +1,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
+import { boundedJsonBytes, OmpCleanupFailure, OmpPublicError, utf8Bytes } from "../security";
 import {
   buildOmpSpawnRequest,
   type OmpSpawnRequest,
@@ -57,7 +58,6 @@ import {
   sanitizeHistoryResponseData,
   sanitizeLiveDisplayFrame,
 } from "./omp-rpc-protocol";
-import { boundedJsonBytes, OmpCleanupFailure, OmpPublicError, utf8Bytes } from "./security";
 
 // Unverified close keeps the native session quarantined; these retries let a slow exit clear it.
 const TREE_CLEANUP_RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000];

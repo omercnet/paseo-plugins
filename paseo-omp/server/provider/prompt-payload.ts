@@ -1,8 +1,8 @@
 import type { ProviderContent, ProviderInput } from "@getpaseo/plugin/server/provider";
 import { getForgeDefinitionOrNeutral } from "@getpaseo/protocol/forge-manifest";
-import { isValidImagePayload } from "./image";
+import { isValidImagePayload } from "../image";
+import { OmpPublicError, utf8Bytes } from "../security";
 import type { OmpImage } from "./omp-rpc-protocol";
-import { OmpPublicError, utf8Bytes } from "./security";
 
 type SessionPromptInput = Extract<ProviderInput, { type: "session.prompt" }>;
 const MAX_PROMPT_PARTS = 64;

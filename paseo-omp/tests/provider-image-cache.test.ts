@@ -19,7 +19,7 @@ import {
   ompImageCacheDir,
   ompImageRef,
   resolveGetOmpImage,
-} from "../server/provider/image-cache";
+} from "../server/image-cache";
 import { getOmpImage, ompImageRefetchInterval, ompImageStaleTime } from "../shared/provider-image";
 
 const PNG_HEADER = Buffer.from("89504e470d0a1a0a", "hex");

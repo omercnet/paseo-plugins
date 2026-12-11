@@ -1,5 +1,5 @@
 import { ZodError, type z } from "zod";
-import { OmpPublicError } from "./security";
+import { OmpPublicError } from "../security";
 import { OmpProviderOptionsSchema } from "./settings";
 
 export type ParsedOmpProviderOptions = z.infer<typeof OmpProviderOptionsSchema>;

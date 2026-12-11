@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { isValidImagePayload } from "./image";
+import { isValidImagePayload } from "../image";
+import { boundedJsonBytes, boundedJsonMetrics, utf8Bytes } from "../security";
 import { MAX_ID_LENGTH, MAX_NAME_LENGTH, MAX_PATH_LENGTH, MAX_TEXT_LENGTH } from "./omp-rpc-values";
-import { boundedJsonBytes, boundedJsonMetrics, utf8Bytes } from "./security";
 
 export const OMP_MAX_CONTENT_PARTS = 4_096;
 

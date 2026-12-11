@@ -4,11 +4,18 @@ import type {
   ProviderMcpServerConfig,
   ProviderSessionConfig,
 } from "@getpaseo/plugin/server/provider";
+import { isValidImagePayload } from "../image";
 import type {
   OmpOperationalFailure,
   OmpOperationalFailureReporter,
 } from "../operational-failure-diagnostics";
-import { isValidImagePayload } from "./image";
+import {
+  boundedJsonBytes,
+  OmpCleanupFailure,
+  OmpPublicError,
+  truncateUtf8,
+  utf8Bytes,
+} from "../security";
 import {
   type ConnectedMcpClient,
   type ConnectedMcpTool,
@@ -23,13 +30,6 @@ import {
   type OmpHostToolResult,
   parseOmpHostToolAgentResult,
 } from "./omp-rpc-protocol";
-import {
-  boundedJsonBytes,
-  OmpCleanupFailure,
-  OmpPublicError,
-  truncateUtf8,
-  utf8Bytes,
-} from "./security";
 import { withOmpSessionPurpose } from "./session-purpose";
 
 type HostToolFailureStage = Extract<

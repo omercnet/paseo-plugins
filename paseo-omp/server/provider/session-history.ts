@@ -4,15 +4,15 @@ import type {
   ProviderInput,
   ProviderSessionConfig,
 } from "@getpaseo/plugin/server/provider";
-import { normalizeOmpSessionConfig } from "./config-normalization";
-import type { OmpRuntime } from "./omp-rpc";
-import { buildOmpSpawnRequest } from "./omp-rpc-environment";
 import {
   configuredOutputRedactionValues,
   OmpPublicDataSerializer,
   OmpPublicError,
   utf8Bytes,
-} from "./security";
+} from "../security";
+import { normalizeOmpSessionConfig } from "./config-normalization";
+import type { OmpRuntime } from "./omp-rpc";
+import { buildOmpSpawnRequest } from "./omp-rpc-environment";
 import {
   authorizeNativeSession,
   fixedSessionMode,

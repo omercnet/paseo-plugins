@@ -1,9 +1,9 @@
 import type { ProviderEvent } from "@getpaseo/plugin/server/provider";
 import { describe, expect, test } from "vitest";
-import { ompImageRef } from "../server/provider/image-cache";
+import { ompImageRef } from "../server/image-cache";
 import { createOmpProvider } from "../server/provider/registration";
-import { OmpPublicDataSerializer, truncateUtf8 } from "../server/provider/security";
 import { OmpTimelineProjector } from "../server/provider/timeline-projector";
+import { OmpPublicDataSerializer, truncateUtf8 } from "../server/security";
 import {
   createHarness,
   createHostToolHarness,

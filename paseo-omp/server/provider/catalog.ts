@@ -5,16 +5,16 @@ import type {
   ProviderModel,
   ProviderThinkingOption,
 } from "@getpaseo/plugin/server/provider";
-import type { NormalizedOmpStartOptions } from "./config-normalization";
-import type { OmpRuntime, OmpRuntimeSession } from "./omp-rpc";
-import type { OmpModel } from "./omp-rpc-protocol";
 import {
   configuredOutputRedactionValues,
   isOmpCleanupFailure,
   OmpCleanupFailure,
   OmpPublicDataSerializer,
   OmpPublicError,
-} from "./security";
+} from "../security";
+import type { NormalizedOmpStartOptions } from "./config-normalization";
+import type { OmpRuntime, OmpRuntimeSession } from "./omp-rpc";
+import type { OmpModel } from "./omp-rpc-protocol";
 
 export const OMP_MODES: readonly ProviderMode[] = [
   {

@@ -5,11 +5,11 @@ import { basename, join, resolve } from "node:path";
 import { isOmpProfileName } from "../../shared/omp-store";
 import type { HubServiceOwners } from "../hub";
 import { ompAgentDir, ompCacheDir, ompDataDir, ompSessionDir, ompStateDir } from "../paths";
+import { OmpPublicError } from "../security";
 import { OmpRpcRuntime, type OmpRuntime } from "./omp-rpc";
 import type { OmpStartOptions } from "./omp-rpc-environment";
 import { parseOmpProviderOptions } from "./provider-options";
 import { createOmpProvider, createOmpStatus, type OmpProviderOptions } from "./registration";
-import { OmpPublicError } from "./security";
 
 const MAX_PROFILES = 128;
 const MAX_DIRECTORY_ENTRIES = 4_096;

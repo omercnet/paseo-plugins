@@ -2,7 +2,7 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { getOmpSessionModelProvider } from "../shared/quota";
 import type { cancelOmpSubagent, steerOmpSubagent } from "../shared/subagents";
 import { OmpRpcRequestRejectedError } from "./provider/omp-rpc-transport";
-import { isOmpPublicError, OmpPublicError } from "./provider/security";
+import { isOmpPublicError, OmpPublicError } from "./security";
 
 /** Subagent controls of one live OMP session; history-only sessions never register. */
 export interface OmpSubagentControls {

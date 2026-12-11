@@ -9,7 +9,7 @@ import { OmpRpcRuntime, type OmpRuntimeSession } from "../server/provider/omp-rp
 import type { OmpStartOptions } from "../server/provider/omp-rpc-environment";
 import type { OmpModel } from "../server/provider/omp-rpc-protocol";
 import { createOmpProvider } from "../server/provider/registration";
-import { OmpCleanupFailure } from "../server/provider/security";
+import { OmpCleanupFailure } from "../server/security";
 import {
   ALTERNATE_MODEL,
   ALTERNATE_MODEL_PUBLIC_ID,

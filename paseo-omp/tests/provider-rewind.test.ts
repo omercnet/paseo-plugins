@@ -6,8 +6,8 @@ import { OmpNativeSessionReservations } from "../server/provider/connection";
 import type { OmpMessage, OmpModel } from "../server/provider/omp-rpc-protocol";
 import { OmpRpcRequestRejectedError } from "../server/provider/omp-rpc-transport";
 import { createOmpProvider } from "../server/provider/registration";
-import { OmpCleanupFailure } from "../server/provider/security";
 import { OmpTimelineProjector } from "../server/provider/timeline-projector";
+import { OmpCleanupFailure } from "../server/security";
 import {
   ALTERNATE_MODEL,
   BRANCHED_NATIVE_SESSION_ID,

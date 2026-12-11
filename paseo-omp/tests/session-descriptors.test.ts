@@ -8,7 +8,7 @@ import {
   listOmpSessionDescriptors,
   readOmpPersistedSessionTranscript,
   readOmpPersistedSubagentTranscript,
-} from "../server/provider/session-descriptors";
+} from "../server/session-descriptors";
 
 const roots: string[] = [];
 const SESSION_ID = "01a08f6b-8da9-72cb-9080-fc50139bdfca";

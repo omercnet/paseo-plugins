@@ -1,10 +1,10 @@
 import type { ProviderTimelineItem } from "@getpaseo/plugin/server/provider";
 import { describe, expect, test } from "vitest";
+import { ompImageCache, ompImageRef, resolveGetOmpImage } from "../server/image-cache";
 import type {
   OmpOperationalFailure,
   OmpOperationalFailureReporter,
 } from "../server/operational-failure-diagnostics";
-import { ompImageCache, ompImageRef, resolveGetOmpImage } from "../server/provider/image-cache";
 import {
   getOmpImage,
   ompImageTimelineSchema,

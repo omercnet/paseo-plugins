@@ -8,13 +8,13 @@ import { z } from "zod";
 import type { listOmpRules, OmpRule, OmpRulesList } from "../shared/omp-rules";
 import { resolveOmpExecutable } from "./omp-settings";
 import { currentOmpEnvironment, ompAgentDir } from "./paths";
-import { OmpPublicError } from "./provider/security";
 import {
   type BoundedRun,
   buildStatefulCommandEnv,
   defaultSpawn,
   runBounded,
 } from "./provider-diagnostics";
+import { OmpPublicError } from "./security";
 
 const COMMAND_TIMEOUT_MS = 30_000;
 const KILL_GRACE_MS = 1_000;

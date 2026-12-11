@@ -6,9 +6,9 @@ import type {
   refreshOmpModels,
 } from "../shared/omp-models-file";
 import { SerialMutationQueue } from "./mutation-queue";
+import { buildOmpEnvironment } from "./omp-environment";
 import { resolveOmpExecutable } from "./omp-settings";
 import { currentOmpEnvironment } from "./paths";
-import { buildOmpEnvironment } from "./provider/omp-rpc-environment";
 import {
   type BoundedRun,
   buildStatefulCommandEnv,

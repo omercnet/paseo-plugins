@@ -10,7 +10,7 @@ import {
   terminateSpawnedProcessTree,
 } from "../server/provider/omp-rpc-process";
 import type { OmpRpcEvent } from "../server/provider/omp-rpc-protocol";
-import { isOmpCleanupFailure } from "../server/provider/security";
+import { isOmpCleanupFailure } from "../server/security";
 import {
   FakeRpcChild,
   nextEvent,

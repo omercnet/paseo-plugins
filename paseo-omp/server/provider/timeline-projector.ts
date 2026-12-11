@@ -6,15 +6,8 @@ import type {
   ProviderToolCallDetail,
 } from "@getpaseo/plugin/server/provider";
 import { OMP_MCP_AUTH_TIMELINE_KIND } from "../../shared/mcp";
-import { HOST_TOOL_NAME_PREFIX, LEGACY_HOST_TOOL_NAME_PREFIX } from "./host-tools";
-import { isOmpImageMimeType, isValidImagePayload, type OmpImageMimeType } from "./image";
-import { ompImageCache } from "./image-cache";
-import {
-  OMP_MAX_CONTENT_PARTS,
-  OMP_MESSAGE_REPLAY_POLICIES,
-  type OmpMessage,
-  type OmpRpcEvent,
-} from "./omp-rpc-protocol";
+import { isOmpImageMimeType, isValidImagePayload, type OmpImageMimeType } from "../image";
+import { ompImageCache } from "../image-cache";
 import {
   boundedJsonBytes,
   type JsonValue,
@@ -22,7 +15,14 @@ import {
   OmpPublicError,
   truncateUtf8,
   utf8Bytes,
-} from "./security";
+} from "../security";
+import { HOST_TOOL_NAME_PREFIX, LEGACY_HOST_TOOL_NAME_PREFIX } from "./host-tools";
+import {
+  OMP_MAX_CONTENT_PARTS,
+  OMP_MESSAGE_REPLAY_POLICIES,
+  type OmpMessage,
+  type OmpRpcEvent,
+} from "./omp-rpc-protocol";
 
 const STREAM_FRAME_MS = 32;
 const MAX_STREAM_TEXT_LENGTH = 4 * 1024 * 1024;

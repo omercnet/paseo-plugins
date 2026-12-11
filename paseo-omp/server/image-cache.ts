@@ -18,9 +18,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { getOmpImage } from "../../shared/provider-image";
+import type { getOmpImage } from "../shared/provider-image";
 import type { OmpImageMimeType } from "./image";
-import { paseoHomeDir } from "./opt-in";
+import { paseoHomeDir } from "./paths";
 
 /** Matches the projector's 8 MiB encoded image bound. */
 export const MAX_CACHED_IMAGE_BYTES = 6 * 1024 * 1024;

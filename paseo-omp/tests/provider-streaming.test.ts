@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ompImageRef } from "../server/provider/image-cache";
+import { ompImageRef } from "../server/image-cache";
 import { transformOmpImageToolItem } from "../shared/provider-image";
 import {
   createHarness,

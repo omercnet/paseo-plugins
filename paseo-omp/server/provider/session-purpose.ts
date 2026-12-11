@@ -1,5 +1,5 @@
 import type { ProviderInput } from "@getpaseo/plugin/server/provider";
-import { OmpPublicError } from "./security";
+import { OmpPublicError } from "../security";
 
 type SessionOpenInput = Extract<ProviderInput, { type: "session.open" }>;
 

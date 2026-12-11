@@ -1,5 +1,4 @@
 import type { ProviderMcpServerConfig } from "@getpaseo/plugin/server/provider";
-import type { OmpOutputRedaction } from "./settings";
 
 export type JsonValue =
   | null
@@ -25,7 +24,7 @@ export function utf8Bytes(value: string): number {
   return Buffer.byteLength(value, "utf8");
 }
 export function configuredOutputRedactionValues(
-  mode: OmpOutputRedaction,
+  mode: "none" | "configured-values",
   env: Readonly<Record<string, string>> | undefined,
   mcpServers: Readonly<Record<string, ProviderMcpServerConfig>> = {},
 ): readonly string[] {

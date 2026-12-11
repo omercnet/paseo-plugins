@@ -1,6 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { resolveGeneratedImages } from "./server/generated-images";
 import { resolveListHubProcesses, resolveTailHubLog } from "./server/hub";
+import { ompImageCache, resolveGetOmpImage } from "./server/image-cache";
 import {
   OmpBrowserAuthorizationRegistry,
   resolveOpenOmpMcpAuthorizationInPaseoBrowser,
@@ -41,7 +42,6 @@ import { OmpOperationalFailureCollector } from "./server/operational-failure-dia
 import { withOmpStore } from "./server/paths";
 import { OmpProtocolViolationCollector } from "./server/protocol-violation-diagnostics";
 import { withOmpSessionOpenEnv } from "./server/provider/host-tools";
-import { ompImageCache, resolveGetOmpImage } from "./server/provider/image-cache";
 import { pluginProvidersRequireConfiguration } from "./server/provider/opt-in";
 import {
   createProfileOmpProvider,
@@ -49,11 +49,11 @@ import {
   discoverOmpProfilesSync,
 } from "./server/provider/profile-providers";
 import { createOmpProvider } from "./server/provider/registration";
-import { OmpPublicError } from "./server/provider/security";
 import { OmpSessionLimit } from "./server/provider/session-limit";
 import { resolveGetOmpProviderHealth } from "./server/provider-diagnostics";
 import { resolveListOmpQuotas } from "./server/quota";
 import { ompRuleNoticeRow } from "./server/rule-notices";
+import { OmpPublicError } from "./server/security";
 import {
   OmpSubagentControlRegistry,
   resolveCancelOmpSubagent,

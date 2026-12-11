@@ -2,7 +2,7 @@ import { setTimeout as nextMacrotask } from "node:timers/promises";
 import { describe, expect, test } from "vitest";
 import { OmpRpcRuntime } from "../server/provider/omp-rpc";
 import { createOmpProvider } from "../server/provider/registration";
-import { OmpCleanupFailure } from "../server/provider/security";
+import { OmpCleanupFailure } from "../server/security";
 import {
   createHarness,
   EventLog,

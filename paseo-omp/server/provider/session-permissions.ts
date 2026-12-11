@@ -5,6 +5,13 @@ import type {
   ProviderPermissionResponse,
   ProviderToolCallDetail,
 } from "@getpaseo/plugin/server/provider";
+import {
+  BoundedStringSet,
+  boundedJsonBytes,
+  type OmpPublicDataSerializer,
+  OmpPublicError,
+  utf8Bytes,
+} from "../security";
 import type { OmpRuntimeSession } from "./omp-rpc";
 import type {
   OmpExtensionUiResponse,
@@ -12,13 +19,6 @@ import type {
   OmpToolApprovalCancel,
   OmpToolApprovalRequest,
 } from "./omp-rpc-protocol";
-import {
-  BoundedStringSet,
-  boundedJsonBytes,
-  type OmpPublicDataSerializer,
-  OmpPublicError,
-  utf8Bytes,
-} from "./security";
 import type { ActiveTurn } from "./session-terminal";
 import type { OmpTimelineProjector, OmpTimelineScheduler } from "./timeline-projector";
 

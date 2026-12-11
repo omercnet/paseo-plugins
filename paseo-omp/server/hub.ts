@@ -3,11 +3,11 @@ import { access, open, readdir, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import type { RpcInput } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { HubProcess, listHubProcesses, tailHubLog } from "../shared/hub";
 import { ompDaemonDir } from "./paths";
-import { waitMs } from "./provider/omp-rpc-process";
 
 const MAX_LOG_BYTES = 64 * 1024;
 
@@ -601,7 +601,7 @@ export function ownedHubCleanupDependencies(
       return { fired: fired.promise, cancel: () => clearTimeout(timer) };
     },
     stop: (target, cwd, timeoutMs) => runOmp(["ps", "stop", "--dir", cwd, "--", target], timeoutMs),
-    sleep: waitMs,
+    sleep: (ms) => delay(ms),
     now: () => Date.now(),
   };
 }

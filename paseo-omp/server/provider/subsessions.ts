@@ -8,6 +8,13 @@ import {
   OMP_SUBAGENT_STRIP_KIND,
   type OmpSubagentStrip,
 } from "../../shared/subagents";
+import {
+  BoundedStringSet,
+  boundedJsonBytes,
+  boundedJsonMetrics,
+  OmpPublicDataSerializer,
+  OmpPublicError,
+} from "../security";
 import type { OmpRuntime, OmpRuntimeSession } from "./omp-rpc";
 import type {
   OmpAgentSessionEvent,
@@ -15,13 +22,6 @@ import type {
   OmpSubagentEvent,
   OmpSubagentSnapshot,
 } from "./omp-rpc-protocol";
-import {
-  BoundedStringSet,
-  boundedJsonBytes,
-  boundedJsonMetrics,
-  OmpPublicDataSerializer,
-  OmpPublicError,
-} from "./security";
 import { OmpTimelineProjector, type OmpTimelineScheduler } from "./timeline-projector";
 
 const MAX_CHILDREN = 1_024;

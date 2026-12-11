@@ -12,7 +12,7 @@ import {
 } from "../shared/omp-tool-config";
 import { SerialMutationQueue } from "./mutation-queue";
 import { ompAgentDir } from "./paths";
-import { OmpPublicError } from "./provider/security";
+import { OmpPublicError } from "./security";
 
 export class OmpToolConfigError extends OmpPublicError {}
 
