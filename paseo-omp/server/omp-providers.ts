@@ -284,7 +284,13 @@ export function planOmpProviderConfig(
       providers[id] = { ...entry, env: { ...env, ...entry.env } };
     }
   }
-  const stale = [...managed].filter((id) => !owned.includes(id) && id in config.providers);
+  // Ids some profile maps to, including ones no profile got because another maps to the same id.
+  // A provider made for `a.b` must outlive a new `a_b` landing on its id, so it stays as it is,
+  // still owned and no longer reconciled, rather than being removed as stale.
+  const claimed = new Set(profiles.map(ompProviderIdForProfile));
+  const gone = [...managed].filter((id) => !owned.includes(id) && id in config.providers);
+  const stale = gone.filter((id) => !claimed.has(id));
+  const retained = gone.filter((id) => claimed.has(id));
   const selections = config.metadataGeneration.providers;
   const agentProfiles = config.agentProfiles ?? [];
   const unmapped = new Set(
@@ -330,7 +336,7 @@ export function planOmpProviderConfig(
   return {
     patch: Object.keys(patch).length > 0 ? patch : undefined,
     created,
-    managed: owned.sort(),
+    managed: [...owned, ...retained].sort(),
     conflicts: reported,
   };
 }

@@ -136,6 +136,14 @@ describe("planOmpProviderConfig", () => {
     expect(result.conflicts.map(({ id }) => id)).toEqual(["omp-a-b", "omp-a-b"]);
   });
 
+  test("keeps the provider it made for a profile when a second profile lands on its id", () => {
+    const result = plan({ providers: { "omp-a-b": written("a.b") } }, ["a.b", "a_b"], ["omp-a-b"]);
+    // Neither profile gets the id, but the working provider is not removed or rewritten.
+    expect(result.patch).toBeUndefined();
+    expect(result.managed).toEqual(["omp-a-b"]);
+    expect(result.conflicts.map(({ id }) => id)).toEqual(["omp-a-b", "omp-a-b"]);
+  });
+
   test("keeps profile providers out of the removed omp-plugin namespace", () => {
     expect(
       ["plugin", "plugin-x", "plugin.y", "plugins", "work"].map(ompProviderIdForProfile),
