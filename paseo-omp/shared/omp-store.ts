@@ -49,10 +49,18 @@ export const OmpProviderSchema = z
   .object({ id: z.string().min(1).max(128), store: OmpStoreSchema.optional() })
   .strict();
 export type OmpProvider = z.infer<typeof OmpProviderSchema>;
+/** A provider entry the plugin left alone, or a legacy reference it could not migrate. */
+export const OmpProviderConflictSchema = z
+  .object({ id: z.string().min(1).max(128), reason: z.string().min(1).max(512) })
+  .strict();
+export type OmpProviderConflict = z.infer<typeof OmpProviderConflictSchema>;
 export const listOmpProviders = defineRpc({
   name: "paseo-omp.list-providers",
   input: z.object({}).strict(),
-  output: z.object({ providers: z.array(OmpProviderSchema).max(256) }),
+  output: z.object({
+    providers: z.array(OmpProviderSchema).max(256),
+    conflicts: z.array(OmpProviderConflictSchema).max(256),
+  }),
 });
 
 export function storeLabel(store?: OmpStore): string {

@@ -8,6 +8,7 @@ import {
   OMP_SUPPORT_REPORT_SCHEMA_VERSION,
   supportReportByteLength,
 } from "../shared/support-diagnostics";
+import { ompProviderConflictCount } from "./omp-providers";
 import type {
   OmpOperationalFailureCollector,
   OmpOperationalFailureSummary,
@@ -58,6 +59,8 @@ export interface OmpSupportReportData {
   store: "default" | "named-profile" | "custom-directory";
   health: OmpProviderHealth | null;
   operationalFailures: readonly OmpOperationalFailureSummary[];
+  /** Provider entries and legacy references the last provider sync left alone. */
+  providerConflicts?: number;
 }
 
 function finiteCount(value: number | null | undefined, maximum = Number.MAX_SAFE_INTEGER): string {
@@ -119,6 +122,7 @@ export function formatOmpSupportReport(data: OmpSupportReportData): string {
     "diagnostic_counters.scope: plugin-process-all-stores-workspaces",
     "diagnostic_counters.lifetime: since-plugin-load",
     ...formatHealth(data.health),
+    `providers.conflict_count: ${finiteCount(data.providerConflicts, 256)}`,
   ];
   for (const failure of data.operationalFailures) {
     if (failure.occurrenceCount === 0) continue;
@@ -162,6 +166,7 @@ export async function resolveGetOmpSupportReport(
     platform?: () => string;
     architecture?: () => string;
     nodeVersion?: string;
+    providerConflicts?: () => number;
   } = {},
 ): Promise<{ report: string }> {
   const timestamp = collectedAt(dependencies.now ?? (() => new Date()));
@@ -194,6 +199,7 @@ export async function resolveGetOmpSupportReport(
             : "default",
         health: healthResult.status === "fulfilled" ? healthResult.value : null,
         operationalFailures: operationalFailures.snapshot(),
+        providerConflicts: (dependencies.providerConflicts ?? ompProviderConflictCount)(),
       }),
     };
   } catch {

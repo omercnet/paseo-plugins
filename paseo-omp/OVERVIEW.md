@@ -27,11 +27,11 @@ OMP adds an OMP sidebar, a workspace panel, composer pills and timeline cards fo
 
 ## Upgrading from 5.x
 
-The plugin's own `omp-plugin` provider is gone. Its provider entries are removed, and agent profiles and metadata generation that used it now use `omp` or `omp-<profile>`. Saved `omp-plugin` agents are not migrated: their OMP session files are unchanged, so import each session again on `omp` or `omp-<profile>`, for example with `paseo import <session-id> --provider omp`. Edit schedules that name `omp-plugin` by hand.
+The plugin's own `omp-plugin` provider is gone. Its provider entries are removed, and agent profiles and metadata generation that used it now use `omp` or `omp-<profile>`. A reference to a profile that no longer has a provider is left as it is and reported. Saved `omp-plugin` agents are not migrated: their OMP session files are unchanged, so import each session again on `omp` or `omp-<profile>`, for example with `paseo import <session-id> --provider omp`. Edit schedules that name `omp-plugin` by hand.
 
 ## Reads and sends
 
-- Writes the Paseo config: once to turn `omp` on, and whenever OMP profiles appear or go, to add or remove `omp-<profile>` entries.
+- Writes the Paseo config: once to turn `omp` on, and whenever OMP profiles appear or go, to add or remove the `omp-<profile>` entries it created. It never changes an entry it did not create.
 - Runs the `omp` command on the daemon host for accounts, MCP servers, plugins, model refresh, health checks and Hub cleanup. Agents themselves run on Paseo's `omp` provider.
 - Reads OMP's settings, configuration, session transcripts, quota history, memory and hub state on the host, and writes OMP's settings file when you edit settings in the panel.
 - Reads the accounts in OMP's credential store, and signs logins in or out and spends banked resets, only by running the `omp` command. It never reads a credential file or sees a token.
