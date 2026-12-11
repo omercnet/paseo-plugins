@@ -1,5 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -212,6 +212,23 @@ describe("OMP RPC proxy", () => {
       expect(control.isAttached("agent-3")).toBe(false);
     } finally {
       await control.stop();
+    }
+  });
+
+  posix("listens under /tmp when TMPDIR is too deep for a socket path", async () => {
+    const deep = join(await tempDirectory(), "d".repeat(100));
+    await mkdir(deep);
+    vi.stubEnv("TMPDIR", deep);
+    try {
+      const { files, control } = await proxyFixture();
+      try {
+        const { path } = JSON.parse(await readFile(files.endpoint, "utf8"));
+        expect(path).toMatch(/^\/tmp\/paseo-omp-[^/]+\/control\.sock$/);
+      } finally {
+        await control.stop();
+      }
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 });

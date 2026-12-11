@@ -18,6 +18,15 @@ const MAX_LINE = 1024 * 1024;
 const HELLO_TIMEOUT_MS = 5_000;
 export const OMP_PROXY_REQUEST_TIMEOUT_MS = 10_000;
 
+/** `sun_path` holds 104 bytes on macOS and 108 on Linux; a deeper TMPDIR cannot host the socket. */
+const SOCKET_PATH_MAX = 103;
+
+function socketRoot(): string {
+  const base = tmpdir();
+  const longest = join(base, "paseo-omp-XXXXXX", "control.sock");
+  return Buffer.byteLength(longest) > SOCKET_PATH_MAX ? "/tmp" : base;
+}
+
 interface Pending {
   resolve(data: unknown): void;
   reject(error: Error): void;
@@ -93,7 +102,7 @@ export class OmpRpcControlServer {
   ) {}
 
   async start(): Promise<void> {
-    const directory = await mkdtemp(join(tmpdir(), "paseo-omp-"));
+    const directory = await mkdtemp(join(socketRoot(), "paseo-omp-"));
     this.directory = directory;
     const path = join(directory, "control.sock");
     const server = createServer((socket) => this.accept(socket));
