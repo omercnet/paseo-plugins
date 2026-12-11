@@ -4,7 +4,7 @@ OMP adds an OMP sidebar, a workspace panel, composer pills and timeline cards fo
 
 - Paseo >=0.20.3 on the daemon and >=0.20.0 in each app, with Node.js 22.18 or newer on the daemon host (Paseo itself needs 22.16 or newer).
 - The app asks once per host before it runs a plugin's code. Approve the prompt to load the OMP screens and pills; a General setting turns the prompt off.
-- OMP 18.1.15 or newer on the daemon host, speaking RPC protocol v2. Older runtimes are rejected.
+- OMP 18.1.15 or newer on the daemon host.
 - Named OMP profiles appear as separate `OMP · <profile>` providers that extend `omp`.
 
 ## What the sidebar and panel do
@@ -31,12 +31,13 @@ The plugin's own `omp-plugin` provider is gone. Its provider entries are removed
 
 ## Reads and sends
 
-- Runs the OMP command as a process on the daemon host. Its output is passed to Paseo as produced, apart from validation and length limits.
+- Writes the Paseo config: once to turn `omp` on, and whenever OMP profiles appear or go, to add or remove `omp-<profile>` entries.
+- Runs the `omp` command on the daemon host for accounts, MCP servers, plugins, model refresh, health checks and Hub cleanup. Agents themselves run on Paseo's `omp` provider.
 - Reads OMP's settings, configuration, session transcripts, quota history, memory and hub state on the host, and writes OMP's settings file when you edit settings in the panel.
 - Reads the accounts in OMP's credential store, and signs logins in or out and spends banked resets, only by running the `omp` command. It never reads a credential file or sees a token.
-- With the default output redaction, nothing is redacted, so do not put credentials in prompts or tool output. The optional `configured-values` mode replaces configured credential values on a best-effort basis.
+- Nothing redacts agent output, so do not put credentials in prompts or tool output.
 - Opens only http and https links, through Paseo.
 
 ## Limits
 
-Structured output schemas, archive and unarchive, revert of files, and exact MCP tool pre-approval are not supported, and requests for them fail visibly. Changing the approval mode of a running session needs a new session.
+Compared with the removed `omp-plugin` provider: agent output is not redacted, Paseo starts `omp` with the daemon's whole environment, `disallowedTools` has no effect (a Paseo gap), and an attached image reaches only models that accept images. Subagent controls are opt-in, need OMP 18.4.9 or newer, and do not work on Windows. **Open in Paseo Browser** works only in the desktop app.

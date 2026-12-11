@@ -2,60 +2,36 @@
 
 Open the global **OMP** sidebar to browse and edit machine-wide state, or open the workspace **OMP** panel from the workspace tab or Explorer to manage project-scoped state. The panel offers every sidebar tab plus a project-only Security tab; tabs and cards whose state is store-wide (Accounts, MCPs, Composer, host launch settings, OMP update, local-model downloads) show the same host or store state as the sidebar, and a local-model role assigned there is written as a workspace override. Like the `modelRoles` editor, that override holds the whole effective `modelRoles` record, so the project keeps those roles even if the global ones change later. Scalar edits in the global surface use OMP's native `config set` and `config reset` commands. The same view provides bounded row editors for `modelRoles`, `retry.fallbackChains`, `cycleOrder`, `task.agentModelOverrides`, `task.agentServiceTierOverrides`, `task.agentPrewalk`, and `task.agentAdvisor` when OMP includes them in its native settings catalog. Workspace edits create validated overrides in `<workspace>/.omp/config.yml`; removing an override restores the effective global or default value. Other arrays and records, and all credentials, remain read-only.
 
-The **Plugin provider** tab documents and manages host-wide inherited environment names and the session limit, plus the supported `omp-plugin` profile launch options. It only affects agents on this plugin's own **OMP Plugin** provider, not agents on Paseo's built-in `omp` provider, and it is hidden while every `omp-plugin` provider is disabled or not offered (for example with `agents.providers.omp-plugin.enabled: false`, or on a new install that has not enabled it). Paseo's public plugin API does not expose the effective provider options for active launches, so the tab does not claim profile values are active. Choose **OMP Plugin** when creating an agent. Model, mode, thinking level, system prompt, persistence, MCP servers, workspace, and agent environment use Paseo's standard provider controls.
+## Providers
 
-## Enabling the plugin provider
+Agents run on Paseo's bundled `omp` provider. Paseo ships it turned off. The first time an app loads the plugin's OMP views or pills, the plugin turns it on and records that in `<PASEO_HOME>/plugin-data/paseo-omp/native-omp-enabled.json`, so turning `omp` off later sticks.
 
-The plugin's own `omp-plugin` and `omp-plugin-<profile>` providers are off by default on new installs, as a step toward retiring them in favor of Paseo's bundled `omp` provider. Existing hosts keep them with no step. Enable them with:
-
-```json
-{ "agents": { "providers": { "omp-plugin": { "enabled": true } } } }
-```
-
-A host counts as existing when its Paseo home has an agent record or schedule on an `omp-plugin*` provider (latched in `plugin-data/paseo-omp/provider-opt-in.json`, so deleting the agents later does not hide the providers), or when `config.json` names or extends an `omp-plugin*` provider, lists one in `daemon.agentProfiles`, or uses one in `agents.metadataGeneration.providers` (read on every start). If the latch file cannot be written, nothing is latched; check that it exists, or add an `agents.providers.omp-plugin` entry, before deleting the last such record. An unreadable or malformed Paseo home keeps the providers on. An entry for any plugin provider registers all of them; disabling is per provider, so set `enabled: false` on each provider ID you want off.
-
-## Provider profile launch overrides
-
-Advanced profile-specific launch overrides belong in an `omp-plugin` provider profile. The provider options schema is strict; unknown fields fail validation.
+For each named OMP profile the plugin writes a provider entry that extends `omp`, as described in [Named OMP profiles](../README.md#named-omp-profiles):
 
 ```json
 {
-  "provider": "omp-plugin",
-  "providerOptions": {
-    "command": ["/opt/omp/bin/omp"],
-    "params": {
-      "sessionDir": "/var/lib/omp/sessions",
-      "rpcTimeoutMs": 60000,
-      "smolModel": "openai/gpt-5-mini",
-      "slowModel": "anthropic/claude-opus-5",
-      "planModel": "openai/gpt-5.4"
+  "agents": {
+    "providers": {
+      "omp-work": {
+        "extends": "omp",
+        "label": "OMP · work",
+        "env": {
+          "OMP_PROFILE": "work",
+          "PI_CODING_AGENT_DIR": "/home/me/.omp/profiles/work/agent"
+        }
+      }
     }
   }
 }
 ```
 
-| Option                | Purpose                                                                                                                                                                                                                                                        |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `command`             | Complete OMP executable and argument prefix.                                                                                                                                                                                                                   |
-| `env`                 | Non-secret process overrides applied below the session launch environment.                                                                                                                                                                                     |
-| `inheritEnv`          | Additional daemon environment variable names copied only when OMP starts. Host-wide names are configured in **OMP → Plugin provider**; values are never stored in a profile or displayed in the sidebar.                                                       |
-| `outputRedaction`     | `none` (default) preserves native output. `configured-values` performs best-effort literal replacement only for explicitly supplied configured credential values from profile/session credential environment fields and configured MCP headers or environment. |
-| `params.sessionDir`   | Native OMP session directory supplied through `--session-dir`. Used consistently by discovery, import, resume, and launch.                                                                                                                                     |
-| `params.rpcTimeoutMs` | Startup, request, catalog, and availability timeout, from 1 ms through 10 minutes.                                                                                                                                                                             |
-| `params.smolModel`    | Native selector supplied through `--smol`.                                                                                                                                                                                                                     |
-| `params.slowModel`    | Native selector supplied through `--slow`.                                                                                                                                                                                                                     |
-| `params.planModel`    | Native selector supplied through `--plan`.                                                                                                                                                                                                                     |
+These are ordinary Paseo provider entries. Paseo's provider fields apply to `omp` and to every entry extending it: `command`, `env`, `models`, `additionalModels`, `paseoTools`, and the role-model and session options of Paseo's `omp` provider. `disallowedTools` is read but not passed to OMP in Paseo 0.20.3, so it has no effect ([getpaseo/paseo#8914](https://github.com/getpaseo/paseo/issues/8914)); turn tools off in OMP's own settings instead. The plugin keeps `OMP_PROFILE` and `PI_CODING_AGENT_DIR` of the entries it wrote and leaves everything else you set. A `--profile` in an entry's `command` beats its env, as it does in OMP.
 
-Paseo's generic provider profile fields remain available:
+The plugin decides which store an agent uses from its provider entry, so OMP popovers and pills follow the same rule. Model, mode, thinking level, system prompt, persistence, MCP servers, workspace and agent environment use Paseo's standard controls.
 
-| Profile field      | Behavior                                                                                                                                                                                              |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `models`           | Replaces the discovered model list.                                                                                                                                                                   |
-| `additionalModels` | Extends the discovered model list.                                                                                                                                                                    |
-| `disallowedTools`  | Restricts only the known native OMP built-ins accepted by this plugin. It becomes an explicit OMP allow-list; unknown names fail closed rather than being ignored. It does not filter MCP host tools. |
-| `paseoTools`       | Enables or restricts which caller-scoped Paseo orchestration tools the daemon includes before they reach OMP as MCP host tools.                                                                       |
+## Host launch settings
 
-These options cover plugin-specific profile overrides. Host-wide inherited environment names are configured separately in **OMP → Plugin provider**. Values that belong to an individual agent, including model, mode, thinking level, title, system prompt, MCP servers, persistence, and cwd, remain standard Paseo session fields rather than duplicate plugin options.
+**OMP → Overview** holds two host-wide settings shared by every client of the host: **Inherited environment** (see [Credentials and environment](#credentials-and-environment)) and **Session limit**.
 
 ## Session limit
 
@@ -71,22 +47,22 @@ The Configuration view links to the official OMP settings reference, value parsi
 
 ## MCP tools, management, and policy boundary
 
-Configured MCP servers and Paseo's caller-scoped MCP tools are supported. The plugin discovers their schemas, assigns collision-safe OMP names, binds them before `session.ready`, forwards progress and terminal results, propagates cancellation, and renders calls with friendly labels.
+Configured MCP servers and Paseo's caller-scoped MCP tools reach OMP agents through Paseo's `omp` provider, which bridges them into the session.
 
-Use the **MCP** control beside the composer on an **OMP Plugin** agent to run OMP's native list, add, reload, test, authorize, enable, disable, resource, and prompt commands. The control is agent-scoped because OMP MCP discovery depends on both the active profile and the workspace directory. The **MCPs** tab of the OMP sidebar and of the workspace OMP panel lists only the selected store's servers; project MCP files are discovered per agent through this control, not shown in either tab.
+Use the **MCP** control beside the composer on an OMP agent to run OMP's native list, add, reload, test, authorize, enable, disable, resource, and prompt commands. The control is agent-scoped because OMP MCP discovery depends on both the active profile and the workspace directory. The **MCPs** tab of the OMP sidebar and of the workspace OMP panel lists only the selected store's servers; project MCP files are discovered per agent through this control, not shown in either tab.
 
 Command output, setup questions, and OAuth prompts appear in the agent timeline. Paseo's `omp` provider shows an OMP MCP login as an assistant message with an **Open URL** link; the plugin turns that message into an authorization card that keeps the full provider authorization URL, never OMP's daemon-local `/launch` shortcut. The card replaces the message only when it is exactly what the provider wrote: if other reply text was merged into it, or OMP did not launch it through its loopback `/launch` page, it stays the plain link. **Open in Paseo Browser** opens the authorization as a browser tab in the agent's workspace. It works only in the Paseo desktop app, because a plugin can open a Paseo Browser tab only on the device running the app: the tab opens there, never on another connected desktop browser host. The button is hidden on mobile, and in a web browser it explains that the desktop app is needed. **Open on this device** is always available. For a loopback callback to complete automatically, the browser must run on the daemon machine. Otherwise, finish authorization in any browser, copy the final redirect URL or authorization code, and submit it in the OMP authorization prompt. Tokens and refresh material are stored by OMP on the daemon (or its configured auth broker), never in the Paseo client or plugin timeline.
 
-Paseo's exact session `toolPolicy` preapproval grants are not equivalent to OMP's `set_host_tools` contract. The plugin cannot preserve that policy exactly, so any non-empty `toolPolicy` rejects session startup. It never converts exact grants into broader access. `disallowedTools` is separate: it controls only recognized native OMP built-ins and rejects unknown names. The **OMP → Plugin provider** tab shows the same boundary in its Tool access boundary card.
+Paseo's `omp` provider does not support exact session `toolPolicy` preapproval, so Paseo refuses a non-empty `toolPolicy` for OMP agents.
 
 ## Subagent controls
 
-Paseo shows each OMP subagent as a read-only child of its agent. While subagents run, an **OMP Plugin** agent's conversation shows one row per running subagent under the `task` card that started it, with its agent type, description, and running time:
+Paseo shows each OMP subagent as a read-only child of its agent. While subagents run, an OMP agent's conversation shows one row per running subagent under the `task` card that started it, with its agent type, description, and running time. The rows are read-only until you turn on **OMP → Overview → Subagent controls**. That setting is off by default because the controls need the plugin to wrap each OMP agent's launch: from an agent's next open, Paseo starts OMP behind a small plugin proxy on its RPC pipe, which lets the plugin send OMP's `steer_subagent` and `cancel_subagent`. Paseo allows one launch wrap per agent, so an agent whose launch another plugin already wraps keeps read-only rows. The proxy's launcher is a POSIX shell script and it reaches the plugin over a Unix socket, so Windows hosts keep read-only rows too. With controls on:
 
-- **Steer** opens a one-line message field in place. Enter sends up to 16,384 characters through OMP's `steer_subagent` and Esc closes it. The subagent receives the message as its user at its next step, so slash commands and prompt templates run in the subagent. If OMP does not confirm delivery before the provider RPC timeout, the message may still arrive; check the subagent before sending it again.
+- **Steer** opens a one-line message field in place. Enter sends up to 16,384 characters through OMP's `steer_subagent` and Esc closes it. The subagent receives the message as its user at its next step, so slash commands and prompt templates run in the subagent.
 - **Stop** asks for confirmation in place, then calls OMP's `cancel_subagent`. OMP stops the subagent and its nested subagents; the parent turn continues and receives an aborted task result. Stopping a subagent that already finished reports that and changes nothing.
 
-Rows disappear as their subagents finish. Outcomes and errors appear as Paseo toasts. A request is routed to the subagents of the agent named in it, and only while that agent's OMP runtime is running; the controls never start or resume a runtime. OMP names subagents after their task, so rows show agent types and descriptions after the agent's `outputRedaction` and address each subagent by an opaque handle rather than its OMP ID. Both actions need OMP 18.4.9 or newer.
+Rows disappear as their subagents finish. Outcomes and errors appear as Paseo toasts. A request is routed to the subagents of the agent named in it, and only while that agent's OMP process is running behind the proxy; the controls never start or resume a runtime. If OMP does not answer within 10 seconds the request fails, though the message may still arrive. Both actions need OMP 18.4.9 or newer.
 
 The controls follow Paseo's client trust model. They are plugin RPCs, which the daemon only accepts from clients with its `daemon.manage` permission. That permission is a superset of what the controls can do: a `daemon.manage` client can already install plugin code on the daemon. The agent ID in a request selects the agent rather than limiting who may act on it, because the daemon passes no caller identity to the handler. A client without `daemon.manage` sees the rows but its requests are rejected.
 
@@ -125,30 +101,13 @@ Always-applied and rulebook rules are read from OMP's own rule files: `.omp/rule
 
 ## Credentials and environment
 
-The plugin is deny-by-default. It inherits only its fixed built-in allowlist of core provider authentication variables, exact host-wide names an operator selects in **OMP → Plugin provider**, and additional exact profile names under `providerOptions.inheritEnv`; it does not discover or inherit arbitrary credential-shaped names. Prefer OMP's native credential store or auth broker whenever possible.
+Paseo starts `omp` agents with the daemon's whole environment plus the `env` of the provider entry; the plugin has no say in it. Nothing redacts agent output, so never put credentials in prompts or tool output. Prefer OMP's native credential store or auth broker.
 
-For example:
+The `omp` commands the plugin runs itself for **OMP → Accounts** and model refresh are deny-by-default. They get only a fixed allowlist of core provider authentication variables plus the exact names an operator selects in **OMP → Overview → Inherited environment**; arbitrary credential-shaped names are not inherited. The setting holds at most 256 names, each matching `[A-Za-z_][A-Za-z0-9_]{0,127}`. Only names are stored; values are read from the daemon environment when the command starts, within 64 KiB per value and 1 MiB in total.
 
-```json
-{
-  "provider": "omp-plugin",
-  "providerOptions": {
-    "inheritEnv": ["ACME_PROFILE_ONLY_TOKEN"],
-    "outputRedaction": "configured-values",
-    "env": {
-      "ACME_OMP_REGION": "us-east-1"
-    }
-  }
-}
-```
+An Auth Broker configured with `OMP_AUTH_BROKER_URL` and `OMP_AUTH_BROKER_TOKEN` in the daemon environment therefore works in Accounts without extra settings. To limit the broker to an account pool, add `OMP_AUTH_BROKER_ACCOUNT_POOL_FILE` to the inherited names and set it to an absolute path; Accounts runs OMP from a temporary directory. Inherited and credential-named values are replaced with `<redacted>` in OMP errors, sign-in instructions and prompts, and reset results shown by Accounts; sign-in links are shown unchanged.
 
-Host and profile `inheritEnv` values are combined and deduplicated, with host names first. `inheritEnv` accepts an array of at most 256 names after combining, each matching `[A-Za-z_][A-Za-z0-9_]{0,127}`. Selecting a name is an operator trust decision: its daemon-owned value becomes available to the OMP child and anything OMP launches. The plugin resolves selected values from the Paseo daemon environment immediately before each catalog or session launch. Unselected variables remain absent. Explicit `providerOptions.env` and per-session `env` overlays win over inherited values with the same name.
-
-Profiles, persistence, errors, and catalog cache identity contain only the configured `inheritEnv` names, never resolved values or secret-derived hashes. A selected variable that is present and not shadowed by explicit `env` must contain at least 4 UTF-8 bytes. The existing 64 KiB per-value and 1 MiB total environment bounds still apply; shadowed daemon values are neither validated nor counted.
-
-**OMP → Accounts** runs OMP with the same inherited environment as catalog refresh: the built-in allowlist plus the host-wide names from **OMP → Plugin provider**. Profile `providerOptions.inheritEnv` names do not apply there. An Auth Broker configured with `OMP_AUTH_BROKER_URL` and `OMP_AUTH_BROKER_TOKEN` in the daemon environment therefore works in Accounts without extra settings. To limit the broker to an account pool, add `OMP_AUTH_BROKER_ACCOUNT_POOL_FILE` to the host-wide names and set it to an absolute path; Accounts runs OMP from a temporary directory. Inherited and credential-named values are replaced with `<redacted>` in OMP errors, sign-in instructions and prompts, and reset results shown by Accounts; sign-in links are shown unchanged.
-
-Process-control variables are always rejected case-insensitively, even when explicitly selected. The blocked prefix families are `BUN_INSTALL*`, `DYLD_*`, `GIT_CONFIG*`, `LD_*`, and `NPM_CONFIG_*`. The blocked exact names are:
+Process-control variables are always rejected case-insensitively, even when selected. The blocked prefix families are `BUN_INSTALL*`, `DYLD_*`, `GIT_CONFIG*`, `LD_*`, and `NPM_CONFIG_*`. The blocked exact names are:
 
 ```text
 BASH_ENV, BUN_OPTIONS, CLASSPATH, CLAUDE_BASH_NO_CI, CLAUDE_BASH_NO_LOGIN,
@@ -164,22 +123,4 @@ RUBYLIB, RUBYOPT, SHELL, SYSTEMROOT, USERPROFILE, VISUAL, XDG_CACHE_HOME,
 XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_RUNTIME_DIR, XDG_STATE_HOME, _JAVA_OPTIONS
 ```
 
-Unlike `inheritEnv`, `providerOptions.env` stores its literal values in the provider profile/configuration. Use it only for deliberate non-secret overrides. If configuration contains sensitive values anyway, restrict `<paseo-home>/config.json` to the daemon account (`chmod 600` on POSIX), protect backups, and never attach it to an issue.
-
-The plugin validates and bounds native protocol data, but it does not heuristically detect, redact, or rewrite credentials in OMP, model, or tool content. Never put credentials in prompts or tool output. With `outputRedaction: "configured-values"`, every non-empty value selected through `inheritEnv` is treated as sensitive regardless of its name, alongside the existing explicitly configured credential values. Exact configured literals are replaced on a best-effort basis; generated secrets and encoded, transformed, or independently streamed fragments are not detected. With the default `none`, inherited values are not rewritten in output. Centralized Paseo policy is required for redaction guarantees. Unexpected or internal launch failures use fixed fallback messages rather than serializing the launch configuration, while explicit public validation errors may include caller-supplied configuration names or values.
-
-## Modes and permissions
-
-- `full` is always available.
-- `write` and `ask` appear when Paseo negotiates provider permission support.
-- Typed OMP approval frames become Paseo tool permissions when both sides negotiate `typedToolApprovals: 1`.
-- OMP 18.1.15 uses the bounded generic interaction fallback.
-- Changing approval mode requires a new session. Live model and thinking changes are supported.
-
-## Persistence and images
-
-Non-persisted sessions use `--no-session`. Persistent sessions keep a versioned native handle, replay before becoming ready, and recover with the effective launch configuration.
-
-For text-only models, image inputs are written to a private bounded temporary directory shared with the local OMP child and removed after the turn, session, or failed launch.
-
-Every OMP process launched by the plugin receives provider-owned `OMP_NO_WEBP=1` compatibility mode after caller environment validation, so generated and resized images use PNG or JPEG across Paseo clients without reducing the configured environment limits. Persisted or upstream WebP blocks are still retained: capable clients render them directly, while an unsupported client shows a per-image fallback instead of failing the timeline item.
+A provider entry's `env` stores literal values in the Paseo config. If it holds sensitive values, restrict `<paseo-home>/config.json` to the daemon account (`chmod 600` on POSIX), protect backups, and never attach it to an issue.

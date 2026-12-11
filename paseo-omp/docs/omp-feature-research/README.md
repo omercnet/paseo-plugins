@@ -1,8 +1,8 @@
 # OMP feature research (2026-11)
 
-A sweep of OMP's features, asking for each one: does it help Paseo users, and can this plugin show it for agents on Paseo's **built-in `omp` provider** (not only the plugin's own `omp-plugin` provider, which is planned for deprecation)?
+A sweep of OMP's features, asking for each one: does it help Paseo users, and can this plugin show it for agents on Paseo's **built-in `omp` provider** rather than only on the plugin's own `omp-plugin` provider?
 
-Kept for future reference. The notes describe OMP 18.x and Paseo 0.15.x as of November 2026; check them against current versions before relying on a detail.
+Kept for future reference. The notes describe OMP 18.x and Paseo 0.15.x as of November 2026; check them against current versions before relying on a detail. paseo-omp 6.0 removed the `omp-plugin` provider: where a note cites its files (`server/provider/omp-rpc-protocol.ts`, `timeline-projector.ts`, `config-normalization.ts`), read them at [`paseo-omp-v5.8.4`](https://github.com/omercnet/paseo-plugins/tree/paseo-omp-v5.8.4/paseo-omp/server/provider). Paseo's own `omp` provider ships in `@getpaseo/server` under `dist/server/server/agent/providers/omp/`.
 
 ## Files
 
@@ -24,7 +24,7 @@ Kept for future reference. The notes describe OMP 18.x and Paseo 0.15.x as of No
 | 47 | LSP diagnostics card | #510 |
 | 49 | Generated image card with Download | #513 |
 | 41 | `ast_edit` preview as a read-only diff card | #519 |
-| 45 | Screenshots row for `eval` images | #525 |
+| 45 | Screenshots row for `eval` images (removed in 6.0; Paseo 0.20 shows tool-result images itself) | #525 |
 | 11 | Spending cap fields | #507 |
 | 32 | Clear wording for `secrets.enabled` | #511 |
 | 40 | Optional-tool switches grouped in Configuration | #515 |

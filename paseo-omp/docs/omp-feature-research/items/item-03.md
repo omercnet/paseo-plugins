@@ -11,11 +11,11 @@ Who: anyone who types ahead while an agent works, then changes their mind or wan
 
 ## What users get today
 - Built-in `omp` provider: sends `steer` only. No `remove`, `promote` or `abort_and_restore_queue` in its command list (per BRIEF). Whether Paseo's own composer shows queued messages client-side before sending, with its own cancel, is **unverified** (Paseo source fetch failed: no network).
-- Our plugin: `queue_update` is `ignore`, all three commands are `unsupported` (`paseo-omp/server/provider/omp-rpc-protocol.ts` lines 87, 145, 165-166).
+- Our plugin: no handling. The removed 5.x `omp-plugin` provider ignored `queue_update` and marked all three commands `unsupported` ([`omp-rpc-protocol.ts` at paseo-omp-v5.8.4](https://github.com/omercnet/paseo-plugins/blob/paseo-omp-v5.8.4/paseo-omp/server/provider/omp-rpc-protocol.ts)). Paseo 0.20.3's `omp` provider does not handle `queue_update` either.
 - Once a steer is sent, users cannot see or take it back. Only Stop, which also kills the turn and drops the queued text.
 
 ## Works with the built-in provider?
-**No. Needs a Paseo change.** All four pieces are live session traffic. A plugin cannot send RPC commands into a built-in agent, and the queue is not in the session file until delivered, so `timeline.append` from the file cannot show it either. Our `omp-plugin` provider could do it, but that provider is being deprecated.
+**No. Needs a Paseo change.** All four pieces are live session traffic. A plugin cannot send RPC commands into a built-in agent except through the opt-in launch-wrap proxy behind Subagent controls (see [GAPS](../GAPS.md)), and the queue is not in the session file until delivered, so `timeline.append` from the file cannot show it either. paseo-omp 6.0 removed the `omp-plugin` provider that could have sent them.
 
 ## Value
 **Medium.** Real, recurring pain (a mistyped or stale steer is unrecoverable and can derail a long turn). But the most common fix, "don't send that", is partly met if Paseo already holds messages in its own composer queue (unverified). The OMP-specific gain is precise: retract a steer already handed to OMP without killing the turn, and Esc-restore on Stop so no typed text is lost.

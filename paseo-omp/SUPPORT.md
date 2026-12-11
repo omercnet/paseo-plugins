@@ -2,42 +2,33 @@
 
 ## Ownership
 
-`@omercnet` maintains the `paseo-omp` package, its release artifacts, and the translation between Paseo's provider protocol and OMP's `rpc-ui` protocol. Support is best effort; no response-time or compatibility SLA is promised.
+`@omercnet` maintains the `paseo-omp` package and its release artifacts: the OMP sidebar and panel, composer pills, timeline cards, hooks, and the `omp-<profile>` provider entries it writes. Paseo's bundled `omp` provider, which runs every OMP agent, belongs to Paseo. Support is best effort; no response-time or compatibility SLA is promised.
 
-Report general plugin packaging, installation, UI, provider, replay, tool, terminal, and compatibility failures with the [paseo-omp bug template](https://github.com/omercnet/paseo-plugins/issues/new?template=omp-plugin.yml). Open **OMP → Help**, refresh the bounded diagnostic report, review it, and paste it into the issue. Use the narrower [OMP RPC compatibility template](https://github.com/omercnet/paseo-plugins/issues/new?template=omp-rpc-compatibility.yml) for confirmed native protocol changes.
+Report plugin packaging, installation, UI, configuration and compatibility failures with the [paseo-omp bug template](https://github.com/omercnet/paseo-plugins/issues/new?template=omp-plugin.yml). Open **OMP → Help**, refresh the bounded diagnostic report, review it, and paste it into the issue.
 
 After the failure is isolated:
 
-- report an OMP CLI or `rpc-ui` implementation defect to [Oh My Pi](https://github.com/can1357/oh-my-pi/issues);
-- report a Paseo plugin SDK, loader, or provider-protocol defect to [Paseo](https://github.com/getpaseo/paseo/issues);
-- keep adaptation, packaging, and cross-project compatibility work in this repository.
+- report an OMP CLI defect to [Oh My Pi](https://github.com/can1357/oh-my-pi/issues);
+- report a defect in how Paseo's `omp` provider runs agents, or in the Paseo plugin SDK or loader, to [Paseo](https://github.com/getpaseo/paseo/issues);
+- keep plugin, packaging, and cross-project compatibility work in this repository.
 
-Do not put credentials, private repository paths, session transcripts, or unredacted RPC payloads in an issue. Report vulnerabilities through the [private GitHub Security Advisory form](https://github.com/omercnet/paseo-plugins/security/advisories/new), not a public issue.
+Do not put credentials, private repository paths, or session transcripts in an issue. Report vulnerabilities through the [private GitHub Security Advisory form](https://github.com/omercnet/paseo-plugins/security/advisories/new), not a public issue.
 
 ## Supported versions
 
 - Paseo: `>=0.20.3` on the daemon and `>=0.20.0` in every app loading the client entry. The client uses 0.20 APIs (declarative composer pills with workspace and agent IDs, actions and keybindings); the chat footer needs a 0.20.3 app and is skipped on older ones.
-- OMP: `18.1.15` is the oldest supported release. The required full Docker canary passes with 18.1.15, 18.8.4, and 18.10.1; the hard runtime contract remains `rpc-ui` protocol v2, not the version string alone.
-- Plugin release channel: stable. Every known migration requirement must be stated in the release notes; review them before upgrading.
-- Typed approvals: optional. When both peers negotiate `typedToolApprovals: 1`, the plugin uses typed tool permissions. Otherwise it retains the bounded generic extension-question flow.
+- OMP: `18.1.15` is the oldest supported release. The Docker canary passes with 18.1.15, 18.8.4, and 18.10.1. Subagent controls need 18.4.9 or newer.
+- Plugin release channel: stable. Every known migration requirement is stated in the release notes; review them before upgrading. 6.0 removes the `omp-plugin` provider: see [Upgrading to 6.0](README.md#upgrading-to-60).
 
 ## Known limitations
 
-- `omp` and `omp-plugin` are independent provider identities. Agents, provider settings, and persisted handles do not migrate automatically between them.
-- Do not open the same underlying OMP session concurrently through both providers. Reservation tracking is provider-local and cannot coordinate ownership with Paseo's bundled adapter.
-- OMP 18.1.15 does not advertise typed tool approvals. The plugin uses its bounded generic permission fallback until both peers negotiate `typedToolApprovals: 1`.
-- OMP releases through 18.2.x may omit the originating prompt `requestId` from `agent_end`. A matching ID is authoritative when present, and a mismatch is discarded before changing turn state. For an unkeyed later-turn terminal, the plugin uses a bounded ordered fallback: the accepted prompt must not be known local-only, a fresh native user entry must correlate to it, current-turn assistant activity must follow that entry, OMP must report idle and non-compacting, and no permission, tool, steer, or child-session work may remain. Ambiguous candidates are ignored while OMP is active; once OMP is confirmed idle, unresolved ambiguity fails only the Paseo turn and keeps the OMP process available. This deliberately accepts a residual same-agent risk: a sufficiently delayed unkeyed event with indistinguishable ordered evidence can still be misattributed. It is safer than accepting any idle `agent_end`, while remaining usable with released OMP builds that cannot provide request identity.
-- Timeline correlation rebuilds an invalid watermark from a complete pre-prompt `get_branch_messages` snapshot, not replayed model context or an evicting identity cache. Snapshots are limited to 1,024 entries and 4 MiB; duplicate IDs, surplus exact-text matches, unavailable history, and exceeded bounds leave users uncorrelated rather than claiming an old entry. Repeated accepted prompts within a turn consume matching branch occurrences in order.
-- Configured MCP servers are supported and bridged into OMP. Paseo's own orchestration tools appear under their native names when the daemon's **Enable Paseo tools** / `daemon.mcp.injectIntoAgents` setting is enabled; other MCP servers remain namespaced. Exact Paseo `toolPolicy` preapproval cannot be represented by OMP `set_host_tools` and therefore fails session startup closed. `disallowedTools` applies only to recognized native OMP built-ins; unknown names are rejected and MCP tools are not silently filtered through it.
-- `qwen2.5:0.5b` is provided only for free exploratory inference. It may ignore exact-output instructions and is not a deterministic protocol or tool-use oracle; use the `Deterministic Canary` picker label for assertions.
-- The deterministic mock does not implement OMP's compaction-summary contract, so `/compact` reports `OMP compaction failed` in the canary; compaction remains covered by protocol fixtures.
-- `/handoff` reports `OMP command failed` in the controlled canary even with deterministic role models configured; treat handoff as unavailable there until its native prerequisite is isolated.
+- Agents saved on `omp-plugin` or `omp-plugin-<profile>` are not migrated. Import their OMP sessions again on `omp` or `omp-<profile>`, and edit schedules that name an `omp-plugin` provider by hand.
+- Nothing redacts OMP agent output, and Paseo starts `omp` with the daemon's whole environment. The plugin's **Inherited environment** names apply only to the `omp` commands it runs itself.
+- `disallowedTools` has no effect on `omp` agents in Paseo 0.20.3 ([getpaseo/paseo#8914](https://github.com/getpaseo/paseo/issues/8914)).
+- An `omp-<profile>` entry can be edited to run another store; the plugin restores only its `OMP_PROFILE` and `PI_CODING_AGENT_DIR`.
+- Subagent controls need OMP 18.4.9 or newer, do not work on Windows, and stay off for an agent whose launch another plugin already wraps.
+- **Open in Paseo Browser** works only in the Paseo desktop app; other clients open the authorization link on the current device.
+- The Hub cleanup on close knows only the session an agent last ran, so services started before a rewind or branch keep running.
+- OMP commands that Paseo's `omp` provider does not send (goal mode, queued-message edits, and others) are listed in [GAPS](docs/omp-feature-research/GAPS.md).
 - Composer pills list workspaces with `includeBackground`, which the client throws on for hosts that do not advertise `features.backgroundWorkspaces`; every supported host (Paseo 0.20.3 and later) advertises it.
-- Native Fast mode and a first-class plan mode are not exposed. `/handoff` is implemented but is not reproducible in the controlled canary without its native OMP workflow prerequisites.
-- Terminal-started OMP sessions are discoverable and importable but are not registered automatically through a terminal hook.
-- Paseo clients do not own OMP sessions. Mobile or desktop disconnects remain subject to Paseo's reconnect grace while the daemon-owned provider and OMP child continue independently; reconnecting can reveal an existing turn but does not transfer or sever runtime ownership.
-- OMP tool output reaching RPC stdout is strictly parsed and bounded, but channel purity ultimately depends on OMP keeping non-protocol output off stdout.
-
-The deduplicated comparison with every known OMP report in `getpaseo/paseo` is maintained in [docs/core-provider-issue-audit.md](docs/core-provider-issue-audit.md).
-
-See [TESTING.md](TESTING.md#omp-rpc-compatibility-intake) for the schema-drift intake and regression process.
+- `qwen2.5:0.5b` in the canary's optional `local-model` profile is for exploratory inference only. Use the `Deterministic Canary` model for assertions.

@@ -1,6 +1,6 @@
 # OMP bucket list for paseo-omp
 
-Sources: the `omp://` docs (134 files, swept in 4 clusters) checked against `paseo-omp/server/provider/omp-rpc-protocol.ts` (`OMP_RPC_COMMAND_POLICIES`, event policies) and the shipped README/OVERVIEW. "RPC" means a command is defined in `rpc.md` but marked `unsupported` in the plugin today. `[UNVERIFIED]` means the doc doesn't say whether the feature works over RPC.
+Sources: the `omp://` docs (134 files, swept in 4 clusters) checked against the 5.x `omp-plugin` provider's [`server/provider/omp-rpc-protocol.ts`](https://github.com/omercnet/paseo-plugins/blob/paseo-omp-v5.8.4/paseo-omp/server/provider/omp-rpc-protocol.ts) (`OMP_RPC_COMMAND_POLICIES`, event policies; removed in 6.0) and the README/OVERVIEW shipped then. "RPC" means a command is defined in `rpc.md` but was marked `unsupported` in that provider. `[UNVERIFIED]` means the doc doesn't say whether the feature works over RPC.
 
 ## Tier 1: Quick wins (event already received, or a single RPC command)
 
