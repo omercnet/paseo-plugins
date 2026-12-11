@@ -1,5 +1,16 @@
 # Changelog
 
+## [6.0.0](https://github.com/omercnet/paseo-plugins/compare/queens-v5.0.2...queens-v6.0.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **queens:** require Paseo 0.20 and use the declarative composer pill with shortcuts ([#777](https://github.com/omercnet/paseo-plugins/issues/777))
+
+### Features
+
+* **queens:** require Paseo 0.20 and use the declarative composer pill with shortcuts ([#777](https://github.com/omercnet/paseo-plugins/issues/777)) ([ee8cfb0](https://github.com/omercnet/paseo-plugins/commit/ee8cfb0d9c816d3cb027cc91e33e70cad1349a17))
+
 ## [5.0.2](https://github.com/omercnet/paseo-plugins/compare/queens-v5.0.1...queens-v5.0.2) (2026-12-01)
 
 

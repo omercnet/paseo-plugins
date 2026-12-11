@@ -1,5 +1,25 @@
 # Changelog
 
+## [5.0.0](https://github.com/omercnet/paseo-plugins/compare/shared-browser-v4.3.1...shared-browser-v5.0.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **paseo-omp:** require Paseo 0.20.3 and adopt 0.20 APIs ([#760](https://github.com/omercnet/paseo-plugins/issues/760))
+
+### Features
+
+* **paseo-omp:** require Paseo 0.20.3 and adopt 0.20 APIs ([#760](https://github.com/omercnet/paseo-plugins/issues/760)) ([3b80068](https://github.com/omercnet/paseo-plugins/commit/3b80068d9a5b23ab8b3b15f6d0cd0d98f08e7b79))
+* **shared-browser:** apply the provider, workspace and project lists at every session open ([#728](https://github.com/omercnet/paseo-plugins/issues/728)) ([@keithpk](https://github.com/keithpk)) ([093bc7f](https://github.com/omercnet/paseo-plugins/commit/093bc7fd3160c5125c85681c63315eec7548eeda))
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.19.0-beta.1 ([#733](https://github.com/omercnet/paseo-plugins/issues/733)) ([f5b80f2](https://github.com/omercnet/paseo-plugins/commit/f5b80f220951b49f2429bd51e2fd80d74d91c536))
+* **deps:** support Paseo 0.19.1 ([#742](https://github.com/omercnet/paseo-plugins/issues/742)) ([17bd541](https://github.com/omercnet/paseo-plugins/commit/17bd541d84a9051bad79c81de25372c4011bc3ef))
+* **shared-browser:** match a label only when background is false ([#730](https://github.com/omercnet/paseo-plugins/issues/730)) ([@keithpk](https://github.com/keithpk)) ([92adec0](https://github.com/omercnet/paseo-plugins/commit/92adec094c7ec84c342e045d7770484b5af5e5b1))
+* **shared-browser:** send key codes for agent key presses and explain control lapses ([#753](https://github.com/omercnet/paseo-plugins/issues/753)) ([@mcowger](https://github.com/mcowger)) ([feb6563](https://github.com/omercnet/paseo-plugins/commit/feb6563a82a2c9e55a255c4dd0196bef5e8467ae))
+
 ## [4.3.1](https://github.com/omercnet/paseo-plugins/compare/shared-browser-v4.3.0...shared-browser-v4.3.1) (2026-12-01)
 
 

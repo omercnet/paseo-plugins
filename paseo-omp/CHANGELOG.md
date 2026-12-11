@@ -1,5 +1,28 @@
 # Changelog
 
+## [6.0.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v5.8.4...paseo-omp-v6.0.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **paseo-omp:** the omp-plugin and omp-plugin-<profile> providers are removed. Agents saved under them are not migrated and must be re-imported with `paseo import <session> --provider omp[-<profile>]`, and schedules that name them must be edited by hand. Output redaction, the environment allowlist, disallowedTools and images for text-only models go with them. See the README, "What 6.0 gives up".
+* **paseo-omp:** require Paseo 0.20.3 and adopt 0.20 APIs ([#760](https://github.com/omercnet/paseo-plugins/issues/760))
+
+### Features
+
+* **paseo-omp:** project-scoped MCP listing, toggles and API-key headers ([#738](https://github.com/omercnet/paseo-plugins/issues/738)) ([@woss](https://github.com/woss)) ([a735d69](https://github.com/omercnet/paseo-plugins/commit/a735d69db22241340fc8e25945a0698764ec8872))
+* **paseo-omp:** require Paseo 0.20.3 and adopt 0.20 APIs ([#760](https://github.com/omercnet/paseo-plugins/issues/760)) ([3b80068](https://github.com/omercnet/paseo-plugins/commit/3b80068d9a5b23ab8b3b15f6d0cd0d98f08e7b79))
+* **paseo-omp:** run on native omp and remove the omp-plugin provider ([#788](https://github.com/omercnet/paseo-plugins/issues/788)) ([9d4b38a](https://github.com/omercnet/paseo-plugins/commit/9d4b38a6f538a57f9be2b2f7c823bd8932a36b43))
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.19.0-beta.1 ([#733](https://github.com/omercnet/paseo-plugins/issues/733)) ([f5b80f2](https://github.com/omercnet/paseo-plugins/commit/f5b80f220951b49f2429bd51e2fd80d74d91c536))
+* **deps:** support Paseo 0.19.1 ([#742](https://github.com/omercnet/paseo-plugins/issues/742)) ([17bd541](https://github.com/omercnet/paseo-plugins/commit/17bd541d84a9051bad79c81de25372c4011bc3ef))
+* **paseo-omp:** classify OMP 19.4.11 session events ([#778](https://github.com/omercnet/paseo-plugins/issues/778)) ([c1f17c0](https://github.com/omercnet/paseo-plugins/commit/c1f17c058f403ceba7591c4b6f84f4b51764bd78))
+* **paseo-omp:** run Accounts with the session environment policy ([#737](https://github.com/omercnet/paseo-plugins/issues/737)) ([@de1ete](https://github.com/de1ete)Code) ([8fdeb04](https://github.com/omercnet/paseo-plugins/commit/8fdeb0473900d64cc228dd5e5162254070f126e2))
+* **paseo-omp:** test nested subagents under explicit recursion ([#725](https://github.com/omercnet/paseo-plugins/issues/725)) ([5a945a4](https://github.com/omercnet/paseo-plugins/commit/5a945a48c09dcfea6f151ffb8ac3858aea8bde99))
+
 ## [5.8.4](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v5.8.3...paseo-omp-v5.8.4) (2026-12-01)
 
 

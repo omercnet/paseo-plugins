@@ -6,6 +6,13 @@
 
 * Migrate the plugin to Paseo 0.8 runtime entries and require Paseo ^0.8.0.
 
+## [2.1.0](https://github.com/omercnet/paseo-plugins/compare/paseo-dracula-v2.0.5...paseo-dracula-v2.1.0) (2026-12-11)
+
+
+### Features
+
+* **paseo-dracula:** differentiate muted text and test contrast ([#774](https://github.com/omercnet/paseo-plugins/issues/774)) ([b8e3f52](https://github.com/omercnet/paseo-plugins/commit/b8e3f5280b75cbdd27675ff80bb27b9e6317c70c))
+
 ## [2.0.5](https://github.com/omercnet/paseo-plugins/compare/paseo-dracula-v2.0.4...paseo-dracula-v2.0.5) (2026-12-01)
 
 

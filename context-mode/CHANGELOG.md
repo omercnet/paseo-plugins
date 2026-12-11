@@ -1,5 +1,28 @@
 # Changelog
 
+## [5.0.0](https://github.com/omercnet/paseo-plugins/compare/paseo-context-mode-v4.0.10...paseo-context-mode-v5.0.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **context-mode:** require Paseo 0.20.3 and inject through agent.open.before with a declarative composer pill ([#768](https://github.com/omercnet/paseo-plugins/issues/768))
+
+### Features
+
+* **context-mode:** require Paseo 0.20.3 and inject through agent.open.before with a declarative composer pill ([#768](https://github.com/omercnet/paseo-plugins/issues/768)) ([38b81c3](https://github.com/omercnet/paseo-plugins/commit/38b81c3c5bca469607fa80dfc623dfaef918b090))
+
+
+### Bug Fixes
+
+* **context-mode:** support analytics schema version 8 ([#747](https://github.com/omercnet/paseo-plugins/issues/747)) ([ec1d956](https://github.com/omercnet/paseo-plugins/commit/ec1d9565aa369c36111fc8581de0bc0b047427b9))
+* **context-mode:** support analytics schema version 9 ([#751](https://github.com/omercnet/paseo-plugins/issues/751)) ([f5f837a](https://github.com/omercnet/paseo-plugins/commit/f5f837a55869eb375aecc78a6115a31c92d1dc21))
+* **context-mode:** wait for the Claude version before injecting on open ([#781](https://github.com/omercnet/paseo-plugins/issues/781)) ([4903115](https://github.com/omercnet/paseo-plugins/commit/4903115c7a7c68b7b8ac5b31634948f3187bf725))
+* **deps:** update dependency context-mode to v2.2.5 ([#746](https://github.com/omercnet/paseo-plugins/issues/746)) ([b517da3](https://github.com/omercnet/paseo-plugins/commit/b517da3ecd0f4118b9883e8eea52db312c24c22c))
+* **deps:** update dependency context-mode to v2.2.6 ([#750](https://github.com/omercnet/paseo-plugins/issues/750)) ([3d43a81](https://github.com/omercnet/paseo-plugins/commit/3d43a81ac8b83a571edc2d69c912f405107a09b6))
+* **deps:** update dependency context-mode to v2.2.7 ([#754](https://github.com/omercnet/paseo-plugins/issues/754)) ([e202de3](https://github.com/omercnet/paseo-plugins/commit/e202de3a16c203aff03802a85cac129a09bb18d8))
+* **deps:** update dependency context-mode to v2.2.8 ([#786](https://github.com/omercnet/paseo-plugins/issues/786)) ([888ba70](https://github.com/omercnet/paseo-plugins/commit/888ba70f473a7ced6f7a5eca994c3d93372a5db3))
+* **deps:** update dependency context-mode to v2.2.9 ([#787](https://github.com/omercnet/paseo-plugins/issues/787)) ([5709b50](https://github.com/omercnet/paseo-plugins/commit/5709b50c867323c79a00c6022f9cc33ff3b93316))
+
 ## [4.0.10](https://github.com/omercnet/paseo-plugins/compare/paseo-context-mode-v4.0.9...paseo-context-mode-v4.0.10) (2026-12-01)
 
 

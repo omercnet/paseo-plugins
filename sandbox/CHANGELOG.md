@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/omercnet/paseo-plugins/compare/sandbox-v0.3.5...sandbox-v0.4.0) (2026-12-11)
+
+
+### Features
+
+* **sandbox:** bump runtime pins, add pill, detail screen, logs and limits ([#771](https://github.com/omercnet/paseo-plugins/issues/771)) ([1946339](https://github.com/omercnet/paseo-plugins/commit/1946339a660637e8edb22804dff887152e7ba955))
+
+
+### Bug Fixes
+
+* **sandbox:** require Paseo 0.20.3 and enforce hard, validated resource limits ([#782](https://github.com/omercnet/paseo-plugins/issues/782)) ([b49236d](https://github.com/omercnet/paseo-plugins/commit/b49236d90d232dfe699bbf82d82d729b7e3ab740))
+
 ## [0.3.5](https://github.com/omercnet/paseo-plugins/compare/sandbox-v0.3.4...sandbox-v0.3.5) (2026-12-01)
 
 

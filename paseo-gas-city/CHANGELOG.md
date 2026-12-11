@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.0](https://github.com/omercnet/paseo-plugins/compare/paseo-gas-city-v2.1.6...paseo-gas-city-v3.0.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **paseo-gas-city:** require Paseo 0.20.3 and add keyed rig tabs, a composer pill and a chat footer ([#775](https://github.com/omercnet/paseo-plugins/issues/775))
+
+### Features
+
+* **paseo-gas-city:** require Paseo 0.20.3 and add keyed rig tabs, a composer pill and a chat footer ([#775](https://github.com/omercnet/paseo-plugins/issues/775)) ([56b9a0c](https://github.com/omercnet/paseo-plugins/commit/56b9a0ccc6bb7e56693b1d873604c8b2a767e0b5))
+
 ## [2.1.6](https://github.com/omercnet/paseo-plugins/compare/paseo-gas-city-v2.1.5...paseo-gas-city-v2.1.6) (2026-12-01)
 
 

@@ -10,6 +10,22 @@
 
 * **settings:** stop exposing the non-persistent Remember last bucket option
 
+## [5.0.0](https://github.com/omercnet/paseo-plugins/compare/agent-monitor-v4.4.8...agent-monitor-v5.0.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **agent-monitor:** adopt Paseo 0.20 notifications, panel mode and attention pill ([#766](https://github.com/omercnet/paseo-plugins/issues/766))
+
+### Features
+
+* **agent-monitor:** adopt Paseo 0.20 notifications, panel mode and attention pill ([#766](https://github.com/omercnet/paseo-plugins/issues/766)) ([6226875](https://github.com/omercnet/paseo-plugins/commit/6226875b17a9ad2bd78a22d8e514a0f50ef4b7fa))
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.19.0-beta.1 ([#733](https://github.com/omercnet/paseo-plugins/issues/733)) ([f5b80f2](https://github.com/omercnet/paseo-plugins/commit/f5b80f220951b49f2429bd51e2fd80d74d91c536))
+
 ## [4.4.8](https://github.com/omercnet/paseo-plugins/compare/agent-monitor-v4.4.7...agent-monitor-v4.4.8) (2026-12-01)
 
 

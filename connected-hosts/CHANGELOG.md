@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/omercnet/paseo-plugins/compare/connected-hosts-v0.2.6...connected-hosts-v0.3.0) (2026-12-11)
+
+
+### Features
+
+* **connected-hosts:** add shortcuts, smart paste and host detail screen ([#767](https://github.com/omercnet/paseo-plugins/issues/767)) ([fcd5e67](https://github.com/omercnet/paseo-plugins/commit/fcd5e67c45044537d834f0a1b2f124b9146a6d56))
+* **connected-hosts:** show a host's Paseo version, scopes and connection time ([#736](https://github.com/omercnet/paseo-plugins/issues/736)) ([5dfe4b7](https://github.com/omercnet/paseo-plugins/commit/5dfe4b785e3a724c604af22db742d3d6f90a33c5))
+
+
+### Bug Fixes
+
+* **connected-hosts:** harden smart paste and reseed the host edit form ([#780](https://github.com/omercnet/paseo-plugins/issues/780)) ([175b420](https://github.com/omercnet/paseo-plugins/commit/175b420ca045da9d2db59e29dd3c0c2c563cdfe7))
+
 ## [0.2.6](https://github.com/omercnet/paseo-plugins/compare/connected-hosts-v0.2.5...connected-hosts-v0.2.6) (2026-12-01)
 
 

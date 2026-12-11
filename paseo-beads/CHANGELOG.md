@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.0.0](https://github.com/omercnet/paseo-plugins/compare/paseo-beads-v3.1.5...paseo-beads-v4.0.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **paseo-beads:** require Paseo 0.20 and add a row badge, keyed bead tabs and send-to-agent ([#770](https://github.com/omercnet/paseo-plugins/issues/770))
+
+### Features
+
+* **paseo-beads:** require Paseo 0.20 and add a row badge, keyed bead tabs and send-to-agent ([#770](https://github.com/omercnet/paseo-plugins/issues/770)) ([3304f83](https://github.com/omercnet/paseo-plugins/commit/3304f837ec1c352c4261fe82750b2253db4ee01a))
+
 ## [3.1.5](https://github.com/omercnet/paseo-plugins/compare/paseo-beads-v3.1.4...paseo-beads-v3.1.5) (2026-12-01)
 
 

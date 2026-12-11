@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.0](https://github.com/omercnet/paseo-plugins/compare/top-v2.0.2...top-v3.0.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **top:** add heavy-session notifications, settings and chat footer ([#773](https://github.com/omercnet/paseo-plugins/issues/773))
+
+### Features
+
+* **top:** add heavy-session notifications, settings and chat footer ([#773](https://github.com/omercnet/paseo-plugins/issues/773)) ([0f342ed](https://github.com/omercnet/paseo-plugins/commit/0f342edda36676b06f04a695960cc2ee9842dfe2))
+
 ## [2.0.2](https://github.com/omercnet/paseo-plugins/compare/top-v2.0.1...top-v2.0.2) (2026-12-01)
 
 

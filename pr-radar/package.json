@@ -1,6 +1,6 @@
 {
   "name": "@omercnet/paseo-pr-radar",
-  "version": "3.5.2",
+  "version": "4.0.0",
   "type": "module",
   "description": "A viewer-aware delivery queue for pull requests linked to Paseo workspaces.",
   "license": "MIT",
