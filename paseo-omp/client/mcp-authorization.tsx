@@ -178,7 +178,8 @@ const BrowserRequestSchema = ompMcpAuthorizationTimelineSchema.pick({ url: true 
   request: z.string().min(1).max(64),
 });
 
-// Requests already handed to the browser, so returning to the screen does not open another tab.
+// Requests already handed to the browser, so returning to the screen does not open another tab. A
+// request is recorded only once the browser took it: a failed one is retried when the screen returns.
 const openedRequests = new Set<string>();
 
 /** Opens a card's authorization in a Paseo Browser tab of its workspace, where the app can. */
@@ -192,13 +193,13 @@ export function OmpMcpBrowserScreen({ params, navigation, theme, layout }: Plugi
 
   useEffect(() => {
     if (!request || !openBrowser || openedRequests.has(request.request)) return;
-    openedRequests.add(request.request);
     try {
       openBrowser({
         url: request.url,
         workspaceId: request.workspaceId,
         serverId: request.serverId,
       });
+      openedRequests.add(request.request);
       setOpened(true);
     } catch {
       setError("Could not open a Paseo Browser tab. Open the authorization on this device.");

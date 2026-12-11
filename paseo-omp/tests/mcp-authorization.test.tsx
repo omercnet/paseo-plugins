@@ -142,6 +142,22 @@ test("opens a request in a Paseo Browser tab once, even when the screen comes ba
   expect(container.textContent).toContain("Opened in a Paseo Browser tab");
 });
 
+test("reports a failed handoff and retries it when the screen comes back", async () => {
+  const params = { url: AUTH_URL, workspaceId: "workspace-1", serverId: "host-1", request: "r-4" };
+  await showScreen(params, () => {
+    throw new Error("the desktop shell refused");
+  });
+  expect(container.textContent).toContain("Could not open a Paseo Browser tab");
+  expect(container.textContent).not.toContain("Opened in a Paseo Browser tab");
+
+  await act(() => root.unmount());
+  root = createRoot(container);
+  const opened: unknown[] = [];
+  await showScreen(params, (input) => opened.push(input));
+  expect(opened).toEqual([{ url: AUTH_URL, workspaceId: "workspace-1", serverId: "host-1" }]);
+  expect(container.textContent).toContain("Opened in a Paseo Browser tab");
+});
+
 test("explains that only the desktop app opens Paseo Browser tabs", async () => {
   await showScreen({
     url: AUTH_URL,
