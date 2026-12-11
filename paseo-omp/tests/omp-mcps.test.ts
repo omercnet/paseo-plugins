@@ -868,7 +868,7 @@ describe("resolveCommand's workspace path", () => {
   // resolveCommand only resolves the executable; any real one works, so these tests do not depend
   // on an omp being installed on the host.
   beforeEach(() => {
-    process.env.OMP_COMMAND = process.execPath;
+    vi.stubEnv("OMP_COMMAND", process.execPath);
   });
 
   test("a relative path is refused", async () => {
