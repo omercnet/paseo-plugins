@@ -229,7 +229,7 @@ describe("plugin server bundle", () => {
         ) as { version: string };
         const supportReport = await supportRegistration?.[1]({ force: true });
         expect(supportReport?.report).toContain(`paseo_omp.version: ${packageManifest.version}`);
-        // Registration order: the subagent strip's four hooks, Hub cleanup's two, then the session limit.
+        // Registration order: the subagent strip's four hooks, Hub cleanup's two, then the session limit's two.
         expect(hooks.map(([name]) => name)).toEqual([
           "agent.open.before",
           "agent.turn.before",
@@ -238,8 +238,9 @@ describe("plugin server bundle", () => {
           "agent.turn.after",
           "agent.close.after",
           "agent.open.before",
+          "agent.close.after",
         ]);
-        const hook = hooks.at(-1)?.[1] as (
+        const hook = hooks.at(-2)?.[1] as (
           event: { request: { agentId: string; provider: string; purpose: string } },
           context: unknown,
         ) => Promise<unknown>;

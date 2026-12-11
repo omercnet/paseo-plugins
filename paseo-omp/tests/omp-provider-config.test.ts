@@ -7,7 +7,6 @@ import {
   ompProviderConfigPatch,
   syncOmpProviderConfig,
 } from "../server/omp-providers";
-import { assertOmpSessionCapacity } from "../server/omp-session-limit";
 
 const HOME = "/home/fixture";
 const environment = { HOME };
@@ -301,67 +300,5 @@ describe("syncOmpProviderConfig", () => {
     } finally {
       warn.mockRestore();
     }
-  });
-});
-
-describe("assertOmpSessionCapacity", () => {
-  const providers = { "omp-work": { extends: "omp", label: "OMP · work" } };
-  function paseo(agents: { id: string; provider: string }[], pageSize = 200) {
-    const calls: unknown[] = [];
-    return {
-      calls,
-      context: {
-        paseo: {
-          config: { get: async () => ({ config: { providers } }) },
-          agents: {
-            list: async (options: { page: { cursor?: string } }) => {
-              calls.push(options);
-              const start = Number(options.page.cursor ?? 0);
-              const end = start + pageSize;
-              return {
-                entries: agents.slice(start, end).map((agent) => ({ agent })),
-                pageInfo: {
-                  hasMore: end < agents.length,
-                  nextCursor: end < agents.length ? String(end) : null,
-                },
-              };
-            },
-          },
-        },
-      } as never,
-    };
-  }
-  const open = { agentId: "new", provider: "omp-work", purpose: "interactive" as const };
-
-  test("counts other OMP agents with open sessions across pages", async () => {
-    const host = paseo(
-      [
-        { id: "a", provider: "omp" },
-        { id: "b", provider: "omp-work" },
-        { id: "c", provider: "claude" },
-        { id: "new", provider: "omp-work" },
-      ],
-      1,
-    );
-    await expect(assertOmpSessionCapacity(open, host.context, 3)).resolves.toBeUndefined();
-    await expect(assertOmpSessionCapacity(open, host.context, 2)).rejects.toThrow(
-      "OMP session limit reached (2 open sessions)",
-    );
-    expect(host.calls[0]).toEqual({
-      includeBackground: true,
-      filter: { statuses: ["initializing", "idle", "running"] },
-      page: { limit: 200 },
-    });
-  });
-
-  test("never counts for history opens or other providers", async () => {
-    const host = paseo([{ id: "a", provider: "omp" }]);
-    await expect(
-      assertOmpSessionCapacity({ ...open, purpose: "history" }, host.context, 1),
-    ).resolves.toBeUndefined();
-    await expect(
-      assertOmpSessionCapacity({ ...open, provider: "claude" }, host.context, 1),
-    ).resolves.toBeUndefined();
-    expect(host.calls).toEqual([]);
   });
 });

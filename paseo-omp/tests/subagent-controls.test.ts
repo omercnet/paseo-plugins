@@ -2,6 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
@@ -235,7 +236,7 @@ describe("OMP RPC proxy", () => {
 
 type FakeEvent = { event: { type: "timeline"; item: Record<string, unknown> } };
 
-function fakePaseo() {
+function fakePaseo(ready: () => Promise<void> = () => Promise.resolve()) {
   const appended: Array<{ id: string; data: OmpSubagentStrip }> = [];
   const handlers = new Map<string, (event: FakeEvent) => void>();
   const unsubscribed: string[] = [];
@@ -246,7 +247,7 @@ function fakePaseo() {
           subscribe(handler: (event: FakeEvent) => void) {
             handlers.set(agentId, handler);
             const unsubscribe = () => unsubscribed.push(agentId);
-            return Object.assign(unsubscribe, { ready: Promise.resolve() });
+            return Object.assign(unsubscribe, { ready: ready() });
           },
           async append(item: { id: string; data: OmpSubagentStrip }) {
             appended.push({ id: item.id, data: item.data });
@@ -345,6 +346,62 @@ describe("OMP subagent strips", () => {
     strips.finish("agent-1");
     await vi.waitFor(() => expect(appended).toHaveLength(3));
     expect(appended[2]?.data.subagents).toEqual([]);
+  });
+
+  test("a roster answer that a newer request overtook never lands", async () => {
+    const { paseo, appended, taskCall } = fakePaseo();
+    const replies: Array<PromiseWithResolvers<unknown>> = [];
+    const request = vi.fn(() => {
+      const reply = Promise.withResolvers<unknown>();
+      replies.push(reply);
+      return reply.promise;
+    });
+    const strips = new OmpSubagentStrips(
+      () => paseo,
+      { controls: () => "attached", request },
+      () => 3_000,
+    );
+    const roster = (id: string) => ({
+      subagents: [{ id, agent: "explore", status: "running", parentToolCallId: "call-1" }],
+    });
+    await strips.observe("agent-1");
+    taskCall("agent-1", "call-1", "running");
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    strips.rosterChanged("agent-1");
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    replies[1]?.resolve(roster("newer"));
+    await vi.waitFor(() =>
+      expect(appended.at(-1)?.data.subagents.map((entry) => entry.id)).toEqual(["newer"]),
+    );
+    const published = appended.length;
+
+    replies[0]?.resolve(roster("older"));
+    await setImmediate();
+    await setImmediate();
+
+    expect(appended).toHaveLength(published);
+  });
+
+  test("a subscription that fails after its turn ended leaves the next turn's watch alone", async () => {
+    const first = Promise.withResolvers<void>();
+    const readies = [first.promise, Promise.resolve()];
+    const { paseo, appended, unsubscribed, taskCall } = fakePaseo(
+      () => readies.shift() ?? Promise.resolve(),
+    );
+    const strips = new OmpSubagentStrips(
+      () => paseo,
+      { controls: () => "off", request: () => undefined },
+      () => 4_000,
+    );
+    const stale = strips.observe("agent-1");
+    strips.finish("agent-1");
+    await strips.observe("agent-1");
+    first.reject(new Error("subscription closed"));
+    await stale;
+
+    expect(unsubscribed).toEqual(["agent-1"]);
+    taskCall("agent-1", "call-1", "running");
+    await vi.waitFor(() => expect(appended).toHaveLength(1));
   });
 });
 

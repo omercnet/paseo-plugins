@@ -53,7 +53,8 @@ const stopOwnedServices: OwnedHubServiceStopper = async (cwd, owners) => {
  * agent's persistence handle names the OMP session, which OMP records as each service's owner. A
  * deleted agent can no longer be read by then, so each OMP turn remembers its session id. Only the
  * last session id is known, so services an earlier id started before a rewind or branch are left
- * running.
+ * running. Turn callbacks overlap, so only the agent's latest one that no close followed records
+ * its id.
  */
 export function registerOmpHubCleanup(
   server: Pick<PluginServerContext, "addHook">,
@@ -61,25 +62,37 @@ export function registerOmpHubCleanup(
   stop: OwnedHubServiceStopper = stopOwnedServices,
 ): () => void {
   const sessions = new Map<string, string>();
+  /** Each agent's latest turn callback still reading its session; a newer turn or a close drops it. */
+  const latestTurns = new Map<string, symbol>();
   const removeTurn = server.addHook("agent.turn.after", async ({ agent }, { paseo }) => {
-    if (!(await isOmpProviderId(paseo, agent.provider))) return;
-    const refreshed = await paseo.agents
-      .ref(agent.id)
-      .refresh()
-      .catch(() => null);
-    const sessionId = refreshed?.agent.persistence?.sessionId;
-    if (sessionId) sessions.set(agent.id, sessionId);
+    const turn = Symbol(agent.id);
+    latestTurns.set(agent.id, turn);
+    try {
+      if (!(await isOmpProviderId(paseo, agent.provider))) return;
+      const refreshed = await paseo.agents
+        .ref(agent.id)
+        .refresh()
+        .catch(() => null);
+      const sessionId = refreshed?.agent.persistence?.sessionId;
+      if (sessionId && latestTurns.get(agent.id) === turn) sessions.set(agent.id, sessionId);
+    } finally {
+      if (latestTurns.get(agent.id) === turn) latestTurns.delete(agent.id);
+    }
   });
   const removeClose = server.addHook("agent.close.after", async ({ agent }, { paseo }) => {
     const remembered = sessions.get(agent.id);
     sessions.delete(agent.id);
+    latestTurns.delete(agent.id);
     try {
       const { providers } = await resolveListOmpProviders(paseo);
       const provider = providers.find((entry) => entry.id === agent.provider);
       if (!provider) return;
       const refreshed = await paseo.agents.ref(agent.id).refresh();
       const sessionId = refreshed?.agent.persistence?.sessionId ?? remembered;
-      if (!sessionId) return;
+      if (!sessionId) {
+        report({ category: "session-close", stage: "hub-cleanup-no-session" });
+        return;
+      }
       const owners = new Map([[sessionId, Number.POSITIVE_INFINITY]]);
       const result = await withOmpStore(provider.store, () => stop(agent.cwd, owners));
       if (result.complete && result.failed.length === 0) return;

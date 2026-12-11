@@ -199,7 +199,7 @@ describe("OMP support report", () => {
 
 describe("operational failure aggregation", () => {
   test("counts each fixed failure class with timestamp-only cells", () => {
-    const times = [new Date("2026-09-19T12:00:00.000Z"), new Date("2026-09-19T12:01:00.000Z")];
+    const times = [0, 1, 2, 3].map((minute) => new Date(Date.UTC(2026, 8, 19, 12, minute)));
     const collector = new OmpOperationalFailureCollector(() => times.shift() ?? new Date(0));
     for (const failure of OMP_OPERATIONAL_FAILURES) {
       collector.report(failure);
@@ -214,6 +214,13 @@ describe("operational failure aggregation", () => {
         firstAt: "2026-09-19T12:00:00.000Z",
         lastAt: "2026-09-19T12:01:00.000Z",
       },
+      {
+        category: "session-close",
+        stage: "hub-cleanup-no-session",
+        occurrenceCount: 2,
+        firstAt: "2026-09-19T12:02:00.000Z",
+        lastAt: "2026-09-19T12:03:00.000Z",
+      },
     ]);
   });
 
@@ -221,9 +228,7 @@ describe("operational failure aggregation", () => {
     const collector = new OmpOperationalFailureCollector(() => new Date(0));
     collector.report({ category: "unsafe", stage: "payload" } as never);
 
-    expect(collector.snapshot()).toEqual([
-      expect.objectContaining({ category: "session-close", occurrenceCount: 0 }),
-    ]);
+    expect(collector.snapshot().map((entry) => entry.occurrenceCount)).toEqual([0, 0]);
     expect(
       new OmpOperationalFailureCollector().snapshot().every((entry) => entry.occurrenceCount === 0),
     ).toBe(true);
