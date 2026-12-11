@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.0.0](https://github.com/omercnet/paseo-plugins/compare/tell-agent-v2.0.5...tell-agent-v3.0.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **tell-agent:** require Paseo 0.20.3 and use the declarative pill, a chat preview and a keyed panel ([#772](https://github.com/omercnet/paseo-plugins/issues/772))
+
+### Features
+
+* **tell-agent:** require Paseo 0.20.3 and use the declarative pill, a chat preview and a keyed panel ([#772](https://github.com/omercnet/paseo-plugins/issues/772)) ([ab9d145](https://github.com/omercnet/paseo-plugins/commit/ab9d14582716abe623d77aa8b3be9b736c66b4bd))
+
+
+### Bug Fixes
+
+* **tell-agent:** require Paseo 0.20.3 and let --interrupt pass the loop guard ([#784](https://github.com/omercnet/paseo-plugins/issues/784)) ([c5cddd1](https://github.com/omercnet/paseo-plugins/commit/c5cddd1f8b00a8a79dec4304d0e5d5aab7509a93))
+
 ## [2.0.5](https://github.com/omercnet/paseo-plugins/compare/tell-agent-v2.0.4...tell-agent-v2.0.5) (2026-12-01)
 
 

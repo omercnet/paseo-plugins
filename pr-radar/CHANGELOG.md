@@ -6,6 +6,24 @@
 
 * Migrate PR Radar to Paseo 0.8 runtime entries.
 
+## [4.0.0](https://github.com/omercnet/paseo-plugins/compare/pr-radar-v3.5.2...pr-radar-v4.0.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **pr-radar:** require Paseo 0.20.3 and add a row badge, notifications, a chat footer and GH_HOST support ([#776](https://github.com/omercnet/paseo-plugins/issues/776))
+
+### Features
+
+* **pr-radar:** require Paseo 0.20.3 and add a row badge, notifications, a chat footer and GH_HOST support ([#776](https://github.com/omercnet/paseo-plugins/issues/776)) ([2fdcd40](https://github.com/omercnet/paseo-plugins/commit/2fdcd40b4f391878fbfd2aa21179aa79e4a0f40d))
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.19.0-beta.1 ([#733](https://github.com/omercnet/paseo-plugins/issues/733)) ([f5b80f2](https://github.com/omercnet/paseo-plugins/commit/f5b80f220951b49f2429bd51e2fd80d74d91c536))
+* **pr-radar:** launch Enterprise PRs from their own host and make needs-you notifications opt-in ([#785](https://github.com/omercnet/paseo-plugins/issues/785)) ([4202eb8](https://github.com/omercnet/paseo-plugins/commit/4202eb85f897a39325cb0a95b4041fad3382e380))
+* **pr-radar:** support Windows daemon hosts ([#726](https://github.com/omercnet/paseo-plugins/issues/726)) ([@jamesc-bayze](https://github.com/jamesc-bayze)) ([c5b9292](https://github.com/omercnet/paseo-plugins/commit/c5b92922b9f6064a36bfadc45fbd32571ee1f402))
+
 ## [3.5.2](https://github.com/omercnet/paseo-plugins/compare/pr-radar-v3.5.1...pr-radar-v3.5.2) (2026-12-01)
 
 

@@ -10,6 +10,23 @@
 - add an explicit pending-permission modal with Allow and Deny actions
 - pin Paseo plugin packages to `0.8.0-beta.1`
 
+## [5.0.0](https://github.com/omercnet/paseo-plugins/compare/agent-crew-v4.1.7...agent-crew-v5.0.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **agent-crew:** adopt Paseo 0.20 chat footer, notifications, shortcuts and split view ([#765](https://github.com/omercnet/paseo-plugins/issues/765))
+
+### Features
+
+* **agent-crew:** adopt Paseo 0.20 chat footer, notifications, shortcuts and split view ([#765](https://github.com/omercnet/paseo-plugins/issues/765)) ([7914a42](https://github.com/omercnet/paseo-plugins/commit/7914a424c80b4bc4114528ce105335a126f8853a))
+
+
+### Bug Fixes
+
+* **agent-crew:** show request details on Allow, archive only listed agents, never block permission prompts on notifications ([#783](https://github.com/omercnet/paseo-plugins/issues/783)) ([8d47d6a](https://github.com/omercnet/paseo-plugins/commit/8d47d6a5620db099d9c51cf99aaf0151a8f5eea2))
+* **deps:** support Paseo 0.19.0-beta.1 ([#733](https://github.com/omercnet/paseo-plugins/issues/733)) ([f5b80f2](https://github.com/omercnet/paseo-plugins/commit/f5b80f220951b49f2429bd51e2fd80d74d91c536))
+
 ## [4.1.7](https://github.com/omercnet/paseo-plugins/compare/agent-crew-v4.1.6...agent-crew-v4.1.7) (2026-12-01)
 
 
