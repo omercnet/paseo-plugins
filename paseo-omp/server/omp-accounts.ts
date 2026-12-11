@@ -26,7 +26,7 @@ import { buildOmpEnvironment } from "./omp-environment";
 import { resolveOmpExecutable } from "./omp-settings";
 import { currentOmpEnvironment, ompAgentDir } from "./paths";
 import { buildStatefulCommandEnv, defaultSpawn, runBounded } from "./provider-diagnostics";
-import { configuredOutputRedactionValues, OmpPublicError } from "./security";
+import { credentialValues, OmpPublicError } from "./security";
 
 /** Polls read OMP again at most this often; an explicit refresh reads it now. */
 const SNAPSHOT_TTL_MS = 5 * 60_000;
@@ -294,7 +294,7 @@ export async function resolveAccountsCommand(
   for (const [name, value] of Object.entries(env)) {
     if (value !== undefined) defined[name] = value;
   }
-  const credentials = configuredOutputRedactionValues("configured-values", defined);
+  const credentials = credentialValues(defined);
   // Longest first, so a value that contains another is replaced whole.
   const redactionValues = [...new Set([...inheritedRedactionValues, ...credentials])].sort(
     (a, b) => b.length - a.length,

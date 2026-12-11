@@ -43,7 +43,6 @@ import { resolveReadOmpToolConfig, resolveWriteOmpToolConfig } from "./server/om
 import { resolveGetOmpUpdateStatus, resolveInstallOmpUpdate } from "./server/omp-update";
 import { OmpOperationalFailureCollector } from "./server/operational-failure-diagnostics";
 import { withOmpStore } from "./server/paths";
-import { OmpProtocolViolationCollector } from "./server/protocol-violation-diagnostics";
 import { resolveGetOmpProviderHealth } from "./server/provider-diagnostics";
 import { resolveListOmpQuotas } from "./server/quota";
 import { ompRuleNoticeRow } from "./server/rule-notices";
@@ -119,8 +118,6 @@ export default function contribute(server: PluginServerContext) {
     if (current.status === "ready") return current.values.inheritEnv;
     throw new OmpPublicError("OMP host launch settings are unavailable");
   };
-
-  const protocolViolations = new OmpProtocolViolationCollector();
   const operationalFailures = new OmpOperationalFailureCollector();
   const accounts = new OmpAccounts(resolveHostInheritEnv);
   const removeAccountsListener = launchSettings.subscribe(() => accounts.forgetSnapshots());
@@ -251,7 +248,7 @@ export default function contribute(server: PluginServerContext) {
   );
   server.handle(
     getOmpSupportReport,
-    scoped((input) => resolveGetOmpSupportReport(input, protocolViolations, operationalFailures)),
+    scoped((input) => resolveGetOmpSupportReport(input, operationalFailures)),
   );
   const removeSubagents = registerOmpSubagents(server);
   const removeTurnRows = registerOmpTurnRows(server, [ompRuleNoticeRow]);

@@ -2,10 +2,6 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-  negotiateProviderCapabilities,
-  requireProviderCapabilities,
-} from "@getpaseo/plugin/server/provider";
 import { build } from "esbuild";
 import { describe, expect, test } from "vitest";
 import { synchronizeBuildVersion } from "../scripts/sync-build-version.mjs";
@@ -15,8 +11,6 @@ const nodeRequire = createRequire(join(pluginRoot, "index.server.ts"));
 const sdkStub = {
   defineRpc: (definition: unknown) => definition,
   defineSettings: (definition: unknown) => definition,
-  negotiateProviderCapabilities,
-  requireProviderCapabilities,
 };
 
 function runtimeRequire(name: string): unknown {
@@ -35,14 +29,7 @@ async function compileServerBundle(entryPath: string) {
     bundle: true,
     format: "cjs",
     platform: "node",
-    external: [
-      "@getpaseo/plugin",
-      "@getpaseo/plugin/server",
-      "@getpaseo/client",
-      "@modelcontextprotocol/sdk/*",
-      "yaml",
-      "zod",
-    ],
+    external: ["@getpaseo/plugin", "@getpaseo/plugin/server", "@getpaseo/client", "yaml", "zod"],
     logLevel: "silent",
     treeShaking: true,
     write: false,
@@ -87,19 +74,15 @@ describe("plugin server bundle", () => {
     const manifest = JSON.parse(await readFile(join(pluginRoot, "paseo-plugin.json"), "utf8"));
     expect(manifest).toEqual({
       id: "paseo-omp",
-      description:
-        "Paseo integration for OMP, including its direct provider and workspace tooling.",
+      description: "Paseo integration for OMP agents and workspace tooling.",
       icon: "icon.png",
       requirements: { paseo: ">=0.20.3", app: ">=0.20.0" },
       build: [["node", "scripts/prepare-dependencies.mjs"]],
     });
     const packageManifest = JSON.parse(await readFile(join(pluginRoot, "package.json"), "utf8"));
     expect(packageManifest.description).toBe(
-      "Paseo integration for OMP, including its direct provider and workspace tooling.",
+      "Paseo integration for OMP agents and workspace tooling.",
     );
-    expect(
-      await readFile(join(pluginRoot, "server", "provider", "omp-rpc.ts"), "utf8"),
-    ).not.toContain("@oh-my-pi/");
     expect(packageManifest.files).not.toContain("tests");
     expect(packageManifest.files).toContain("icon.png");
     expect(await readFile(join(pluginRoot, "README.md"), "utf8")).toContain("Paseo `>=0.20.3`");

@@ -1,27 +1,9 @@
+/** Failures that surface in the support report instead of as errors. Only Hub cleanup reports one. */
 export const OMP_OPERATIONAL_FAILURES = [
-  { category: "session-open", stage: "startup" },
-  { category: "session-open", stage: "catalog" },
-  { category: "session-open", stage: "optional-mcp" },
-  { category: "replay-recovery", stage: "persisted-replay" },
-  { category: "replay-recovery", stage: "runtime-recovery" },
-  { category: "replay-recovery", stage: "rewind" },
-  { category: "tool-projector", stage: "host-tool-unknown" },
-  { category: "tool-projector", stage: "host-tool-capacity" },
-  { category: "tool-projector", stage: "host-tool-normalization" },
-  { category: "tool-projector", stage: "host-tool-call" },
-  { category: "tool-projector", stage: "host-tool-timeout" },
-  { category: "tool-projector", stage: "host-tool-delivery" },
-  { category: "tool-projector", stage: "timeline-projector" },
-  { category: "tool-projector", stage: "subsession-projector" },
-  { category: "terminal-outcome", stage: "failed" },
-  { category: "terminal-outcome", stage: "unresolved" },
   { category: "session-close", stage: "hub-cleanup" },
-  { category: "session-close", stage: "hub-cleanup-unsupported-launcher" },
 ] as const;
 
 export type OmpOperationalFailure = (typeof OMP_OPERATIONAL_FAILURES)[number];
-export type OmpOperationalFailureCategory = OmpOperationalFailure["category"];
-export type OmpOperationalFailureStage = OmpOperationalFailure["stage"];
 export type OmpOperationalFailureReporter = (failure: OmpOperationalFailure) => void;
 
 export type OmpOperationalFailureSummary = OmpOperationalFailure & {

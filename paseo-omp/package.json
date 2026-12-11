@@ -2,7 +2,7 @@
   "name": "@omercnet/paseo-omp",
   "version": "5.8.4",
   "type": "module",
-  "description": "Paseo integration for OMP, including its direct provider and workspace tooling.",
+  "description": "Paseo integration for OMP agents and workspace tooling.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -47,15 +47,11 @@
     "check:write": "biome check --write .",
     "test": "vitest run",
     "test:coverage": "PASEO_OMP_COVERAGE=1 vitest run --coverage",
-    "test:integration:docker": "node --import tsx scripts/test-docker-host-tools.ts",
-    "test:integration:wsl": "node --import tsx scripts/test-wsl-host-tools.ts",
     "test:integration:canary": "node --import tsx scripts/test-canary.ts",
     "test:integration:install": "node --import tsx scripts/test-package-install.ts",
     "typecheck": "tsc --noEmit -p tsconfig.client.json && tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.tests.json"
   },
   "dependencies": {
-    "@getpaseo/protocol": "catalog:",
-    "@modelcontextprotocol/sdk": "catalog:",
     "yaml": "^2.9.0"
   },
   "devDependencies": {
@@ -63,9 +59,9 @@
     "@getpaseo/cli": "catalog:",
     "@getpaseo/client": "catalog:",
     "@getpaseo/plugin": "catalog:",
+    "@getpaseo/protocol": "catalog:",
     "@getpaseo/server": "catalog:",
-    "@oh-my-pi/pi-agent-core": "19.4.8",
-    "@oh-my-pi/pi-coding-agent": "19.4.8",
+    "@modelcontextprotocol/sdk": "catalog:",
     "@tanstack/react-query": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
