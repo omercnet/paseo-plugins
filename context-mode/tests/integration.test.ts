@@ -68,11 +68,14 @@ describe("provider-aware Context Mode activation", () => {
     expect(result.mcpServers).toEqual({ "context-mode": server(platform) });
   });
 
-  test.each(["cursor", "pi", "omp", "acp"])("leaves %s unchanged", async (provider) => {
-    const request = open(provider);
+  test.each(["cursor", "pi", "omp", "omp-plugin", "omp-plugin-team", "acp"])(
+    "leaves %s unchanged",
+    async (provider) => {
+      const request = open(provider);
 
-    expect(await injectContextModeOnOpen(request, settings, launch, noNative)).toBe(request);
-  });
+      expect(await injectContextModeOnOpen(request, settings, launch, noNative)).toBe(request);
+    },
+  );
 
   test("keeps the request env and adds the launch env to the server", async () => {
     const request = open("codex", { env: { KEEP: "yes" } });
@@ -357,6 +360,7 @@ describe("integration audit", () => {
       ["cursor", null, "disabled"],
       ["pi", null, "disabled"],
       ["omp", null, "disabled"],
+      ["omp-plugin", null, "disabled"],
     ]);
   });
 
@@ -403,6 +407,9 @@ describe("integration audit", () => {
     expect(omp.providers.find(({ provider }) => provider === "omp")).toMatchObject({
       activation: "native",
     });
+    expect(omp.providers.find(({ provider }) => provider === "omp-plugin")).toMatchObject({
+      activation: "native",
+    });
     expect(omp.providers.find(({ provider }) => provider === "pi")).toMatchObject({
       activation: "disabled",
     });
@@ -423,18 +430,22 @@ describe("integration audit", () => {
           home,
           env: { PI_CONFIG_DIR: ".omp-work" },
         });
-        return audit.providers.find(({ provider }) => provider === "omp");
+        return ["omp", "omp-plugin"].map((id) =>
+          audit.providers.find(({ provider }) => provider === id),
+        );
       };
 
       await lock(true);
-      const enabled = await omp();
-      expect(enabled).toMatchObject({ platform: null, activation: "native" });
-      expect(enabled?.detail).toContain("appear in Savings");
+      for (const row of await omp()) {
+        expect(row).toMatchObject({ platform: null, activation: "native" });
+        expect(row?.detail).toContain("appear in Savings");
+      }
       // `omp plugin disable` keeps the entry with enabled false.
       await lock(false);
-      const disabled = await omp();
-      expect(disabled).toMatchObject({ platform: null, activation: "disabled" });
-      expect(disabled?.detail).toContain("`omp plugin install context-mode`");
+      for (const row of await omp()) {
+        expect(row).toMatchObject({ platform: null, activation: "disabled" });
+        expect(row?.detail).toContain("`omp plugin install context-mode`");
+      }
     } finally {
       await rm(home, { recursive: true, force: true });
     }
@@ -470,7 +481,7 @@ describe("integration audit", () => {
   });
 
   test("never injects into Pi or OMP agents, even with their own install present", async () => {
-    for (const provider of ["pi", "omp"]) {
+    for (const provider of ["pi", "omp", "omp-plugin"]) {
       const request = open(provider);
       expect(
         await injectContextModeOnOpen(request, settings, launch, {

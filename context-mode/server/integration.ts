@@ -24,6 +24,7 @@ const AUDITED_PROVIDERS = [
   "cursor",
   "pi",
   "omp",
+  "omp-plugin",
 ];
 
 type McpServer = {
@@ -193,8 +194,10 @@ export function resolveProvider(
   providers: ProviderOverrides,
 ): { base: string; platform: ContextModePlatform | null; env: Record<string, string> } {
   const own = Object.hasOwn(providers, id) ? providers[id] : undefined;
-  const base = own?.extends ?? id;
-  const inherited = base !== id && Object.hasOwn(providers, base) ? providers[base] : undefined;
+  const parent = own?.extends ?? id;
+  const inherited =
+    parent !== id && Object.hasOwn(providers, parent) ? providers[parent] : undefined;
+  const base = parent.startsWith("omp-plugin-") ? "omp-plugin" : parent;
   const supported = ContextModeProviderSchema.safeParse(base);
   const platform = supported.success ? contextModePlatformFor(supported.data) : null;
   return { base, platform, env: { ...inherited?.env, ...own?.env } };
@@ -402,6 +405,7 @@ const HOST_ONLY: Readonly<Record<string, HostOnlyPolicy>> = {
       "Context Mode 2 runs inside Pi only as an extension, so Paseo cannot inject it. Install it in Pi with `pi install npm:context-mode`.",
   },
   omp: OMP_POLICY,
+  "omp-plugin": OMP_POLICY,
 };
 
 const UNSUPPORTED_DETAIL: Readonly<Record<string, string>> = {
