@@ -26,38 +26,58 @@ function providerEntry(raw: unknown): ProviderEntry {
   return entry.success ? entry.data : {};
 }
 
-/** The store a launch selects. As in OMP, `--profile` beats the env, and a profile beats a directory. */
-function launchStore({ env = {}, command = [] }: ProviderEntry): OmpStore | undefined {
-  const flag = command.findIndex((arg) => arg === "--profile" || arg.startsWith("--profile="));
-  const profile =
-    flag < 0
-      ? (env.OMP_PROFILE ?? env.PI_PROFILE)
-      : command[flag] === "--profile"
-        ? command[flag + 1]
-        : command[flag].slice("--profile=".length);
-  if (profile !== undefined) return isOmpProfileName(profile) ? { profile } : undefined;
-  const agentDir = env.PI_CODING_AGENT_DIR;
-  return agentDir && isAbsolute(agentDir) ? { agentDir } : undefined;
+/** OMP's config root, `~/.omp` unless `PI_CONFIG_DIR` names another directory under home. */
+function ompConfigRoot(environment: NodeJS.ProcessEnv): string {
+  const home = environment.HOME ?? environment.USERPROFILE ?? homedir();
+  return join(home, environment.PI_CONFIG_DIR || ".omp");
+}
+
+/**
+ * The store OMP opens for a launch, as OMP 18 resolves it: the last `--profile` before a bare
+ * `--`, else `OMP_PROFILE ?? PI_PROFILE`. An empty or `default` profile means none, and then
+ * `PI_CODING_AGENT_DIR` or `~/.omp/agent`. Undefined when the launch fails (a bad profile) or the
+ * directory is relative, which OMP resolves against each agent's cwd.
+ */
+function launchStore(env: NodeJS.ProcessEnv, args: readonly string[]): OmpStore | undefined {
+  let flag: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "--") break;
+    if (arg === "--profile") flag = args[++index] ?? "";
+    else if (arg.startsWith("--profile=")) flag = arg.slice("--profile=".length);
+    else continue;
+    if (flag === "" || flag.startsWith("-")) return undefined;
+  }
+  const profile = flag ?? (env.OMP_PROFILE ?? env.PI_PROFILE)?.trim();
+  if (profile && profile !== "default") return isOmpProfileName(profile) ? { profile } : undefined;
+  const agentDir = env.PI_CODING_AGENT_DIR || join(ompConfigRoot(env), "agent");
+  return isAbsolute(agentDir) ? { agentDir } : undefined;
 }
 
 /**
  * Paseo's `omp` and every configured provider extending it, each with the OMP store it launches.
- * A derived provider runs with `omp`'s env under its own, and its own command if it has one.
+ * Paseo starts OMP with the daemon env under `omp`'s env under the derived provider's, and the
+ * derived provider's command, else `omp`'s. The plugin process is forked from the daemon without
+ * an env of its own, so `environment` is the daemon env. A provider that lands in the store the
+ * daemon env alone selects has no store: the plugin's own reads already resolve that one.
  */
 export function ompProvidersFromConfig(
   providers: Readonly<Record<string, unknown>>,
+  environment: NodeJS.ProcessEnv = process.env,
 ): OmpProvider[] {
   const base = providerEntry(providers.omp);
   const derived = Object.keys(providers).filter(
     (id) => id !== "omp" && providerEntry(providers[id]).extends === "omp",
   );
+  const daemonStore = launchStore(environment, []);
   return ["omp", ...derived].map((id) => {
     const entry = id === "omp" ? base : providerEntry(providers[id]);
-    const store = launchStore({
-      env: { ...base.env, ...entry.env },
-      command: entry.command ?? base.command,
-    });
-    return store ? { id, store } : { id };
+    const command = entry.command ?? base.command;
+    const store = launchStore(
+      { ...environment, ...base.env, ...entry.env },
+      command?.[0] ? command.slice(1) : [],
+    );
+    return store && !isDeepStrictEqual(store, daemonStore) ? { id, store } : { id };
   });
 }
 
