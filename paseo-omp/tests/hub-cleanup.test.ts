@@ -691,6 +691,10 @@ function closeHarness(options: {
     delete: () => {
       persistence = null;
     },
+    /** Every refresh from now on rejects, as when the daemon cannot read the agent. */
+    failReads: () => {
+      persistence = new Error("unreadable");
+    },
     setSession: (sessionId: string) => {
       persistence = { sessionId };
     },
@@ -878,6 +882,22 @@ describe("closing an OMP agent", () => {
 
     expect(stops).toEqual([]);
     expect(harness.failures).toEqual([{ category: "session-close", stage: "hub-cleanup" }]);
+  });
+
+  test("stops a closed agent's services under its last turn's session when it cannot be read", async () => {
+    const { stops, stop } = recordingStopper();
+    const harness = closeHarness({
+      providers: OMP_PROVIDERS,
+      persistence: { sessionId: OWNER },
+      stop,
+    });
+
+    await harness.turn("omp");
+    harness.failReads();
+    await harness.close("omp");
+
+    expect(stops).toEqual([{ cwd: "/repo", owners: [[OWNER, Number.POSITIVE_INFINITY]] }]);
+    expect(harness.failures).toEqual([]);
   });
 
   test.skipIf(process.platform === "win32")(

@@ -87,10 +87,18 @@ export function registerOmpHubCleanup(
       const { providers } = await resolveListOmpProviders(paseo);
       const provider = providers.find((entry) => entry.id === agent.provider);
       if (!provider) return;
-      const refreshed = await paseo.agents.ref(agent.id).refresh();
+      // A rejected read is not a missing agent: fall back to the session of its last turn.
+      const refreshed = await paseo.agents
+        .ref(agent.id)
+        .refresh()
+        .catch(() => undefined);
       const sessionId = refreshed?.agent.persistence?.sessionId ?? remembered;
       if (!sessionId) {
-        report({ category: "session-close", stage: "hub-cleanup-no-session" });
+        // An unreadable agent is a failed cleanup; a readable one that named no session had none.
+        report({
+          category: "session-close",
+          stage: refreshed === undefined ? "hub-cleanup" : "hub-cleanup-no-session",
+        });
         return;
       }
       const owners = new Map([[sessionId, Number.POSITIVE_INFINITY]]);
