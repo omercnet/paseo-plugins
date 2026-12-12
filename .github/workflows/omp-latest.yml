@@ -38,10 +38,14 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Resolve latest OMP release
         id: omp
+        env:
+          # Unauthenticated API calls share the runner IP's 60/hour limit and fail with 403.
+          GH_TOKEN: ${{ github.token }}
         run: |
           release="$RUNNER_TEMP/omp-release.json"
           curl --fail --location --retry 3 --max-time 300 \
             -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
             https://api.github.com/repos/can1357/oh-my-pi/releases/latest \
             --output "$release"
           tag="$(node -e 'const release = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); if (typeof release.tag_name !== "string" || !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(release.tag_name)) process.exit(1); process.stdout.write(release.tag_name);' "$release")"
