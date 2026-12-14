@@ -68,6 +68,6 @@
     "zod": "catalog:"
   },
   "dependencies": {
-    "context-mode": "2.2.12"
+    "context-mode": "2.2.14"
   }
 }
