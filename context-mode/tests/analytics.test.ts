@@ -15,7 +15,7 @@ import {
 
 const temporaryDirectories: string[] = [];
 
-/** Context Mode 2.2.6 `context.db` layout, with schema 6 through 9 selected by the fixture. */
+/** Context Mode 2.2.14 `context.db` layout, with schema 6 through 10 selected by the fixture. */
 const SCHEMA = `
   CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE events (
@@ -86,7 +86,7 @@ interface DatabaseFixture {
   events: EventFixture[];
   sources?: SourceFixture[];
   wal?: boolean;
-  userVersion?: 5 | 6 | 7 | 8 | 9 | 10;
+  userVersion?: 5 | 6 | 7 | 8 | 9 | 10 | 11;
 }
 
 async function temporaryDataDir(): Promise<string> {
@@ -702,11 +702,50 @@ describe("structured Context Mode analytics", () => {
     expect(result.sources).toHaveLength(1);
   });
 
+  test("reads populated schema 10 databases with the session state index", async () => {
+    const dataDir = await temporaryDataDir();
+    const database = await openDatabase(dataDir, "1111111111111111", {
+      worktree: "/work/current",
+      userVersion: 10,
+      events: [singleCall("mcp:current", "codex", 100, 10)],
+      sources: [
+        {
+          session: "mcp:current",
+          agent: "codex",
+          kind: "path",
+          label: "docs/guide.md",
+          bytes: 2_048,
+          chunks: 4,
+          at: "2026-09-20T10:00:00.000Z",
+        },
+      ],
+    });
+    database.exec(`
+      CREATE INDEX IF NOT EXISTS idx_events_session_seq_state ON events(session_id, seq, kind, ok, path, turn);
+    `);
+    database.close();
+
+    const result = await collect(dataDir);
+
+    expect(result.schemaVersion).toBe(2);
+    expect(result.completeness).toBe("complete");
+    expect(result.warnings).toEqual([]);
+    expect(result.totals).toMatchObject({
+      projects: 1,
+      sessions: 1,
+      events: 1,
+      toolCalls: 1,
+      indexedSources: 1,
+      indexedChunks: 4,
+    });
+    expect(result.sources).toHaveLength(1);
+  });
+
   test("rejects unsupported user_versions without reading them", async () => {
     const dataDir = await temporaryDataDir();
     for (const [project, userVersion] of [
       ["1111111111111111", 5],
-      ["2222222222222222", 10],
+      ["2222222222222222", 11],
     ] as const) {
       const database = await openDatabase(dataDir, project, {
         worktree: "/work/unsupported",
@@ -724,12 +763,12 @@ describe("structured Context Mode analytics", () => {
       expect.objectContaining({
         code: "unsupported-schema",
         project: "1111111111111111",
-        message: expect.stringContaining("version 5; expected 6 or 7 or 8 or 9."),
+        message: expect.stringContaining("version 5; expected 6 or 7 or 8 or 9 or 10."),
       }),
       expect.objectContaining({
         code: "unsupported-schema",
         project: "2222222222222222",
-        message: expect.stringContaining("version 10; expected 6 or 7 or 8 or 9."),
+        message: expect.stringContaining("version 11; expected 6 or 7 or 8 or 9 or 10."),
       }),
     ]);
   });
