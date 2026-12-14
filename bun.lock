@@ -71,7 +71,7 @@
       "name": "@omercnet/paseo-context-mode",
       "version": "5.0.1",
       "dependencies": {
-        "context-mode": "2.2.12",
+        "context-mode": "2.2.14",
       },
       "devDependencies": {
         "@biomejs/biome": "catalog:",
@@ -998,7 +998,7 @@
 
     "content-type": ["content-type@1.0.5", "", {}, "sha512-nTjqfcBFEipKdXCv4YDQWCfmcLZKm81ldF0pAopTvyrFGVbcR6P/VAAd5G7N+0tTr8QqiU0tFadD6FK4NtJwOA=="],
 
-    "context-mode": ["context-mode@2.2.12", "", { "bin": { "context-mode": "cli.mjs" } }, "sha512-4ChFL+wrmQDuTJFMk2VrxZGFm2auvhi2RT5Rx0TXbnIfL4EX44s5cChSUfNuAfR0f7tmCnpqTADxeZiWQdSZIw=="],
+    "context-mode": ["context-mode@2.2.14", "", { "bin": { "context-mode": "cli.mjs" } }, "sha512-tUBr0EiNk8pl6fX14v4iRbtdbzTbDs5kcs2FC58PvDhnaYYNM2AADYTmRJ63tzosCReHP5uD63/z6ijpDd9FVw=="],
 
     "conventional-changelog-conventionalcommits": ["conventional-changelog-conventionalcommits@6.1.0", "", { "dependencies": { "compare-func": "^2.0.0" } }, "sha512-3cS3GEtR78zTfMzk0AizXKKIdN4OvSh7ibNz6/DPbhWWQu7LqE/8+/GqSodV+sywUR2gpJAdP/1JFf4XtN7Zpw=="],
 
