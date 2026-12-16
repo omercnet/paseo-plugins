@@ -145,7 +145,9 @@ project or labels list). Paseo's built-in OMP
 provider accepts session MCP servers, so new OMP agents receive the adapter, and
 `shared_browser_capture` images show in OMP conversations on Paseo 0.20 and later.
 Pi agents also receive the adapter, but require Pi's optional MCP support to
-launch it.
+launch it. Claude agents need Claude Code 2.1.326 or later to launch it. With an older Claude Code,
+Paseo 0.20 to 0.21.4 refuse to start the agent, and 0.21.5 and later start it without the adapter
+and show a warning in the chat.
 
 Paseo's own browser tools (Settings, Enable tools, browser group) drive the desktop app's
 browser on the client. This plugin's `shared_browser_*` tools drive the daemon-hosted browser
