@@ -206,7 +206,7 @@ bun run typecheck
 
 The manifest requires Paseo `>=0.20.3` for both the daemon (per-agent plugin notifications) and the
 app (`addChatFooterItem`, `AgentChat`, actions and keybindings, panel `params`, `identity`, `minWidth`,
-and `tab.setTitle`). Development pins the 0.20 SDK line through the workspace catalog; nightly
+and `tab.setTitle`). Development pins the 0.21 SDK line through the workspace catalog; nightly
 compatibility checks run the OMP provider against the beta SDK channel. React 19.1 and React Native
 0.81 match the host.
 

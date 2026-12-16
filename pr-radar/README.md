@@ -136,4 +136,4 @@ bun run typecheck
 Release Please maintains the version, changelog, component tag, and GitHub release from
 Conventional Commits in the monorepo.
 
-The manifest requires Paseo `>=0.20.3` for both the daemon and the app (`requirements.app`): chat footer items arrive in 0.20.3, and actions, workspace row badges and the workspace layout API in earlier 0.19 and 0.20 releases. Development uses the 0.20 CLI, client, plugin SDK, and protocol packages together from the workspace catalog. React `19.1` and React Native `0.81` match the versions supplied by the plugin host.
+The manifest requires Paseo `>=0.20.3` for both the daemon and the app (`requirements.app`): chat footer items arrive in 0.20.3, and actions, workspace row badges and the workspace layout API in earlier 0.19 and 0.20 releases. Development uses the 0.21 CLI, client, plugin SDK, and protocol packages together from the workspace catalog. React `19.1` and React Native `0.81` match the versions supplied by the plugin host.
