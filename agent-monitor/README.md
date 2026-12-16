@@ -162,7 +162,7 @@ screen; on hosts without navigation the same tap selects the agent's card in the
 
 Requires Paseo `>=0.20.3` on the host (per-agent notification keys) and an app at `>=0.20.0`
 (workspace panels with `params`, `identity` and `minWidth`, `tab.setTitle`, composer pill items,
-the workspace layout API and `ProviderIcon`). Development uses the 0.20 SDK line from the
+the workspace layout API and `ProviderIcon`). Development uses the 0.21 SDK line from the
 workspace catalog.
 
 Install the published package on the daemon host:
@@ -204,7 +204,7 @@ Release Please maintains the version, changelog, component tag, and GitHub relea
 Conventional Commits in the monorepo.
 
 The project supports Paseo `>=0.20.3` (app `>=0.20.0`) and pins `@getpaseo/plugin`,
-`@getpaseo/client`, `@getpaseo/protocol`, and `@getpaseo/cli` to the 0.20 SDK line through the
+`@getpaseo/client`, `@getpaseo/protocol`, and `@getpaseo/cli` to the 0.21 SDK line through the
 workspace catalog. Renovate groups `@getpaseo/*`
 updates so the SDKs move together.
 
