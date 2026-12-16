@@ -2246,9 +2246,7 @@ export function SharedBrowserPanel({
           preferredHeight={
             toolbarMenu === "display"
               ? 300 + preferences.favoritePresetIds.length * (layout.compact ? 44 : 36)
-              : composeAvailable
-                ? 220
-                : 132
+              : 32 + (composeAvailable ? 5 : 4) * (layout.compact ? 44 : 36)
           }
           onClose={() => closeToolbarMenu()}
           shouldRestoreFocus={() => menuRestoreFocus.current}

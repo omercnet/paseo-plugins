@@ -4,6 +4,7 @@ import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useCallback, useState } from "react";
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   type StyleProp,
   Text,
@@ -76,7 +77,7 @@ export function ChromeIconButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled, selected, ...(expanded === undefined ? {} : { expanded }) }}
-      hitSlop={touchTarget ? 8 : undefined}
+      hitSlop={touchTarget || Platform.OS !== "web" ? 8 : undefined}
       disabled={disabled}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
