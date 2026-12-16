@@ -19,9 +19,23 @@ import { bindBrowserToolbarMenuWeb, focusBrowserMenuTrigger } from "./browser-to
 import { type BrowserSubmenu, BrowserToolbarSubmenu } from "./browser-toolbar-submenu";
 
 type Theme = PluginHostProps["theme"];
+const ABSOLUTE_FILL = {
+  position: "absolute",
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+} as const;
 const STYLES = StyleSheet.create({
-  overlay: { ...StyleSheet.absoluteFillObject, zIndex: 100 },
-  menu: { position: "absolute", borderWidth: 1, borderRadius: 8, overflow: "hidden", elevation: 8 },
+  overlay: { ...ABSOLUTE_FILL, zIndex: 100, elevation: 16 },
+  backdrop: { ...ABSOLUTE_FILL },
+  menu: {
+    position: "absolute",
+    borderWidth: 1,
+    borderRadius: 8,
+    overflow: "hidden",
+    elevation: 17,
+  },
   content: { paddingVertical: 4 },
   item: {
     minHeight: 36,
@@ -61,14 +75,17 @@ export interface BrowserToolbarMenuProps {
 /** Measure after layout, reject obsolete callbacks, and re-anchor on pane resizing. */
 export function BrowserToolbarMenu(props: BrowserToolbarMenuProps) {
   const compact = props.compact || Platform.OS !== "web";
+  const native = Platform.OS !== "web";
   const previousSubmenu = useRef<BrowserSubmenu | undefined>(undefined);
   const [placement, setPlacement] = useState<MenuRect | null>(null);
+  const [contentHeight, setContentHeight] = useState<number | null>(null);
   const menuRef = useRef<View | null>(null);
   const overlayRef = useRef<View | null>(null);
   const current = useRef(props);
   current.current = props;
   useLayoutEffect(() => {
     let active = true;
+    setContentHeight(null);
     props.paneRef.current?.measureInWindow((paneX, paneY) => {
       if (!active) return;
       props.anchorRef.current?.measureInWindow((x, y, width, height) => {
@@ -130,7 +147,7 @@ export function BrowserToolbarMenu(props: BrowserToolbarMenuProps) {
         accessible={false}
         focusable={false}
         accessibilityLabel={`Close ${props.title}`}
-        style={StyleSheet.absoluteFillObject}
+        style={STYLES.backdrop}
         onPress={props.onClose}
       />
       {placement ? (
@@ -141,21 +158,41 @@ export function BrowserToolbarMenu(props: BrowserToolbarMenuProps) {
           onAccessibilityEscape={compact && props.submenu ? props.submenu.onBack : props.onClose}
           style={[
             STYLES.menu,
-            { overflow: "visible" },
+            { overflow: native ? "hidden" : "visible" },
             {
               left: placement.x,
               top: placement.y,
               width: placement.width,
               maxHeight: placement.height,
+              ...(native
+                ? {
+                    height: contentHeight
+                      ? Math.min(placement.height, contentHeight + 2)
+                      : placement.height,
+                  }
+                : {}),
               borderColor: props.theme.colors.border,
               backgroundColor: props.theme.colors.surface1,
             },
           ]}
         >
           <ScrollView
-            style={{ maxHeight: placement.height - 2, borderRadius: 8, overflow: "hidden" }}
+            style={
+              native
+                ? { flex: 1, borderRadius: 8, overflow: "hidden" }
+                : { maxHeight: placement.height - 2, borderRadius: 8, overflow: "hidden" }
+            }
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={STYLES.content}
+            onContentSizeChange={
+              native
+                ? (_width, height) => {
+                    if (height > 0) {
+                      setContentHeight((previous) => (previous === height ? previous : height));
+                    }
+                  }
+                : undefined
+            }
           >
             {compact && props.submenu ? (
               <>

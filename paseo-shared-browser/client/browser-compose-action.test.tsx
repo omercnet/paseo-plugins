@@ -149,7 +149,9 @@ function find(node: unknown, label: string, type?: string) {
     const element = current as TestElement;
     const name = typeof element.type === "function" ? element.type.name : element.type;
     if (
-      (element.props.label === label || element.props.accessibilityLabel === label) &&
+      (element.props.label === label ||
+        element.props.accessibilityLabel === label ||
+        element.props.title === label) &&
       (!type || name === type)
     )
       matches.push(element.props);
@@ -184,5 +186,15 @@ describe("native compose toolbar action", () => {
     render("android");
     const menu = find(tree, "Compose text", "BrowserMenuItem");
     expect(find(tree, "Compose text", "ChromeIconButton")?.onPress).toBe(menu?.onPress);
+  });
+  it("sizes the actions menu tall enough for all items on desktop web", () => {
+    props.layout.compact = false;
+    render("web");
+    const browserMenu = find(tree, "Browser menu", "ChromeIconButton");
+    if (typeof browserMenu?.onPress !== "function") throw new Error("Missing browser menu handler");
+    browserMenu.onPress();
+    render("web");
+    const menuSurface = find(tree, "Browser menu", "BrowserToolbarMenu");
+    expect(menuSurface?.preferredHeight).toBe(176);
   });
 });
