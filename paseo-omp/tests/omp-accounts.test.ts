@@ -109,7 +109,7 @@ if (args.includes("--mode")) {
     "retry.usageReservePct": { value: 10, type: "number" },
     "retry.usageReservePolicy": { value: "auto", type: "enum" },
     "retry.waitForUsageReset": { value: false, type: "boolean" },
-    "codexResets.autoRedeem": { value: "unset", type: "enum" },
+    "codexResets.autoRedeem5h": { value: "unset", type: "enum" },
     "auth.broker.url": { type: "string" },
   };
   const state = JSON.parse(readFileSync(S.stateFile, "utf8"));
@@ -810,7 +810,7 @@ describe.skipIf(ON_WINDOWS)("steering", () => {
       "retry.usageReservePct": 10,
       "retry.usageReservePolicy": "auto",
       "retry.waitForUsageReset": false,
-      "codexResets.autoRedeem": "unset",
+      "codexResets.autoRedeem5h": "unset",
     });
 
     await accounts.setSetting(undefined, "retry.waitForUsageReset", true);

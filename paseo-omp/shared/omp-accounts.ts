@@ -102,9 +102,12 @@ export const OMP_ACCOUNTS_SETTING_PATHS = [
   "retry.usageReservePct",
   "retry.usageReservePolicy",
   "retry.waitForUsageReset",
-  "codexResets.autoRedeem",
+  "codexResets.autoRedeem5h",
+  "codexResets.autoRedeemWeekly",
   "codexResets.keepCredits",
-  "claudeResets.autoRedeem",
+  "claudeResets.autoRedeem5h",
+  "claudeResets.autoRedeemWeekly",
+  "claudeResets.autoRedeemFable",
   "claudeResets.keepCredits",
 ] as const;
 export const OmpAccountsSettingPathSchema = z.enum(OMP_ACCOUNTS_SETTING_PATHS);
