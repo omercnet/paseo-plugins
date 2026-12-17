@@ -2,6 +2,7 @@ import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/cl
 import { OmpAstEditCard } from "./client/ast-edit";
 import { registerComposerPills } from "./client/composer-pills";
 import { ConfigSidebarItem } from "./client/config-sidebar";
+import { OmpEditDiffCard } from "./client/edit-diff";
 import { OmpGeneratedImagesRow } from "./client/generated-image";
 import { OmpLspDiagnosticsCard } from "./client/lsp-diagnostics";
 import {
@@ -22,6 +23,11 @@ import {
 import { OmpSubagentStrip } from "./client/subagents-strip";
 import { OmpUpdateFooter } from "./client/update-footer";
 import { OMP_AST_EDIT_KIND, ompAstEditSchema, transformOmpAstEditItem } from "./shared/ast-edit";
+import {
+  OMP_EDIT_DIFF_KIND,
+  ompEditDiffSchema,
+  transformOmpEditDiffItem,
+} from "./shared/edit-diff";
 import {
   OMP_GENERATED_IMAGE_KIND,
   ompGeneratedImagesSchema,
@@ -210,6 +216,19 @@ export default function contribute(client: PluginClientContext) {
       query: { itemType: "tool_call" },
       transform({ item }) {
         return transformOmpAstEditItem(item);
+      },
+    }),
+    client.addTimelineRenderer({
+      kind: OMP_EDIT_DIFF_KIND,
+      version: 1,
+      schema: ompEditDiffSchema,
+      Component: OmpEditDiffCard,
+    }),
+    client.addTimelineTransformer({
+      id: "omp-edit-diff",
+      query: { itemType: "tool_call" },
+      transform({ item }) {
+        return transformOmpEditDiffItem(item);
       },
     }),
   ];

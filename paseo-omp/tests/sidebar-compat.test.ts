@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { describe, expect, test, vi } from "vitest";
 
 vi.mock("../client/ast-edit", () => ({ OmpAstEditCard: () => null }));
+vi.mock("../client/edit-diff", () => ({ OmpEditDiffCard: () => null }));
 vi.mock("../client/composer-pills", () => ({ registerComposerPills: () => () => {} }));
 vi.mock("../client/config-sidebar", () => ({ ConfigSidebarItem: () => null }));
 vi.mock("../client/generated-image", () => ({ OmpGeneratedImagesRow: () => null }));
