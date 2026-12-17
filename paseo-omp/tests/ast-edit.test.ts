@@ -118,6 +118,10 @@ describe("OMP ast_edit preview", () => {
     ["a removed line without its replacement", `${PROPOSAL}\n\n[a.ts#387A]\n-2:foo(1, 2)`],
     ["mismatched line numbers", `${PROPOSAL}\n\n[a.ts#387A]\n-2:foo(1, 2)\n+3:bar(2, 1)`],
     ["a change before any file", `${PROPOSAL}\n\n-2:foo(1, 2)\n+2:bar(2, 1)`],
+    [
+      "a plain change under a directory header",
+      `${PROPOSAL}\n\n# sub/\n-2:5 foo(1, 2)\n+2:5 bar(2, 1)`,
+    ],
     ["a trailing limit notice", `${SINGLE}\nLimit reached; narrow paths.`],
     ["a trailing parse issue", `${SINGLE}\n\nParse issues:\n  a.py: could not parse`],
     ["an empty result", ""],
