@@ -1,5 +1,14 @@
 # Changelog
 
+## [5.0.1](https://github.com/omercnet/paseo-plugins/compare/shared-browser-v5.0.0...shared-browser-v5.0.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.21.5 ([#807](https://github.com/omercnet/paseo-plugins/issues/807)) ([5ea7983](https://github.com/omercnet/paseo-plugins/commit/5ea79832357a67c4b50429a8247da8d357a00835))
+* **deps:** update paseo to 0.21.2 and zod to 4.6.7 together ([#806](https://github.com/omercnet/paseo-plugins/issues/806)) ([8631887](https://github.com/omercnet/paseo-plugins/commit/8631887bdeca07b4a9fe9e80719813dad9465055))
+* **shared-browser:** fix native toolbar menu overlay positioning and desktop menu height ([#804](https://github.com/omercnet/paseo-plugins/issues/804)) (@Chengxin-Xu) ([ba59f12](https://github.com/omercnet/paseo-plugins/commit/ba59f12cd4378dda54a8f4d8b75b35cdd16460d5))
+
 ## [5.0.0](https://github.com/omercnet/paseo-plugins/compare/shared-browser-v4.3.1...shared-browser-v5.0.0) (2026-12-11)
 
 
