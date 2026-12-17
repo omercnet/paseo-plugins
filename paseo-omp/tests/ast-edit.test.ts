@@ -79,16 +79,49 @@ describe("OMP ast_edit preview", () => {
     expect(parsed?.files.map((file) => file.path)).toEqual(["a/b/c.ts", "a/d.ts"]);
   });
 
+  test("reads a single-file preview without hashline anchors, which has no header", () => {
+    expect(parseOmpAstEdit(`${PROPOSAL}\n\n-2:5 foo(1, 2)\n+2:5 bar(2, 1)`)).toEqual({
+      files: [{ path: "", changes: [{ line: 2, before: "foo(1, 2)", after: "bar(2, 1)" }] }],
+    });
+  });
+
+  test("reads a directory preview without hashline anchors", () => {
+    const parsed = parseOmpAstEdit(
+      `${PROPOSAL}\n\n# a.ts (1 replacement)\n-2:5 foo(1, 2)\n+2:5 bar(2, 1)\n\n# sub/\n## b.ts (1 replacement)\n-1:1 foo(5, 6)\n+1:1 bar(6, 5)`,
+    );
+    expect(parsed?.files.map((file) => file.path)).toEqual(["a.ts", "sub/b.ts"]);
+    expect(parsed?.files[1]?.changes).toEqual([
+      { line: 1, before: "foo(5, 6)", after: "bar(6, 5)" },
+    ]);
+  });
+
+  test("reads each file's changes in the form its own header announces", () => {
+    const parsed = parseOmpAstEdit(
+      `${PROPOSAL}\n\n# a.ts#387A (1 replacement)\n-2:5 foo\n+2:5 bar\n\n# b.ts (1 replacement)\n-3:5 foo(1, 2)\n+3:5 bar(2, 1)`,
+    );
+    expect(parsed?.files).toEqual([
+      { path: "a.ts", changes: [{ line: 2, before: "5 foo", after: "5 bar" }] },
+      { path: "b.ts", changes: [{ line: 3, before: "foo(1, 2)", after: "bar(2, 1)" }] },
+    ]);
+  });
+
   test("parses CRLF output", () => {
     expect(parseOmpAstEdit(SINGLE.replaceAll("\n", "\r\n"))?.files[0]?.changes).toHaveLength(2);
   });
 
   test.each([
     ["no matches", "No replacements made"],
-    ["plain line and column mode", `${PROPOSAL}\n\n[a.ts]\n-2:5 foo(1, 2)\n+2:5 bar(2, 1)`],
+    [
+      "hashline changes under a plain header",
+      `${PROPOSAL}\n\n# a.ts (1 replacement)\n-2:foo(1, 2)\n+2:bar(2, 1)`,
+    ],
     ["a removed line without its replacement", `${PROPOSAL}\n\n[a.ts#387A]\n-2:foo(1, 2)`],
     ["mismatched line numbers", `${PROPOSAL}\n\n[a.ts#387A]\n-2:foo(1, 2)\n+3:bar(2, 1)`],
     ["a change before any file", `${PROPOSAL}\n\n-2:foo(1, 2)\n+2:bar(2, 1)`],
+    [
+      "a plain change under a directory header",
+      `${PROPOSAL}\n\n# sub/\n-2:5 foo(1, 2)\n+2:5 bar(2, 1)`,
+    ],
     ["a trailing limit notice", `${SINGLE}\nLimit reached; narrow paths.`],
     ["a trailing parse issue", `${SINGLE}\n\nParse issues:\n  a.py: could not parse`],
     ["an empty result", ""],
