@@ -112,7 +112,7 @@ describe("RPC input validation", () => {
   });
 
   test("only the steering settings can be written through the accounts setting RPC", () => {
-    expect(OmpAccountsSettingPathSchema.options).toHaveLength(7);
+    expect(OmpAccountsSettingPathSchema.options).toHaveLength(10);
     expect(
       setOmpAccountsSetting.input.safeParse({ path: "retry.usageReservePct", value: 20 }).success,
     ).toBe(true);
