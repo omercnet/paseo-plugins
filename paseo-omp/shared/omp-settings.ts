@@ -470,9 +470,11 @@ export function categorizeOmpSetting(path: string): OmpSettingCategory {
   return "general";
 }
 
-const OmpModelPresetRolesSchema = z.object({
-  modelRoles: z.record(z.string(), z.union([z.string(), z.array(z.string()), z.null()])),
+const OmpModelPresetSchema = z.object({
+  modelRoles: z.record(z.string(), z.string().min(1).nullable()),
 });
+// Each preset is parsed on its own so one malformed entry does not hide the others' names.
+const OmpModelPresetsSchema = z.record(z.string(), z.unknown());
 
 /** The model preset state the Routing editor shows next to modelRoles. */
 export interface OmpModelPresetView {
@@ -486,24 +488,15 @@ export interface OmpModelPresetView {
 
 /** Reads OMP's modelPresets and modelPreset settings; the active preset's roles override modelRoles. */
 export function modelPresetView(presets: unknown, active: unknown): OmpModelPresetView {
-  const saved =
-    presets !== null && typeof presets === "object" && !Array.isArray(presets)
-      ? Object.entries(presets)
-      : [];
+  const saved = Object.entries(OmpModelPresetsSchema.safeParse(presets).data ?? {});
   // A null entry hides a lower-layer preset of that name.
   const names = saved.filter(([, preset]) => preset !== null).map(([name]) => name);
   const activeName = typeof active === "string" ? active : "";
   if (activeName && !names.includes(activeName)) names.push(activeName);
-  const definition = OmpModelPresetRolesSchema.safeParse(
+  const definition = OmpModelPresetSchema.safeParse(
     saved.find(([name]) => name === activeName)?.[1],
   );
-  const roleEntries = definition.success ? Object.entries(definition.data.modelRoles) : [];
-  const roles = new Map(
-    roleEntries.map(([role, selector]) => [
-      role,
-      Array.isArray(selector) ? selector.join(", ") : selector,
-    ]),
-  );
+  const roles = new Map(definition.success ? Object.entries(definition.data.modelRoles) : []);
   return { names, active: activeName, roles };
 }
 

@@ -1035,14 +1035,14 @@ function ConfigurationCategory({
                   modelRoles={modelRoles}
                   agentCatalog={agentCatalog}
                   modelPreset={setting.path === "modelRoles" ? modelPreset : undefined}
+                  // A workspace reset only drops the project override, so the global preset applies again.
+                  presetClearLabel={workspaceScoped ? "Inherit" : "None"}
                   onSet={(value) => onDraft(setting.path, { operation: "set", value })}
                   onReset={() => onDraft(setting.path, { operation: "reset" })}
-                  onPresetChange={(name) =>
-                    onDraft(
-                      "modelPreset",
-                      name ? { operation: "set", value: name } : { operation: "reset" },
-                    )
-                  }
+                  onPresetChange={(name) => {
+                    if (name) onDraft("modelPreset", { operation: "set", value: name });
+                    else onDraft("modelPreset", { operation: "reset" });
+                  }}
                 />
               ) : complex ? (
                 <StructuredSettingValue setting={setting} styles={styles} />

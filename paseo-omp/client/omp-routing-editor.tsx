@@ -46,6 +46,8 @@ type StructuredRoutingEditorProps = {
   agentCatalog: OmpAgentCatalogState;
   /** Set for modelRoles when OMP supports model presets. */
   modelPreset: OmpModelPresetView | undefined;
+  /** The label of the option that resets modelPreset. */
+  presetClearLabel: string;
   onSet(value: unknown): void;
   onReset(): void;
   /** "" clears the active preset. */
@@ -426,7 +428,7 @@ export function StructuredRoutingEditor(props: StructuredRoutingEditorProps) {
           hint="New sessions start on this preset. The roles it sets override these."
           value={preset.active}
           options={[
-            { label: "None", value: "" },
+            { label: props.presetClearLabel, value: "" },
             ...preset.names.map((name) => ({ label: name, value: name })),
           ]}
           disabled={props.disabled}

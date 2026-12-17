@@ -89,7 +89,7 @@ describe("OMP settings inventory", () => {
   test("lists saved presets and the roles the active one overrides", () => {
     const presets = {
       deep: {
-        modelRoles: { default: "a/opus", slow: null, smol: ["a/haiku", "b/mini"] },
+        modelRoles: { default: "a/opus", slow: null },
         defaultThinkingLevel: "high",
       },
       cheap: { modelRoles: { default: "a/haiku" } },
@@ -101,9 +101,15 @@ describe("OMP settings inventory", () => {
     expect([...view.roles]).toEqual([
       ["default", "a/opus"],
       ["slow", null],
-      ["smol", "a/haiku, b/mini"],
     ]);
     expect(view.roles.has("constructor")).toBe(false);
+  });
+
+  test("a preset OMP would reject overrides no roles but stays selectable", () => {
+    const presets = { odd: { modelRoles: { default: "" } }, deep: { modelRoles: {} } };
+    const view = modelPresetView(presets, "odd");
+    expect(view.names).toEqual(["odd", "deep"]);
+    expect(view.roles.size).toBe(0);
   });
 
   test("no active preset overrides nothing, and a deleted active preset stays selectable", () => {
