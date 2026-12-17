@@ -48,20 +48,20 @@ type FileChanges = OmpAstEdit["files"][number]["changes"];
  * issues, a truncation notice) keeps its original row.
  */
 export function parseOmpAstEdit(text: string): OmpAstEdit | undefined {
-  const lines = text.split(/\r?\n/u);
-  const anchored = lines.some((line) => SINGLE_FILE.test(line) || ANCHORED_TREE_FILE.test(line));
-  const changePattern = anchored ? ANCHORED_CHANGE : PLAIN_CHANGE;
   const files = new Map<string, FileChanges>();
   const directories: string[] = [];
   let current: FileChanges | undefined;
+  // OMP tags each file on its own: a file whose snapshot failed to load keeps the plain form.
+  let changePattern = PLAIN_CHANGE;
   let removed: { line: number; before: string } | undefined;
-  for (const line of lines) {
+  for (const line of text.split(/\r?\n/u)) {
     if (line.trim() === "" || PROPOSAL.test(line)) continue;
     const change = changePattern.exec(line);
     if (change) {
       const number = Number(change[2]);
       const content = change[3] ?? "";
-      if (!current && !anchored && files.size === 0) {
+      const isHeaderlessSingleFile = !current && files.size === 0 && directories.length === 0;
+      if (isHeaderlessSingleFile) {
         current = [];
         files.set("", current);
       }
@@ -82,6 +82,8 @@ export function parseOmpAstEdit(text: string): OmpAstEdit | undefined {
       const depth = file.length === 3 ? (file[1] ?? "").length - 1 : 0;
       directories.length = depth;
       const path = directories.join("") + (file.at(-1) ?? "");
+      changePattern =
+        SINGLE_FILE.test(line) || ANCHORED_TREE_FILE.test(line) ? ANCHORED_CHANGE : PLAIN_CHANGE;
       current = files.get(path) ?? [];
       files.set(path, current);
       continue;

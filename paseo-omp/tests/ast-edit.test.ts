@@ -95,6 +95,16 @@ describe("OMP ast_edit preview", () => {
     ]);
   });
 
+  test("reads each file's changes in the form its own header announces", () => {
+    const parsed = parseOmpAstEdit(
+      `${PROPOSAL}\n\n# a.ts#387A (1 replacement)\n-2:5 foo\n+2:5 bar\n\n# b.ts (1 replacement)\n-3:5 foo(1, 2)\n+3:5 bar(2, 1)`,
+    );
+    expect(parsed?.files).toEqual([
+      { path: "a.ts", changes: [{ line: 2, before: "5 foo", after: "5 bar" }] },
+      { path: "b.ts", changes: [{ line: 3, before: "foo(1, 2)", after: "bar(2, 1)" }] },
+    ]);
+  });
+
   test("parses CRLF output", () => {
     expect(parseOmpAstEdit(SINGLE.replaceAll("\n", "\r\n"))?.files[0]?.changes).toHaveLength(2);
   });
