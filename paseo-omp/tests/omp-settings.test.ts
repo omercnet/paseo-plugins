@@ -11,6 +11,7 @@ import {
 import {
   categorizeOmpSetting,
   formatOmpSettingLabel,
+  modelPresetView,
   OMP_SETTING_DESCRIPTIONS,
   type OmpBashRule,
   OmpModelSelectorSchema,
@@ -78,6 +79,47 @@ describe("OMP settings inventory", () => {
     expect(categorizeOmpSetting("task.maxConcurrency")).toBe("tasks");
     expect(categorizeOmpSetting("providers.fetch")).toBe("providers");
     expect(categorizeOmpSetting("setupVersion")).toBe("general");
+  });
+
+  test("files model presets under Model, not General", () => {
+    expect(categorizeOmpSetting("modelPreset")).toBe("model");
+    expect(categorizeOmpSetting("modelPresets")).toBe("model");
+  });
+
+  test("lists saved presets and the roles the active one overrides", () => {
+    const presets = {
+      deep: {
+        modelRoles: { default: "a/opus", slow: null },
+        defaultThinkingLevel: "high",
+      },
+      cheap: { modelRoles: { default: "a/haiku" } },
+      hidden: null,
+    };
+    const view = modelPresetView(presets, "deep");
+    expect(view.names).toEqual(["deep", "cheap"]);
+    expect(view.active).toBe("deep");
+    expect([...view.roles]).toEqual([
+      ["default", "a/opus"],
+      ["slow", null],
+    ]);
+    expect(view.roles.has("constructor")).toBe(false);
+  });
+
+  test("a preset OMP would reject overrides no roles but stays selectable", () => {
+    const presets = { odd: { modelRoles: { default: "" } }, deep: { modelRoles: {} } };
+    const view = modelPresetView(presets, "odd");
+    expect(view.names).toEqual(["odd", "deep"]);
+    expect(view.roles.size).toBe(0);
+  });
+
+  test("no active preset overrides nothing, and a deleted active preset stays selectable", () => {
+    const presets = { deep: { modelRoles: { default: "a/opus" } } };
+    const none = modelPresetView(presets, undefined);
+    expect(none.active).toBe("");
+    expect(none.roles.size).toBe(0);
+    const deleted = modelPresetView(presets, "gone");
+    expect(deleted.names).toEqual(["deep", "gone"]);
+    expect(deleted.roles.size).toBe(0);
   });
 
   test("groups the spending cap fields into their own Budget category", () => {
