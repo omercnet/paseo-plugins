@@ -94,6 +94,15 @@ export function formatOmpVersion(version: OmpVersion): string {
   return version.prerelease ? `${core}-${version.prerelease}` : core;
 }
 
+/** OMP 19.7.0 added `/refresh`, which applies tool and MCP changes held while the cache is warm. */
+export function ompSupportsRefresh(version: OmpVersion | null | undefined): boolean {
+  if (!version) return false;
+  const { major, minor, patch, prerelease } = version;
+  if (major !== 19) return major > 19;
+  if (minor !== 7) return minor > 7;
+  return patch > 0 || prerelease === null;
+}
+
 export interface BinaryHealthSummary {
   label: string;
   tone: ProviderHealthTone;

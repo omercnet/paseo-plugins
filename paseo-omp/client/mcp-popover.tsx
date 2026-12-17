@@ -1,11 +1,20 @@
-import { type PluginComposerPillPopoverProps, useAgent, usePaseo } from "@getpaseo/plugin/client";
+import {
+  type PluginComposerPillPopoverProps,
+  useAgent,
+  usePaseo,
+  useRpc,
+} from "@getpaseo/plugin/client";
 import { TextInput } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { buildOmpMcpServerCommand, type OmpMcpServerAction } from "../shared/mcp";
-
-import { useOmpProvider } from "./omp-store-state";
+import { getOmpProviderHealth } from "../shared/provider-diagnostics";
+import { ompStoreKey, useOmpProvider } from "./omp-store-state";
 import { PopoverFrame } from "./popover-frame";
+import { ompSupportsRefresh } from "./provider-diagnostics-state";
+
+const REFRESH_COMMAND = "/refresh";
 
 const GENERAL_ACTIONS = [
   { label: "List servers", command: "/mcp list" },
@@ -32,7 +41,7 @@ export function McpPopover(props: PluginComposerPillPopoverProps) {
 }
 
 function McpBody({ theme, layout, close, agentId }: PluginComposerPillPopoverProps) {
-  const agent = useAgent(agentId, ({ provider, status }) => ({ provider, status }));
+  const agent = useAgent(agentId, ({ provider, status, cwd }) => ({ provider, status, cwd }));
   const paseo = usePaseo();
   const [serverName, setServerName] = useState("");
   const [pendingCommand, setPendingCommand] = useState<string | null>(null);
@@ -73,7 +82,20 @@ function McpBody({ theme, layout, close, agentId }: PluginComposerPillPopoverPro
     label,
     command: buildOmpMcpServerCommand(action, serverName),
   }));
-  const unavailable = useOmpProvider(agent?.provider) === undefined;
+  const omp = useOmpProvider(agent?.provider);
+  const unavailable = omp === undefined;
+  const loadHealth = useRpc(getOmpProviderHealth);
+  // Same key as the config surface, so the cached `omp --version` probe is shared.
+  const health = useQuery({
+    queryKey: ["paseo-omp", "provider-health", ompStoreKey(omp?.store), agent?.cwd ?? "global"],
+    queryFn: () =>
+      loadHealth({
+        ...(omp?.store ? { store: omp.store } : {}),
+        ...(agent?.cwd ? { cwd: agent.cwd } : {}),
+      }),
+    enabled: !unavailable,
+  });
+  const canRefresh = ompSupportsRefresh(health.data?.binary.version);
 
   async function send(command: string): Promise<void> {
     setPendingCommand(command);
@@ -147,6 +169,29 @@ function McpBody({ theme, layout, close, agentId }: PluginComposerPillPopoverPro
           </Pressable>
         ))}
       </View>
+      {canRefresh ? (
+        <View style={styles.actions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Apply now"
+            disabled={pendingCommand !== null}
+            onPress={() => void send(REFRESH_COMMAND)}
+            style={({ pressed }) => [
+              styles.action,
+              pressed ? styles.actionPressed : null,
+              pendingCommand !== null ? styles.actionDisabled : null,
+            ]}
+          >
+            <Text style={styles.actionText}>
+              {pendingCommand === REFRESH_COMMAND ? "Sending…" : "Apply now"}
+            </Text>
+          </Pressable>
+          <Text style={styles.muted}>
+            OMP holds MCP and tool changes while the prompt cache is warm. Apply now sends /refresh,
+            which costs one cache break.
+          </Text>
+        </View>
+      ) : null}
       {agent?.status === "running" ? (
         <Text style={styles.muted}>The command may wait until the active turn finishes.</Text>
       ) : null}

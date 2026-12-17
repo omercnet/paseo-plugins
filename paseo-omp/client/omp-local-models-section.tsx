@@ -128,10 +128,11 @@ export function OmpLocalModelsSection({
       <View style={styles.setting}>
         <Text style={styles.settingDescription}>
           Small models OMP runs on this machine for session titles and memory. They belong to OMP
-          only and are separate from Paseo's own Voice and Dictation models. Role changes apply to
-          new sessions or after a reload. A local titles role never falls back to an online model:
-          if the local model fails, the session stays untitled. The first download can also install
-          OMP's inference runtime, so it may take longer and use more disk than the model size.
+          only and are separate from Paseo's own Voice and Dictation models. Role changes reach
+          running agents at their next context refresh. A local titles role never falls back to an
+          online model: if the local model fails, the session stays untitled. The first download can
+          also install OMP's inference runtime, so it may take longer and use more disk than the
+          model size.
         </Text>
         {cwd ? (
           <Text style={styles.settingDescription}>
