@@ -324,8 +324,14 @@ const SETTING_ROWS: readonly SettingRow[] = [
     ],
   },
   {
-    path: "codexResets.autoRedeem",
-    label: "Use banked ChatGPT resets automatically",
+    path: "codexResets.autoRedeem5h",
+    label: "Use banked ChatGPT resets on 5-hour limits",
+    hint: "When an agent is stuck and no other login can take over, and for resets about to expire",
+    options: REDEEM_WORDS,
+  },
+  {
+    path: "codexResets.autoRedeemWeekly",
+    label: "Use banked ChatGPT resets on weekly limits",
     hint: "When an agent is stuck and no other login can take over, and for resets about to expire",
     options: REDEEM_WORDS,
   },
@@ -336,9 +342,21 @@ const SETTING_ROWS: readonly SettingRow[] = [
     options: KEEP_CHOICES.map((count) => ({ label: count === "0" ? "None" : count, value: count })),
   },
   {
-    path: "claudeResets.autoRedeem",
-    label: "Use banked Claude resets automatically",
+    path: "claudeResets.autoRedeem5h",
+    label: "Use banked Claude resets on 5-hour limits",
     hint: "Only for the limits a reset covers",
+    options: REDEEM_WORDS,
+  },
+  {
+    path: "claudeResets.autoRedeemWeekly",
+    label: "Use banked Claude resets on weekly and per-model limits",
+    hint: "Only for the limits a reset covers",
+    options: REDEEM_WORDS,
+  },
+  {
+    path: "claudeResets.autoRedeemFable",
+    label: "Use Claude Fable launch resets",
+    hint: "They restore Fable weekly usage and the 5-hour window",
     options: REDEEM_WORDS,
   },
   {
