@@ -288,6 +288,7 @@ const CATEGORY_PREFIXES: Readonly<Record<OmpSettingCategory, readonly string[]>>
   ],
   model: [
     "modelRoles",
+    "modelPreset",
     "modelTags",
     "modelRoleStorage",
     "cycleOrder",
@@ -467,6 +468,43 @@ export function categorizeOmpSetting(path: string): OmpSettingCategory {
     }
   }
   return "general";
+}
+
+const OmpModelPresetRolesSchema = z.object({
+  modelRoles: z.record(z.string(), z.union([z.string(), z.array(z.string()), z.null()])),
+});
+
+/** The model preset state the Routing editor shows next to modelRoles. */
+export interface OmpModelPresetView {
+  /** Saved preset names, plus the active one when no saved preset has its name. */
+  names: string[];
+  /** The preset new sessions start on, or "" for none. */
+  active: string;
+  /** Roles the active preset sets, as selector text; null where the preset unsets the role. */
+  roles: ReadonlyMap<string, string | null>;
+}
+
+/** Reads OMP's modelPresets and modelPreset settings; the active preset's roles override modelRoles. */
+export function modelPresetView(presets: unknown, active: unknown): OmpModelPresetView {
+  const saved =
+    presets !== null && typeof presets === "object" && !Array.isArray(presets)
+      ? Object.entries(presets)
+      : [];
+  // A null entry hides a lower-layer preset of that name.
+  const names = saved.filter(([, preset]) => preset !== null).map(([name]) => name);
+  const activeName = typeof active === "string" ? active : "";
+  if (activeName && !names.includes(activeName)) names.push(activeName);
+  const definition = OmpModelPresetRolesSchema.safeParse(
+    saved.find(([name]) => name === activeName)?.[1],
+  );
+  const roleEntries = definition.success ? Object.entries(definition.data.modelRoles) : [];
+  const roles = new Map(
+    roleEntries.map(([role, selector]) => [
+      role,
+      Array.isArray(selector) ? selector.join(", ") : selector,
+    ]),
+  );
+  return { names, active: activeName, roles };
 }
 
 export function formatOmpSettingLabel(path: string): string {

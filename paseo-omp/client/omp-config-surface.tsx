@@ -21,7 +21,9 @@ import {
   isOmpStructuredSettingPath,
   isOmpToolPolicyPath,
   listOmpSettings,
+  modelPresetView,
   OMP_SETTING_CATEGORIES,
+  type OmpModelPresetView,
   type OmpSetting,
   type OmpSettingCategory,
   orderOmpToolSettings,
@@ -918,6 +920,7 @@ function ConfigurationCategory({
   theme,
   modelCatalog,
   modelRoles,
+  modelPreset,
   agentCatalog,
   disabled,
   workspaceScoped,
@@ -929,6 +932,7 @@ function ConfigurationCategory({
   theme: PluginSurfaceProps["theme"];
   modelCatalog: OmpModelCatalogState;
   modelRoles: Readonly<Record<string, unknown>>;
+  modelPreset: OmpModelPresetView | undefined;
   agentCatalog: OmpAgentCatalogState;
   settings: readonly OmpSetting[];
   /** Every stored tool policy setting, so warnings do not depend on the search text. */
@@ -1030,8 +1034,15 @@ function ConfigurationCategory({
                   modelCatalog={modelCatalog}
                   modelRoles={modelRoles}
                   agentCatalog={agentCatalog}
+                  modelPreset={setting.path === "modelRoles" ? modelPreset : undefined}
                   onSet={(value) => onDraft(setting.path, { operation: "set", value })}
                   onReset={() => onDraft(setting.path, { operation: "reset" })}
+                  onPresetChange={(name) =>
+                    onDraft(
+                      "modelPreset",
+                      name ? { operation: "set", value: name } : { operation: "reset" },
+                    )
+                  }
                 />
               ) : complex ? (
                 <StructuredSettingValue setting={setting} styles={styles} />
@@ -1151,6 +1162,8 @@ function OmpConfigContent({
       ? settingsQuery.data.settings
       : fallbackSettingsFromConfig(configQuery.data?.config);
     const matching = sourceSettings.filter((setting) => {
+      // The modelRoles editor owns the active preset.
+      if (setting.path === "modelPreset") return false;
       if (!normalizedSearch) return true;
       return `${setting.path}\n${formatOmpSettingLabel(setting.path)}\n${setting.description}`
         .toLocaleLowerCase()
@@ -1194,6 +1207,16 @@ function OmpConfigContent({
     !Array.isArray(modelRolesValue)
       ? (modelRolesValue as Readonly<Record<string, unknown>>)
       : {};
+  const presetSetting = catalog.sourceSettings.find((setting) => setting.path === "modelPreset");
+  const presetDraft = drafts.modelPreset ?? { operation: "set", value: presetSetting?.value };
+  const activePreset = presetDraft.operation === "set" ? presetDraft.value : undefined;
+  // OMP before 19.6.1 has no presets.
+  const modelPreset = presetSetting
+    ? modelPresetView(
+        catalog.sourceSettings.find((setting) => setting.path === "modelPresets")?.value,
+        activePreset,
+      )
+    : undefined;
   const visibleCategories = CONFIG_CATEGORIES.filter(
     (category) => (catalog.byCategory.get(category.id)?.length ?? 0) > 0,
   );
@@ -1551,6 +1574,7 @@ function OmpConfigContent({
                     theme={theme}
                     modelCatalog={modelCatalog}
                     modelRoles={modelRoles}
+                    modelPreset={modelPreset}
                     agentCatalog={agentCatalog}
                     styles={styles}
                     settings={catalog.byCategory.get(selectedCategory.id) ?? []}

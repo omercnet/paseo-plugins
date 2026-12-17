@@ -1,11 +1,12 @@
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { TextInput } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { SettingsSelect, TextInput } from "@getpaseo/plugin/client/ui";
+import { Fragment, useState } from "react";
 import { Pressable, Switch, Text, View } from "react-native";
 import type { OmpAgent } from "../shared/omp-agents";
 import {
   formatOmpSettingLabel,
   isOmpStructuredSettingPath,
+  type OmpModelPresetView,
   type OmpSetting,
   parseOmpStructuredSettingValue,
 } from "../shared/omp-settings";
@@ -43,8 +44,12 @@ type StructuredRoutingEditorProps = {
   modelCatalog: OmpModelCatalogState;
   modelRoles: Readonly<Record<string, unknown>>;
   agentCatalog: OmpAgentCatalogState;
+  /** Set for modelRoles when OMP supports model presets. */
+  modelPreset: OmpModelPresetView | undefined;
   onSet(value: unknown): void;
   onReset(): void;
+  /** "" clears the active preset. */
+  onPresetChange(name: string): void;
 };
 
 function asRecord(value: unknown): RoutingRecord {
@@ -238,9 +243,11 @@ function RecordRoutingEditor({
   modelCatalog,
   modelRoles,
   agentCatalog,
+  modelPreset,
   onSet,
 }: Pick<
   StructuredRoutingEditorProps,
+  | "modelPreset"
   | "setting"
   | "value"
   | "disabled"
@@ -280,108 +287,118 @@ function RecordRoutingEditor({
           : typeof rawValue === "string"
             ? rawValue
             : "";
+        const presetSelector = modelPreset?.roles.get(key);
         return (
-          <View key={index} style={styles.recordRow}>
-            <TextInput
-              accessibilityLabel={`${formatOmpSettingLabel(setting.path)} ${keyLabel} ${index + 1}`}
-              editable={!disabled}
-              value={key}
-              onChangeText={(newKey) => {
-                if (newKey !== key && Object.hasOwn(record, newKey)) {
-                  setKeyErrors((current) => ({
-                    ...current,
-                    [key]: `Another entry already uses ${newKey}.`,
-                  }));
-                  return;
-                }
-                setKeyErrors((current) => {
-                  const next = { ...current };
-                  delete next[key];
-                  delete next[newKey];
-                  return next;
-                });
-                onSet(replaceRecordKey(record, key, newKey));
-              }}
-              style={styles.scalarInput}
-            />
-            {keyErrors[key] ? (
-              <Text accessibilityRole="alert" style={styles.error}>
-                {keyErrors[key]}
-              </Text>
-            ) : null}
-            {setting.path.startsWith("task.") ? (
-              <AgentPicker
-                agents={agentCatalog.agents}
-                taken={Object.keys(record)}
-                disabled={disabled}
-                styles={styles}
-                onSelect={(name) => onSet(replaceRecordKey(record, key, name))}
+          <Fragment key={index}>
+            <View style={styles.recordRow}>
+              <TextInput
+                accessibilityLabel={`${formatOmpSettingLabel(setting.path)} ${keyLabel} ${index + 1}`}
+                editable={!disabled}
+                value={key}
+                onChangeText={(newKey) => {
+                  if (newKey !== key && Object.hasOwn(record, newKey)) {
+                    setKeyErrors((current) => ({
+                      ...current,
+                      [key]: `Another entry already uses ${newKey}.`,
+                    }));
+                    return;
+                  }
+                  setKeyErrors((current) => {
+                    const next = { ...current };
+                    delete next[key];
+                    delete next[newKey];
+                    return next;
+                  });
+                  onSet(replaceRecordKey(record, key, newKey));
+                }}
+                style={styles.scalarInput}
               />
-            ) : null}
-            <TextInput
-              accessibilityLabel={`${formatOmpSettingLabel(setting.path)} ${valueLabel} ${index + 1}`}
-              editable={!disabled}
-              value={textValue}
-              onChangeText={(newValue) => {
-                const next = { ...record };
-                if (fallbackChains || agentModels) {
-                  const selectors = newValue
-                    .split(",")
-                    .map((selector) => selector.trim())
-                    .filter(Boolean);
-                  next[key] = agentModels && selectors.length === 1 ? selectors[0] : selectors;
-                } else {
-                  next[key] = newValue;
-                }
-                onSet(next);
-              }}
-              style={styles.scalarInput}
-            />
-            {supportsModelPicker ? (
-              <OmpModelPicker
-                theme={theme}
-                models={modelCatalog.models}
-                aliases={
-                  setting.path === "modelRoles"
-                    ? []
-                    : aliasChoices(modelRoles, fallbackChains ? key : undefined)
-                }
-                role={
-                  setting.path === "task.agentAdvisor"
-                    ? "advisor"
-                    : setting.path === "task.agentPrewalk"
-                      ? ""
-                      : key.replace(/^@/u, "")
-                }
-                disabled={disabled}
-                loading={modelCatalog.loading}
-                error={modelCatalog.error}
-                onSelect={(selector) => {
+              {keyErrors[key] ? (
+                <Text accessibilityRole="alert" style={styles.error}>
+                  {keyErrors[key]}
+                </Text>
+              ) : null}
+              {setting.path.startsWith("task.") ? (
+                <AgentPicker
+                  agents={agentCatalog.agents}
+                  taken={Object.keys(record)}
+                  disabled={disabled}
+                  styles={styles}
+                  onSelect={(name) => onSet(replaceRecordKey(record, key, name))}
+                />
+              ) : null}
+              <TextInput
+                accessibilityLabel={`${formatOmpSettingLabel(setting.path)} ${valueLabel} ${index + 1}`}
+                editable={!disabled}
+                value={textValue}
+                onChangeText={(newValue) => {
                   const next = { ...record };
                   if (fallbackChains || agentModels) {
-                    next[key] = updatePickerValue(
-                      Array.isArray(rawValue)
-                        ? rawValue.filter((item): item is string => typeof item === "string")
-                        : typeof rawValue === "string"
-                          ? rawValue
-                          : [],
-                      selector,
-                      "append",
-                    );
+                    const selectors = newValue
+                      .split(",")
+                      .map((selector) => selector.trim())
+                      .filter(Boolean);
+                    next[key] = agentModels && selectors.length === 1 ? selectors[0] : selectors;
                   } else {
-                    next[key] = updatePickerValue(textValue, selector, "replace");
+                    next[key] = newValue;
                   }
                   onSet(next);
                 }}
+                style={styles.scalarInput}
               />
+              {supportsModelPicker ? (
+                <OmpModelPicker
+                  theme={theme}
+                  models={modelCatalog.models}
+                  aliases={
+                    setting.path === "modelRoles"
+                      ? []
+                      : aliasChoices(modelRoles, fallbackChains ? key : undefined)
+                  }
+                  role={
+                    setting.path === "task.agentAdvisor"
+                      ? "advisor"
+                      : setting.path === "task.agentPrewalk"
+                        ? ""
+                        : key.replace(/^@/u, "")
+                  }
+                  disabled={disabled}
+                  loading={modelCatalog.loading}
+                  error={modelCatalog.error}
+                  onSelect={(selector) => {
+                    const next = { ...record };
+                    if (fallbackChains || agentModels) {
+                      next[key] = updatePickerValue(
+                        Array.isArray(rawValue)
+                          ? rawValue.filter((item): item is string => typeof item === "string")
+                          : typeof rawValue === "string"
+                            ? rawValue
+                            : [],
+                        selector,
+                        "append",
+                      );
+                    } else {
+                      next[key] = updatePickerValue(textValue, selector, "replace");
+                    }
+                    onSet(next);
+                  }}
+                />
+              ) : null}
+              <RowButton
+                label={`Remove ${key || "routing entry"}`}
+                disabled={disabled}
+                styles={styles}
+                onPress={() => onSet(removeRecordKey(record, key))}
+              />
+            </View>
+            {modelPreset && presetSelector !== undefined ? (
+              <Text style={styles.muted}>
+                {presetSelector === null
+                  ? `Preset ${modelPreset.active} unsets this role`
+                  : `Preset ${modelPreset.active} sets this to ${presetSelector}`}
+              </Text>
             ) : null}
-            <RowButton
-              label={`Remove ${key || "routing entry"}`}
-              disabled={disabled}
-              styles={styles}
-              onPress={() => onSet(removeRecordKey(record, key))}
-            />
-          </View>
+          </Fragment>
         );
       })}
       <RowButton
@@ -400,8 +417,22 @@ function RecordRoutingEditor({
 export function StructuredRoutingEditor(props: StructuredRoutingEditorProps) {
   if (!isOmpStructuredSettingPath(props.setting.path)) return null;
   const parsed = parseOmpStructuredSettingValue(props.setting.path, props.value);
+  const preset = props.modelPreset;
   return (
     <View style={props.styles.recordList}>
+      {preset ? (
+        <SettingsSelect
+          label="Model preset"
+          hint="New sessions start on this preset. The roles it sets override these."
+          value={preset.active}
+          options={[
+            { label: "None", value: "" },
+            ...preset.names.map((name) => ({ label: name, value: name })),
+          ]}
+          disabled={props.disabled}
+          onValueChange={props.onPresetChange}
+        />
+      ) : null}
       {props.resetPending ? (
         <Text style={props.styles.muted}>{props.resetLabel} when changes are applied</Text>
       ) : props.setting.path === "cycleOrder" ? (
