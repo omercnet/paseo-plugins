@@ -5,6 +5,7 @@ import {
   loadReadyProviderSnapshot,
   lspTone,
   mcpTone,
+  ompSupportsRefresh,
   processTone,
   refreshProviderDiagnostics,
   rpcUiTone,
@@ -343,4 +344,24 @@ test("provider refresh asks for exactly the OMP providers it is given", async ()
     cacheProviders() {},
   });
   expect(requested).toEqual(["omp", "omp-work"]);
+});
+
+describe("ompSupportsRefresh", () => {
+  const v = (major: number, minor: number, patch: number, prerelease: string | null = null) => ({
+    major,
+    minor,
+    patch,
+    prerelease,
+  });
+  test("offers /refresh from 19.7.0 on", () => {
+    expect(ompSupportsRefresh(v(19, 7, 0))).toBe(true);
+    expect(ompSupportsRefresh(v(19, 7, 1, "beta.1"))).toBe(true);
+    expect(ompSupportsRefresh(v(20, 0, 0))).toBe(true);
+  });
+  test("hides it for older or unknown versions", () => {
+    expect(ompSupportsRefresh(v(19, 4, 11))).toBe(false);
+    expect(ompSupportsRefresh(v(19, 7, 0, "rc.1"))).toBe(false);
+    expect(ompSupportsRefresh(v(18, 9, 9))).toBe(false);
+    expect(ompSupportsRefresh(null)).toBe(false);
+  });
 });

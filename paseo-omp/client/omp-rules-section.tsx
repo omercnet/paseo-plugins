@@ -262,8 +262,8 @@ export function OmpRulesSection({
         <Text style={styles.sectionTitle}>Rules</Text>
         <Text style={styles.muted}>
           Watch rules step in when the agent writes something they match. Always-applied rules are
-          part of every prompt. Rulebook rules are listed by name and read when relevant. Changes
-          apply to new sessions, or after an agent reload.
+          part of every prompt. Rulebook rules are listed by name and read when relevant. Running
+          agents pick up changes at their next context refresh.
         </Text>
         <Text style={styles.muted}>
           Rules imported from other tools, such as Cursor or Windsurf, appear here only when they
