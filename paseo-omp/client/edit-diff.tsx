@@ -9,9 +9,15 @@ function fileLabel(file: OmpEditDiff["files"][number]): string {
   return file.path;
 }
 
+const LINE_COLOR = { "+": "statusSuccess", "-": "statusDanger" } as const;
+
+function lineColor(line: string, colors: PluginTimelineItemProps["theme"]["colors"]): string {
+  const token = LINE_COLOR[line[0] as keyof typeof LINE_COLOR];
+  return token ? colors[token] : colors.foregroundMuted;
+}
+
 export function OmpEditDiffCard({ item, theme }: PluginTimelineItemProps<OmpEditDiff>) {
-  const { foreground, foregroundMuted, border, surface1, statusDanger, statusSuccess } =
-    theme.colors;
+  const { foreground, foregroundMuted, border, surface1 } = theme.colors;
   const code = { fontFamily: "monospace", fontSize: 12 } as const;
   const { files, dir, omittedFiles } = item.data;
   const total = files.length + omittedFiles;
@@ -34,15 +40,15 @@ export function OmpEditDiffCard({ item, theme }: PluginTimelineItemProps<OmpEdit
           <Text style={{ color: foreground, fontSize: 13, fontWeight: "500" }} selectable>
             {fileLabel(file)}
           </Text>
-          {(file.diff === "" ? [] : file.diff.split("\n")).map((line, index) => {
-            const color =
-              line[0] === "+" ? statusSuccess : line[0] === "-" ? statusDanger : foregroundMuted;
-            return (
-              <Text key={`${index}:${line}`} style={{ ...code, color }} selectable>
-                {line === "" ? "\u2026" : line}
-              </Text>
-            );
-          })}
+          {(file.diff === "" ? [] : file.diff.split("\n")).map((line, index) => (
+            <Text
+              key={`${index}:${line}`}
+              style={{ ...code, color: lineColor(line, theme.colors) }}
+              selectable
+            >
+              {line === "" ? "\u2026" : line}
+            </Text>
+          ))}
           {file.truncated ? (
             <Text style={{ color: foregroundMuted, fontSize: 12 }}>Diff truncated</Text>
           ) : null}

@@ -21,11 +21,13 @@ export const ompEditDiffSchema = z.object({
 export type OmpEditDiff = z.infer<typeof ompEditDiffSchema>;
 
 /**
- * Diff characters kept across all files. A UTF-16 unit serializes to at most 3 UTF-8 bytes, so
- * this plus the file cap stays well under the 64 KiB plugin item data limit.
+ * Diff characters kept across all files, files listed, and characters kept per path. A UTF-16
+ * unit serializes to at most 6 bytes of JSON (a `\u0001` escape), so 6,000 diff characters plus
+ * 41 paths of 100 stay under the 64 KiB plugin item data limit with room for the JSON around them.
  */
-const MAX_DIFF_CHARS = 8_000;
+const MAX_DIFF_CHARS = 6_000;
 const MAX_FILES = 20;
+const MAX_PATH_CHARS = 100;
 
 const editRowSchema = z.object({
   name: z.literal("edit"),
@@ -57,6 +59,11 @@ function clip(diff: string, budget: number): string {
   return cut > 0 ? diff.slice(0, cut) : "";
 }
 
+/** Keeps the end of a long path, where the file name is. */
+function capPath(path: string): string {
+  return path.length <= MAX_PATH_CHARS ? path : `\u2026${path.slice(1 - MAX_PATH_CHARS)}`;
+}
+
 /** The `/`-terminated directory prefix every path shares, or "" when they share none. */
 export function commonDirPrefix(paths: readonly string[]): string {
   const [first = [], ...rest] = paths.map((path) => path.split("/").slice(0, -1));
@@ -71,8 +78,9 @@ export function commonDirPrefix(paths: readonly string[]): string {
 
 /**
  * Replaces a completed multi-file `edit` row with a read-only per-file diff card. Paseo maps a
- * single-file result through `details.path`, but a multi-file result only has `perFileResults`,
- * so the built-in provider leaves it as an unknown row.
+ * single-file result through `details.path` and a hashline edit through the input's first
+ * `[path#TAG]` header, so this only sees multi-file edits in OMP's other modes (the default
+ * `sloppy`, `replace`, `patch`, `apply_patch`), whose result has no path, only `perFileResults`.
  */
 export function transformOmpEditDiffItem(item: unknown) {
   const row = editRowSchema.safeParse(item);
@@ -87,14 +95,14 @@ export function transformOmpEditDiffItem(item: unknown) {
     const diff = clip(full, budget);
     budget -= diff.length;
     return {
-      path: file.path.slice(prefix.length),
+      path: capPath(file.path.slice(prefix.length)),
       ...(file.op ? { op: file.op } : {}),
-      ...(file.sourcePath ? { from: file.sourcePath.slice(prefix.length) } : {}),
+      ...(file.sourcePath ? { from: capPath(file.sourcePath.slice(prefix.length)) } : {}),
       diff,
       truncated: diff.length < full.length,
     };
   });
-  const dir = prefix === "/" ? prefix : prefix.slice(0, -1);
+  const dir = capPath(prefix === "/" ? prefix : prefix.slice(0, -1));
   const data: OmpEditDiff = { files, dir, omittedFiles: results.length - files.length };
   return {
     items: [

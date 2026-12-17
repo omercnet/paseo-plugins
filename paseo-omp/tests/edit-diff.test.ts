@@ -67,6 +67,19 @@ describe("OMP multi-file edit diff", () => {
     expect(commonDirPrefix(paths)).toBe(prefix);
   });
 
+  test("keeps worst-case escaped diffs and long paths under the plugin data limit", () => {
+    const diff = Array.from({ length: 4_000 }, () => `+1|${"\u0001".repeat(200)}`).join("\n");
+    const long = `${"\u0001".repeat(5_000)}.ts`;
+    const files = Array.from({ length: 30 }, (_, index) => ({
+      path: `/${index}${long}`,
+      sourcePath: `/old${index}${long}`,
+      diff,
+    }));
+    const data = transformOmpEditDiffItem(multiFileRow(files))?.items[0]?.data;
+    expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThan(64 * 1024);
+    expect(data?.files[0]?.path.endsWith(".ts")).toBe(true);
+  });
+
   test("keeps huge diffs and file lists under the plugin data limit", () => {
     const line = `+1|${"x".repeat(200)}`;
     const big = Array.from({ length: 2_000 }, () => line).join("\n");
