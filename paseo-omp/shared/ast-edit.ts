@@ -6,7 +6,8 @@ export const ompAstEditSchema = z.object({
   files: z
     .array(
       z.object({
-        path: z.string().min(1),
+        /** Empty when OMP printed no header: a single-file preview without hashline anchors. */
+        path: z.string(),
         changes: z
           .array(
             z.object({
@@ -24,32 +25,46 @@ export type OmpAstEdit = z.infer<typeof ompAstEditSchema>;
 
 const PROPOSAL = /^Staged as a proposal\b/u;
 const TAG = "#[0-9A-Fa-f]{2,8}";
-/** `[a.ts#387A]` heads a single-file preview. */
+/** `[a.ts#387A]` heads a single-file preview in hashline mode. */
 const SINGLE_FILE = new RegExp(`^\\[(.+)${TAG}\\]$`, "u");
-/** `## b.ts#D8CE (1 replacement)` is a file in a directory preview; `# sub/` is a directory. */
-const TREE_FILE = new RegExp(`^(#+) (.+)${TAG} \\(\\d+ replacements?\\)$`, "u");
+/**
+ * `## b.ts#D8CE (1 replacement)` is a file in a directory preview; `# sub/` is a directory.
+ * Without hashline anchors (any other `edit.mode`, the default since OMP 19.5) the `#TAG` is absent.
+ */
+const TREE_FILE = new RegExp(`^(#+) (.+?)(?:${TAG})? \\(\\d+ replacements?\\)$`, "u");
+const ANCHORED_TREE_FILE = new RegExp(`^#+ .+${TAG} \\(\\d+ replacements?\\)$`, "u");
 const TREE_DIRECTORY = /^(#+) (.+\/)$/u;
-const CHANGE = /^([-+])(\d+):(.*)$/u;
+/** Hashline mode prints `-LINE:text`; plain mode prints `-LINE:COLUMN text`. */
+const ANCHORED_CHANGE = /^([-+])(\d+):(.*)$/u;
+const PLAIN_CHANGE = /^([-+])(\d+):\d+ (.*)$/u;
 
 type FileChanges = OmpAstEdit["files"][number]["changes"];
 
 /**
- * Parses the preview text OMP's `ast_edit` returns in its default hashline mode: a header per file
- * (`[path#TAG]`, or a `#` tree for several files) followed by `-LINE:before` / `+LINE:after`
- * pairs. Returns `undefined` unless every line is recognized, so any other output (plain
- * line/column mode, no matches, parse issues, a truncation notice) keeps its original row.
+ * Parses the preview text OMP's `ast_edit` returns: a header per file (`[path#TAG]`, or a `#` tree
+ * for several files) followed by `-LINE:before` / `+LINE:after` pairs. Without hashline anchors a
+ * tree header has no tag, changes are `-LINE:COLUMN before`, and a single file has no header at all.
+ * Returns `undefined` unless every line is recognized, so any other output (no matches, parse
+ * issues, a truncation notice) keeps its original row.
  */
 export function parseOmpAstEdit(text: string): OmpAstEdit | undefined {
+  const lines = text.split(/\r?\n/u);
+  const anchored = lines.some((line) => SINGLE_FILE.test(line) || ANCHORED_TREE_FILE.test(line));
+  const changePattern = anchored ? ANCHORED_CHANGE : PLAIN_CHANGE;
   const files = new Map<string, FileChanges>();
   const directories: string[] = [];
   let current: FileChanges | undefined;
   let removed: { line: number; before: string } | undefined;
-  for (const line of text.split(/\r?\n/u)) {
+  for (const line of lines) {
     if (line.trim() === "" || PROPOSAL.test(line)) continue;
-    const change = CHANGE.exec(line);
+    const change = changePattern.exec(line);
     if (change) {
       const number = Number(change[2]);
       const content = change[3] ?? "";
+      if (!current && !anchored && files.size === 0) {
+        current = [];
+        files.set("", current);
+      }
       if (!current) return undefined;
       if (change[1] === "-") {
         if (removed) return undefined;

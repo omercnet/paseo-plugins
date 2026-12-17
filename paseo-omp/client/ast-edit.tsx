@@ -27,9 +27,11 @@ export function OmpAstEditCard({ item, theme }: PluginTimelineItemProps<OmpAstEd
       <Text style={{ color: foregroundMuted, fontSize: 13 }}>{countLabel(item.data)}</Text>
       {item.data.files.map((file) => (
         <View key={file.path} style={{ gap: 2 }}>
-          <Text style={{ color: foreground, fontSize: 13, fontWeight: "500" }} selectable>
-            {file.path}
-          </Text>
+          {file.path ? (
+            <Text style={{ color: foreground, fontSize: 13, fontWeight: "500" }} selectable>
+              {file.path}
+            </Text>
+          ) : null}
           {file.changes.map((change, index) => (
             <View key={`${index}:${change.line}`} style={{ gap: 1 }}>
               <View style={{ flexDirection: "row", gap: 8 }}>
