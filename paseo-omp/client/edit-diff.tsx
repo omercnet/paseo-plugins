@@ -9,11 +9,10 @@ function fileLabel(file: OmpEditDiff["files"][number]): string {
   return file.path;
 }
 
-const LINE_COLOR = { "+": "statusSuccess", "-": "statusDanger" } as const;
-
 function lineColor(line: string, colors: PluginTimelineItemProps["theme"]["colors"]): string {
-  const token = LINE_COLOR[line[0] as keyof typeof LINE_COLOR];
-  return token ? colors[token] : colors.foregroundMuted;
+  if (line.startsWith("+")) return colors.statusSuccess;
+  if (line.startsWith("-")) return colors.statusDanger;
+  return colors.foregroundMuted;
 }
 
 export function OmpEditDiffCard({ item, theme }: PluginTimelineItemProps<OmpEditDiff>) {
