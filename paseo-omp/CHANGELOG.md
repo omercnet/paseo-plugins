@@ -1,5 +1,20 @@
 # Changelog
 
+## [6.1.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.0.0...paseo-omp-v6.1.0) (2026-12-17)
+
+
+### Features
+
+* **paseo-omp:** add Apply now (/refresh) to the MCP popover for omp 19.7+ ([#814](https://github.com/omercnet/paseo-plugins/issues/814)) ([3030a68](https://github.com/omercnet/paseo-plugins/commit/3030a68745766cf8beb0d6d8ddeb509aceec6732))
+* **paseo-omp:** show multi-file edit results as a per-file diff card ([#817](https://github.com/omercnet/paseo-plugins/issues/817)) ([06603f8](https://github.com/omercnet/paseo-plugins/commit/06603f8c9e1a44dd1834c37d760834df34fa3cf9))
+* **paseo-omp:** show the active model preset in the routing editor ([#816](https://github.com/omercnet/paseo-plugins/issues/816)) ([400d0b5](https://github.com/omercnet/paseo-plugins/commit/400d0b5fef70d70366e37456b09185ca25fae74b))
+
+
+### Bug Fixes
+
+* **paseo-omp:** show the ast_edit diff card without hashline anchors ([#815](https://github.com/omercnet/paseo-plugins/issues/815)) ([e0694c5](https://github.com/omercnet/paseo-plugins/commit/e0694c5cbe88b5bd9a452502c792309e1e0fa876))
+* **paseo-omp:** steer each reset window's auto-redeem setting ([#813](https://github.com/omercnet/paseo-plugins/issues/813)) ([46dcef0](https://github.com/omercnet/paseo-plugins/commit/46dcef02fc938efc054b679c6a1f9891a482ca41))
+
 ## [6.0.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v5.8.4...paseo-omp-v6.0.0) (2026-12-11)
 
 
