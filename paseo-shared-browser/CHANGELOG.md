@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.0.2](https://github.com/omercnet/paseo-plugins/compare/shared-browser-v5.0.1...shared-browser-v5.0.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **deps:** update dependency agent-browser to v0.45.1 ([#819](https://github.com/omercnet/paseo-plugins/issues/819)) ([2199f0d](https://github.com/omercnet/paseo-plugins/commit/2199f0d3cc3bf7468ac287b4f12b70bd152aeb47))
+
 ## [5.0.1](https://github.com/omercnet/paseo-plugins/compare/shared-browser-v5.0.0...shared-browser-v5.0.1) (2026-12-17)
 
 
