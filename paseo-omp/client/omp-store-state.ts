@@ -1,6 +1,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { listOmpProviders, type OmpProvider, type OmpStore } from "../shared/omp-store";
+import { getOmpProviderHealth, type OmpProviderHealth } from "../shared/provider-diagnostics";
 
 export function ompStoreKey(store?: OmpStore): string {
   return store?.profile
@@ -39,6 +40,24 @@ export function useOmpProviders(): readonly OmpProvider[] {
 /** The agent's provider when it runs OMP; undefined for any other provider. */
 export function useOmpProvider(provider: string | null | undefined): OmpProvider | undefined {
   return useOmpProviders().find((candidate) => candidate.id === provider);
+}
+
+/** The agent's `omp --version`, undefined until known. Shares the config surface's cached probe. */
+export function useOmpBinaryVersion(
+  omp: OmpProvider | undefined,
+  cwd: string | undefined,
+): OmpProviderHealth["binary"]["version"] | undefined {
+  const loadHealth = useRpc(getOmpProviderHealth);
+  const health = useQuery({
+    queryKey: ["paseo-omp", "provider-health", ompStoreKey(omp?.store), cwd ?? "global"],
+    queryFn: () =>
+      loadHealth({
+        ...(omp?.store ? { store: omp.store } : {}),
+        ...(cwd ? { cwd } : {}),
+      }),
+    enabled: omp !== undefined,
+  });
+  return health.data?.binary.version;
 }
 
 /** Like `useOmpProvider`, with whether the daemon's provider list has loaded. */

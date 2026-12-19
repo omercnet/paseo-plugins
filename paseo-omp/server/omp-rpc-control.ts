@@ -5,10 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OMP_PROXY_COMMANDS } from "./omp-rpc-proxy";
 
-export type OmpProxyCommand = { type: (typeof OMP_PROXY_COMMANDS)[number] } & Record<
-  string,
-  string
->;
+/** The one non-string command: OMP's local handoff, which neither calls a model nor changes the session. */
+export const OMP_LOCAL_HANDOFF = { type: "handoff", local: true } as const;
+
+export type OmpProxyCommand =
+  | ({ type: (typeof OMP_PROXY_COMMANDS)[number] } & Record<string, string>)
+  | typeof OMP_LOCAL_HANDOFF;
 
 /** OMP answered the command with `success: false`; `message` is OMP's own text. */
 export class OmpProxyCommandError extends Error {}

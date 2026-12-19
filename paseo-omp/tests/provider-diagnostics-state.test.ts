@@ -5,6 +5,7 @@ import {
   loadReadyProviderSnapshot,
   lspTone,
   mcpTone,
+  ompSupportsLocalHandoff,
   ompSupportsRefresh,
   ompSupportsReloadModes,
   processTone,
@@ -384,5 +385,27 @@ describe("ompSupportsReloadModes", () => {
     expect(ompSupportsReloadModes(v(19, 7, 1, "rc.1"))).toBe(false);
     expect(ompSupportsReloadModes(v(18, 9, 9))).toBe(false);
     expect(ompSupportsReloadModes(null)).toBe(false);
+  });
+});
+
+describe("ompSupportsLocalHandoff", () => {
+  const v = (major: number, minor: number, patch: number, prerelease: string | null = null) => ({
+    major,
+    minor,
+    patch,
+    prerelease,
+  });
+  test("is on from 19.8.3 on", () => {
+    expect(ompSupportsLocalHandoff(v(19, 8, 3))).toBe(true);
+    expect(ompSupportsLocalHandoff(v(19, 8, 4, "beta.1"))).toBe(true);
+    expect(ompSupportsLocalHandoff(v(19, 9, 0))).toBe(true);
+    expect(ompSupportsLocalHandoff(v(20, 0, 0))).toBe(true);
+  });
+  test("is off for older, prerelease and unknown versions", () => {
+    expect(ompSupportsLocalHandoff(v(19, 8, 2))).toBe(false);
+    expect(ompSupportsLocalHandoff(v(19, 7, 9))).toBe(false);
+    expect(ompSupportsLocalHandoff(v(18, 99, 99))).toBe(false);
+    expect(ompSupportsLocalHandoff(v(19, 8, 3, "rc.1"))).toBe(false);
+    expect(ompSupportsLocalHandoff(null)).toBe(false);
   });
 });

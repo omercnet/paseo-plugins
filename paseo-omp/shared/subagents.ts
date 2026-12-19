@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export const OMP_SUBAGENT_STEER_MAX_LENGTH = 16_384;
 export const OMP_SUBAGENT_DESCRIPTION_MAX_LENGTH = 512;
+export const OMP_BRIEF_PATH_MAX_LENGTH = 4_096;
 
 const AgentIdSchema = z.string().min(1).max(256);
 const SubagentIdSchema = z.string().min(1).max(256);
@@ -35,6 +36,14 @@ export const steerOmpSubagent = defineRpc({
   output: z.object({ accepted: z.literal(true) }),
 });
 
+/** Saves OMP's local handoff brief, without a model call or a session change. */
+export const saveOmpBrief = defineRpc({
+  name: "paseo-omp.save-brief",
+  input: z.object({ agentId: AgentIdSchema }),
+  /** `savedPath` is `null` when the session has no recorded task to brief yet. */
+  output: z.object({ savedPath: z.string().min(1).max(OMP_BRIEF_PATH_MAX_LENGTH).nullable() }),
+});
+
 export const OMP_SUBAGENT_STRIP_KIND = "omp-subagents";
 export const MAX_OMP_SUBAGENT_STRIP_ENTRIES = 64;
 
@@ -51,6 +60,13 @@ export const OmpSubagentControlsSchema = z.enum([
   "unsupported",
 ]);
 export type OmpSubagentControls = z.infer<typeof OmpSubagentControlsSchema>;
+
+/** The per-agent status the strip's note reads, for surfaces that need the proxy on this agent. */
+export const getOmpSubagentControls = defineRpc({
+  name: "paseo-omp.get-subagent-controls",
+  input: z.object({ agentId: AgentIdSchema }),
+  output: z.object({ controls: OmpSubagentControlsSchema }),
+});
 
 /**
  * The running subagents of one `task` call, rendered below its tool card. `controls` and `handle`

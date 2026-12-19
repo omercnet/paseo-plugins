@@ -199,7 +199,9 @@ function request(line) {
   }
   if (message?.type !== "request" || !Number.isSafeInteger(message.id)) return;
   const commandType = message.command?.type;
-  if (!COMMANDS.has(commandType) || inputEnded) {
+  // A model handoff replaces the session, so only the exact local form crosses.
+  const handoff = commandType === "handoff" && message.command.local === true && Object.keys(message.command).length === 2;
+  if (!(COMMANDS.has(commandType) || handoff) || inputEnded) {
     send({ type: "response", id: message.id, success: false, error: "refused" });
     return;
   }

@@ -20,14 +20,10 @@ const state = vi.hoisted(() => ({
 vi.mock("@getpaseo/plugin/client", () => ({
   useAgent: () => ({ provider: "omp", status: "idle", cwd: "/work/repo" }),
   usePaseo: () => ({ agents: { ref: () => ({ send: state.send }) } }),
-  useRpc: () => vi.fn(),
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({ TextInput: () => null }));
-vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: state.version ? { binary: { version: state.version } } : undefined }),
-}));
 vi.mock("../client/omp-store-state", () => ({
-  ompStoreKey: () => "default",
+  useOmpBinaryVersion: () => state.version,
   useOmpProvider: () => ({ id: "omp" }),
 }));
 vi.mock("../client/popover-frame", () => ({
