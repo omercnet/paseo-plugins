@@ -12,9 +12,14 @@ import { buildOmpMcpServerCommand, type OmpMcpServerAction } from "../shared/mcp
 import { getOmpProviderHealth } from "../shared/provider-diagnostics";
 import { ompStoreKey, useOmpProvider } from "./omp-store-state";
 import { PopoverFrame } from "./popover-frame";
-import { ompSupportsRefresh } from "./provider-diagnostics-state";
+import { ompSupportsRefresh, ompSupportsReloadModes } from "./provider-diagnostics-state";
 
 const REFRESH_COMMAND = "/refresh";
+
+const RELOAD_ACTIONS = [
+  { label: "Reload, keep cache", command: "/reload keep" },
+  { label: "Reload with subagents", command: "/reload tree" },
+] as const;
 
 const GENERAL_ACTIONS = [
   { label: "List servers", command: "/mcp list" },
@@ -96,6 +101,7 @@ function McpBody({ theme, layout, close, agentId }: PluginComposerPillPopoverPro
     enabled: !unavailable,
   });
   const canRefresh = ompSupportsRefresh(health.data?.binary.version);
+  const canReloadModes = ompSupportsReloadModes(health.data?.binary.version);
 
   async function send(command: string): Promise<void> {
     setPendingCommand(command);
@@ -189,6 +195,33 @@ function McpBody({ theme, layout, close, agentId }: PluginComposerPillPopoverPro
           <Text style={styles.muted}>
             OMP holds MCP and tool changes while the prompt cache is warm. Apply now sends /refresh,
             which costs one cache break.
+          </Text>
+        </View>
+      ) : null}
+      {canReloadModes ? (
+        <View style={styles.actions}>
+          {RELOAD_ACTIONS.map((action) => (
+            <Pressable
+              key={action.command}
+              accessibilityRole="button"
+              accessibilityLabel={action.label}
+              disabled={pendingCommand !== null}
+              onPress={() => void send(action.command)}
+              style={({ pressed }) => [
+                styles.action,
+                pressed ? styles.actionPressed : null,
+                pendingCommand !== null ? styles.actionDisabled : null,
+              ]}
+            >
+              <Text style={styles.actionText}>
+                {pendingCommand === action.command ? "Sending…" : action.label}
+              </Text>
+            </Pressable>
+          ))}
+          <Text style={styles.muted}>
+            Keep cache sends /reload keep: reloads without breaking the prompt cache, and changes
+            apply at the next refresh. With subagents sends /reload tree: also reloads live
+            subagents, which breaks the cache once.
           </Text>
         </View>
       ) : null}
