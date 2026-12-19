@@ -6,6 +6,7 @@ import { Pressable, Text, View } from "react-native";
 import {
   commitPickerSelection,
   filterModelChoices,
+  includedPricingText,
   type OmpModelPickerChoice,
   type OmpModelPickerModel,
   thinkingSelectorChoice,
@@ -230,6 +231,7 @@ function ModelResult({
     model.imageInput ? "Image input" : "Text input",
     formatContextWindow(model.contextWindow),
   ].join(" · ");
+  const pricingText = includedPricingText(model);
   return (
     <View style={styles.result}>
       <Pressable
@@ -246,6 +248,7 @@ function ModelResult({
         </View>
         <Text style={styles.selector}>{model.selector}</Text>
         <Text style={styles.metadata}>{capabilityText}</Text>
+        {pricingText ? <Text style={styles.metadata}>{pricingText}</Text> : null}
         {choice.recommended ? (
           <Text style={styles.provenance}>Matches this role’s capabilities</Text>
         ) : null}

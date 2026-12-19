@@ -4,6 +4,7 @@ import {
   commitPickerSelection,
   filterModelChoices,
   formatModelSelector,
+  includedPricingText,
   normalizeOmpModels,
   type OmpModelPickerChoice,
   roleCapabilityMatch,
@@ -46,6 +47,25 @@ const candidates: OmpModelCandidate[] = [
 ];
 
 const models = normalizeOmpModels(candidates);
+
+describe("OMP model pricing text", () => {
+  const cost = { input: 2, output: 10.5, cacheRead: 0.1, cacheWrite: 2.5 };
+
+  test("shows included list prices instead of a charge, and nothing for older output", () => {
+    const [pass, bare, paid, passNoRates] = normalizeOmpModels([
+      { ...candidates[0], pricingStatus: "included", cost },
+      candidates[0],
+      { ...candidates[0], pricingStatus: "variable", cost },
+      { ...candidates[0], pricingStatus: "included" },
+    ]);
+    expect(includedPricingText(pass)).toBe("Included in plan · list $2/$10.5 per M");
+    expect(includedPricingText(passNoRates)).toBe("Included in plan");
+    expect(includedPricingText(bare)).toBeUndefined();
+    expect(includedPricingText(paid)).toBeUndefined();
+    expect(bare).not.toHaveProperty("pricingStatus");
+    expect(bare).not.toHaveProperty("cost");
+  });
+});
 
 function choiceSelector(choice: OmpModelPickerChoice): string {
   return choice.kind === "alias" ? choice.selector : choice.model.selector;

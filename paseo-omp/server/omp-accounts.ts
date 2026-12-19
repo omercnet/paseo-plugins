@@ -156,6 +156,7 @@ const UsageReportSchema = z.object({
       email: z.string().nullish(),
       plan: z.string().nullish(),
       planType: z.string().nullish(),
+      subscriptionPlan: z.string().nullish(),
       orgName: z.string().nullish(),
     })
     .nullish(),
@@ -781,7 +782,11 @@ function labelWithTags(
   const orgName = metadata?.orgName?.trim() || null;
   const tags = accountTags({
     // A blank planType must not hide a plan the report names, as in the quota popover.
-    plan: metadata?.planType?.trim() || metadata?.plan?.trim() || null,
+    plan:
+      metadata?.planType?.trim() ||
+      metadata?.plan?.trim() ||
+      metadata?.subscriptionPlan?.trim() ||
+      null,
     organization: orgName,
     email: metadata?.email?.trim() || null,
   });

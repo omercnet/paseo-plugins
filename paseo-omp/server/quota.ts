@@ -54,6 +54,7 @@ const CachedReportSchema = z.object({
       .object({
         plan: z.string().nullish(),
         planType: z.string().nullish(),
+        subscriptionPlan: z.string().nullish(),
         orgName: z.string().nullish(),
       })
       .nullish(),
@@ -88,7 +89,12 @@ function readCachedReports(database: DatabaseSync): CachedReport[] {
     if (!parsed.success) return [];
     const { provider, fetchedAt, metadata } = parsed.data.value;
     // A blank planType must not hide a plan the report names.
-    const plan = metadata?.planType?.trim() || metadata?.plan?.trim() || null;
+    // OMP 19.8's omp pass reports its plan as `subscriptionPlan`.
+    const plan =
+      metadata?.planType?.trim() ||
+      metadata?.plan?.trim() ||
+      metadata?.subscriptionPlan?.trim() ||
+      null;
     const organization = metadata?.orgName?.trim() || null;
     return [
       {

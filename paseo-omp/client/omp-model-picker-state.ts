@@ -11,6 +11,8 @@ export type OmpModelPickerModel = {
   imageInput: boolean;
   contextWindow?: number;
   thinkingLevels: readonly string[];
+  pricingStatus?: OmpModelCandidate["pricingStatus"];
+  cost?: OmpModelCandidate["cost"];
 };
 
 export type OmpModelPickerChoice =
@@ -44,7 +46,20 @@ export function normalizeOmpModels(models: readonly OmpModelCandidate[]): OmpMod
       ? {}
       : { contextWindow: model.contextWindow }),
     thinkingLevels: model.thinkingLevels,
+    ...(model.pricingStatus === undefined ? {} : { pricingStatus: model.pricingStatus }),
+    ...(model.cost === undefined ? {} : { cost: model.cost }),
   }));
+}
+
+const perMillion = (rate: number) => `$${Number(rate.toFixed(4))}`;
+
+/** A pass model's rates are list prices, not charges: say so instead of showing them as a price. */
+export function includedPricingText(model: OmpModelPickerModel): string | undefined {
+  if (model.pricingStatus !== "included") return undefined;
+  const { cost } = model;
+  return cost && (cost.input > 0 || cost.output > 0)
+    ? `Included in plan · list ${perMillion(cost.input)}/${perMillion(cost.output)} per M`
+    : "Included in plan";
 }
 
 export function aliasChoices(
