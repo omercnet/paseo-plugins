@@ -57,10 +57,10 @@ const PURGE_SCOPES: readonly ChoiceOption<PurgeScope>[] = [
   { value: "source", label: "Source" },
 ];
 
-/** What `ctx_purge` removes per scope: a session purge deletes only its journal, never indexed sources. */
-const PURGE_CONSEQUENCE: Readonly<Record<PurgeScope, string>> = {
+/** What `ctx_purge` removes per scope: a session purge also deletes the sources that session indexed. */
+export const PURGE_CONSEQUENCE: Readonly<Record<PurgeScope, string>> = {
   project: "Every agent working in this project loses its recorded activity and indexed sources.",
-  session: "The session's recorded activity and resume state are deleted; indexed sources stay.",
+  session: "The session's recorded activity, resume state and the sources it indexed are deleted.",
   source: "Every agent working in this project loses it.",
 };
 
