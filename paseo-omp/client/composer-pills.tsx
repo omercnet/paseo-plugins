@@ -7,17 +7,24 @@ import {
 } from "@getpaseo/plugin/client";
 import { ComposerPill, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { type ComposerPillKey, composerPillSettings } from "../shared/composer-pill-settings";
 import { listHubProcesses } from "../shared/hub";
-import { getOmpSubagentControls, saveOmpBrief } from "../shared/subagents";
+import type { OmpVersion } from "../shared/provider-diagnostics";
+import {
+  getOmpSessionCapabilities,
+  getOmpSubagentControls,
+  type OmpSessionCapabilities,
+  saveOmpBrief,
+  setOmpPlanMode,
+} from "../shared/subagents";
 import { OMP_ICON } from "./hub-icon";
 import { HubPopover } from "./hub-popover";
 import { summarizeHubProcesses } from "./hub-status";
 import { McpPopover } from "./mcp-popover";
 import { MemoryPopover } from "./memory-popover";
 import { useOmpBinaryVersion, useOmpProvider } from "./omp-store-state";
-import { ompSupportsLocalHandoff } from "./provider-diagnostics-state";
+import { ompSupportsLocalHandoff, ompSupportsSessionState } from "./provider-diagnostics-state";
 import { quotaProviderIcon } from "./provider-icon";
 import { QuotaPopover, useAgentQuotas } from "./quota-popover";
 import { quotaSeverityForProvider, quotaSummaryForProvider } from "./quota-state";
@@ -46,29 +53,36 @@ function McpPill({ agentId, openPopover }: PluginComposerPillItemProps) {
   );
 }
 
-/** Saves OMP's local handoff brief through the subagent-control proxy; no model call, session unchanged. */
-function BriefPill({ agentId }: PluginComposerPillItemProps) {
-  const enabled = usePillEnabled("brief");
+/**
+ * True for an OMP agent on a version that supports the surface and that the subagent-control proxy
+ * is attached to: the strip's per-agent status, since only an attached agent takes proxy commands.
+ */
+function useAttachedOmp(
+  agentId: string,
+  enabled: boolean,
+  supports: (version: OmpVersion | null | undefined) => boolean,
+): boolean {
   const agent = useAgent(agentId, ({ provider, cwd }) => ({ provider, cwd }));
   const omp = useOmpProvider(agent?.provider);
   const version = useOmpBinaryVersion(omp, agent?.cwd);
-  const save = useRpc(saveOmpBrief);
-  const toast = useToast();
   const loadControls = useRpc(getOmpSubagentControls);
-  // The strip's per-agent status: only an agent the proxy is attached to can save a brief.
+  const supported = enabled && omp !== undefined && supports(version);
   const controls = useQuery({
     queryKey: ["paseo-omp", "subagent-controls", agentId],
     queryFn: () => loadControls({ agentId }),
-    enabled: enabled && omp && ompSupportsLocalHandoff(version),
+    enabled: supported,
     refetchInterval: CONTROLS_POLL_MS,
   });
-  if (
-    !enabled ||
-    !omp ||
-    controls.data?.controls !== "attached" ||
-    !ompSupportsLocalHandoff(version)
-  )
-    return null;
+  return supported && controls.data?.controls === "attached";
+}
+
+/** Saves OMP's local handoff brief through the subagent-control proxy; no model call, session unchanged. */
+function BriefPill({ agentId }: PluginComposerPillItemProps) {
+  const enabled = usePillEnabled("brief");
+  const attached = useAttachedOmp(agentId, enabled, ompSupportsLocalHandoff);
+  const save = useRpc(saveOmpBrief);
+  const toast = useToast();
+  if (!attached) return null;
   return (
     <ComposerPill
       icon="FileText"
@@ -81,6 +95,85 @@ function BriefPill({ agentId }: PluginComposerPillItemProps) {
           else toast.show("No brief saved: the session has no recorded task yet.");
         } catch (cause) {
           toast.error(subagentRequestError(cause));
+        }
+      }}
+    />
+  );
+}
+
+/**
+ * The agent's OMP session capabilities, polled while the proxy is attached; undefined until read
+ * and while detached, since the query keeps its last answer after it stops fetching.
+ */
+function useSessionCapabilities(agentId: string, enabled: boolean) {
+  const attached = useAttachedOmp(agentId, enabled, ompSupportsSessionState);
+  const load = useRpc(getOmpSessionCapabilities);
+  const query = useQuery({
+    queryKey: ["paseo-omp", "session-capabilities", agentId],
+    queryFn: () => load({ agentId }),
+    enabled: attached,
+    refetchInterval: CONTROLS_POLL_MS,
+  });
+  return { data: attached ? query.data : undefined, refetch: query.refetch };
+}
+
+function sessionCapabilityLabels(capabilities: OmpSessionCapabilities): string[] {
+  const labels: string[] = [];
+  if (capabilities.planMode) labels.push("Plan");
+  if (capabilities.advisorsEnabled)
+    labels.push(capabilities.advisors > 0 ? `Advisors ${capabilities.advisors}` : "Advisors");
+  if (capabilities.extendedContext) labels.push("Extended context");
+  return labels;
+}
+
+/** Read-only: which session capabilities are on. Fast has Paseo's own toggle, so it is not repeated. */
+function SessionPill({ agentId }: PluginComposerPillItemProps) {
+  const enabled = usePillEnabled("session");
+  const capabilities = useSessionCapabilities(agentId, enabled).data;
+  if (!enabled || !capabilities) return null;
+  const labels = sessionCapabilityLabels(capabilities);
+  if (labels.length === 0) return null;
+  return (
+    <ComposerPill
+      icon="Layers"
+      label={labels.join(", ")}
+      title="OMP session capabilities that are on. Change them in OMP."
+      onPress={() => {}}
+    />
+  );
+}
+
+/** Switches OMP's plan mode with `/plan on|off`. Paseo still shows and answers the plan approval. */
+function PlanPill({ agentId }: PluginComposerPillItemProps) {
+  const enabled = usePillEnabled("plan");
+  const capabilities = useSessionCapabilities(agentId, enabled);
+  const setPlanMode = useRpc(setOmpPlanMode);
+  const toast = useToast();
+  const pending = useRef(false);
+  if (!enabled || !capabilities.data) return null;
+  const planMode = capabilities.data.planMode;
+  return (
+    <ComposerPill
+      icon="ListChecks"
+      label={planMode ? "Plan: on" : "Plan: off"}
+      title={planMode ? "Turn OMP plan mode off" : "Turn OMP plan mode on"}
+      onPress={async () => {
+        // A press while the last one is in flight would send the same prompt twice.
+        if (pending.current) return;
+        pending.current = true;
+        try {
+          const result = await setPlanMode({ agentId, enabled: !planMode });
+          if (result.planMode === planMode)
+            toast.show(
+              "OMP left plan mode unchanged. It may be disabled in OMP settings or blocked by another mode.",
+            );
+        } catch (cause) {
+          toast.error(subagentRequestError(cause));
+        }
+        try {
+          await capabilities.refetch();
+        } finally {
+          pending.current = false;
         }
       }}
     />
@@ -155,6 +248,8 @@ export function registerComposerPills(
     client.addComposerPillItem({ id: "memory", title: "Local memory", Component: MemoryPill }),
     client.addComposerPillItem({ id: "quota", title: "OMP quotas", Component: QuotaPill }),
     client.addComposerPillItem({ id: "brief", title: "OMP brief", Component: BriefPill }),
+    client.addComposerPillItem({ id: "session", title: "OMP session", Component: SessionPill }),
+    client.addComposerPillItem({ id: "plan", title: "OMP plan mode", Component: PlanPill }),
   ];
   return () => {
     for (const remove of removers) remove();

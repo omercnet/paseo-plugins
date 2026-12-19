@@ -7,6 +7,8 @@ export const DEFAULT_COMPOSER_PILL_SETTINGS = {
   memory: true,
   quota: true,
   brief: true,
+  session: true,
+  plan: true,
 } as const;
 
 export const composerPillSettingsSchema = z.object({
@@ -15,6 +17,8 @@ export const composerPillSettingsSchema = z.object({
   memory: z.boolean().default(DEFAULT_COMPOSER_PILL_SETTINGS.memory),
   quota: z.boolean().default(DEFAULT_COMPOSER_PILL_SETTINGS.quota),
   brief: z.boolean().default(DEFAULT_COMPOSER_PILL_SETTINGS.brief),
+  session: z.boolean().default(DEFAULT_COMPOSER_PILL_SETTINGS.session),
+  plan: z.boolean().default(DEFAULT_COMPOSER_PILL_SETTINGS.plan),
 });
 
 export type ComposerPillSettings = z.infer<typeof composerPillSettingsSchema>;
