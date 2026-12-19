@@ -44,6 +44,27 @@ export const saveOmpBrief = defineRpc({
   output: z.object({ savedPath: z.string().min(1).max(OMP_BRIEF_PATH_MAX_LENGTH).nullable() }),
 });
 
+/** Which OMP session capabilities are on, read from the session's `get_state` (OMP 19.8.3+). */
+export const getOmpSessionCapabilities = defineRpc({
+  name: "paseo-omp.get-session-capabilities",
+  input: z.object({ agentId: AgentIdSchema }),
+  output: z.object({
+    planMode: z.boolean(),
+    extendedContext: z.boolean(),
+    advisorsEnabled: z.boolean(),
+    /** Advisors with a live model; an enabled setting alone does not review anything. */
+    advisors: z.number().int().min(0),
+  }),
+});
+export type OmpSessionCapabilities = z.infer<typeof getOmpSessionCapabilities.output>;
+
+/** Switches OMP's plan mode with `/plan on|off` and reports the mode OMP is in afterwards. */
+export const setOmpPlanMode = defineRpc({
+  name: "paseo-omp.set-plan-mode",
+  input: z.object({ agentId: AgentIdSchema, enabled: z.boolean() }),
+  output: z.object({ planMode: z.boolean() }),
+});
+
 export const OMP_SUBAGENT_STRIP_KIND = "omp-subagents";
 export const MAX_OMP_SUBAGENT_STRIP_ENTRIES = 64;
 

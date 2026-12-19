@@ -123,6 +123,11 @@ export function ompSupportsLocalHandoff(version: OmpVersion | null | undefined):
   return ompAtLeast(version, 19, 8, 3);
 }
 
+/** OMP 19.8.3 is the first release whose `get_state` reports plan mode, advisors and extended context, and that has `/plan on|off` over RPC. */
+export function ompSupportsSessionState(version: OmpVersion | null | undefined): boolean {
+  return ompAtLeast(version, 19, 8, 3);
+}
+
 export interface BinaryHealthSummary {
   label: string;
   tone: ProviderHealthTone;

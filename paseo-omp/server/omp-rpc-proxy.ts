@@ -5,6 +5,15 @@ import { join } from "node:path";
 export const OMP_PROXY_REQUEST_ID_PREFIX = "paseo-omp-proxy:";
 /** The OMP RPC commands the plugin may send into a session, and nothing else. */
 export const OMP_PROXY_COMMANDS = ["get_subagents", "cancel_subagent", "steer_subagent"] as const;
+/** The only `prompt` texts that cross: OMP's plan mode switch, which it handles as a local command. */
+export const OMP_PLAN_MESSAGES = ["/plan on", "/plan off"] as const;
+/** The `get_state` fields an answer keeps; the rest carries the system prompt and tool schemas. */
+export const OMP_STATE_FIELDS = [
+  "planModeEnabled",
+  "extendedContextEnabled",
+  "advisorEnabled",
+  "advisors",
+] as const;
 
 /**
  * A Node script Paseo starts in place of `omp --mode rpc-ui`. It starts OMP itself and copies both
@@ -22,6 +31,8 @@ import { connect } from "node:net";
 const ENDPOINT = ${JSON.stringify(endpointPath)};
 const ID_PREFIX = ${JSON.stringify(OMP_PROXY_REQUEST_ID_PREFIX)};
 const COMMANDS = new Set(${JSON.stringify(OMP_PROXY_COMMANDS)});
+const PLAN_MESSAGES = new Set(${JSON.stringify(OMP_PLAN_MESSAGES)});
+const STATE_FIELDS = ${JSON.stringify(OMP_STATE_FIELDS)};
 const OWN_RESPONSE = Buffer.from('"' + ID_PREFIX);
 const READY = Buffer.from('"ready"');
 const SUBAGENT_EVENTS = [Buffer.from('"subagent_lifecycle"'), Buffer.from('"subagent_progress"')];
@@ -199,22 +210,31 @@ function request(line) {
   }
   if (message?.type !== "request" || !Number.isSafeInteger(message.id)) return;
   const commandType = message.command?.type;
-  // A model handoff replaces the session, so only the exact local form crosses.
-  const handoff = commandType === "handoff" && message.command.local === true && Object.keys(message.command).length === 2;
-  if (!(COMMANDS.has(commandType) || handoff) || inputEnded) {
+  // A model handoff replaces the session, so only the exact local form crosses. The same holds for
+  // the two other commands that are not plain subagent controls: a state read and the plan switch.
+  const fields = Object.keys(message.command ?? {}).length;
+  const handoff = commandType === "handoff" && message.command.local === true && fields === 2;
+  const state = commandType === "get_state" && fields === 1;
+  const plan = commandType === "prompt" && fields === 2 && PLAN_MESSAGES.has(message.command.message);
+  if (!(COMMANDS.has(commandType) || handoff || state || plan) || inputEnded) {
     send({ type: "response", id: message.id, success: false, error: "refused" });
     return;
   }
   nextId += 1;
   const ompId = ID_PREFIX + nextId;
-  inflight.set(ompId, message.id);
+  inflight.set(ompId, { id: message.id, state });
   inject(JSON.stringify({ ...message.command, id: ompId }) + "\\n");
 }
 function answer(message) {
-  const id = inflight.get(message.id);
-  if (id === undefined) return;
+  const pending = inflight.get(message.id);
+  if (pending === undefined) return;
   inflight.delete(message.id);
-  send({ type: "response", id, success: message.success === true, data: message.data, error: message.error });
+  let data = message.data;
+  if (pending.state && message.success === true) {
+    const state = data !== null && typeof data === "object" ? data : {};
+    data = Object.fromEntries(STATE_FIELDS.filter((field) => field in state).map((field) => [field, state[field]]));
+  }
+  send({ type: "response", id: pending.id, success: message.success === true, data, error: message.error });
 }
 function changed() {
   if (changeTimer || !control) return;

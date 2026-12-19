@@ -3,14 +3,23 @@ import { chmod, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { OMP_PROXY_COMMANDS } from "./omp-rpc-proxy";
+import type { OMP_PLAN_MESSAGES, OMP_PROXY_COMMANDS } from "./omp-rpc-proxy";
 
 /** The one non-string command: OMP's local handoff, which neither calls a model nor changes the session. */
 export const OMP_LOCAL_HANDOFF = { type: "handoff", local: true } as const;
 
+/** A read of the session state; the proxy keeps only the capability fields of OMP's answer. */
+export const OMP_GET_STATE = { type: "get_state" } as const;
+
+/** OMP's own `/plan on|off`, sent as a prompt: a local command that calls no model. */
+export const ompPlanCommand = (enabled: boolean) =>
+  ({ type: "prompt", message: enabled ? "/plan on" : "/plan off" }) as const;
+
 export type OmpProxyCommand =
   | ({ type: (typeof OMP_PROXY_COMMANDS)[number] } & Record<string, string>)
-  | typeof OMP_LOCAL_HANDOFF;
+  | typeof OMP_LOCAL_HANDOFF
+  | typeof OMP_GET_STATE
+  | { type: "prompt"; message: (typeof OMP_PLAN_MESSAGES)[number] };
 
 /** OMP answered the command with `success: false`; `message` is OMP's own text. */
 export class OmpProxyCommandError extends Error {}

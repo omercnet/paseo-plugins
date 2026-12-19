@@ -9,6 +9,7 @@ import type {
 import { z } from "zod";
 import {
   cancelOmpSubagent,
+  getOmpSessionCapabilities,
   getOmpSubagentControls,
   MAX_OMP_SUBAGENT_STRIP_ENTRIES,
   OMP_BRIEF_PATH_MAX_LENGTH,
@@ -17,15 +18,18 @@ import {
   type OmpSubagentControls,
   type OmpSubagentStrip,
   saveOmpBrief,
+  setOmpPlanMode,
   steerOmpSubagent,
   subagentControlSettings,
 } from "../shared/subagents";
 import { isOmpProviderId } from "./omp-providers";
 import {
+  OMP_GET_STATE,
   OMP_LOCAL_HANDOFF,
   type OmpProxyCommand,
   OmpProxyTimeoutError,
   OmpRpcControlServer,
+  ompPlanCommand,
 } from "./omp-rpc-control";
 import { installOmpRpcProxy, type OmpRpcProxyFiles, ompRpcProxyFiles } from "./omp-rpc-proxy";
 import { paseoHomeDir } from "./paths";
@@ -256,12 +260,14 @@ export class OmpSubagentStrips {
   }
 }
 
-type SubagentOperation = "cancel" | "steer" | "brief";
+type SubagentOperation = "cancel" | "steer" | "brief" | "state" | "plan";
 
 const OPERATION_FAILURES: Record<SubagentOperation, string> = {
   cancel: "OMP could not cancel the subagent",
   steer: "OMP did not accept the message. The subagent may have finished or refused it",
   brief: "OMP could not save the brief. This agent may need to be reopened after a plugin update",
+  state: "OMP could not report the session state",
+  plan: "OMP could not change plan mode",
 };
 
 // A timed-out request is not withdrawn from OMP, so its outcome is unknown rather than failed.
@@ -269,6 +275,8 @@ const OPERATION_TIMEOUTS: Record<SubagentOperation, string> = {
   cancel: "OMP did not confirm the cancellation in time. Check the subagent before retrying",
   steer: "OMP did not confirm delivery in time. The subagent may still receive the message",
   brief: "OMP did not confirm the brief in time. It may still be saved",
+  state: "OMP did not report the session state in time",
+  plan: "OMP did not confirm plan mode in time. It may still change",
 };
 
 async function sendToOmp(
@@ -325,6 +333,44 @@ export async function resolveSaveOmpBrief(
     .safeParse(reply);
   if (!result.success) throw new OmpPublicError(OPERATION_FAILURES.brief);
   return { savedPath: result.data?.savedPath ?? null };
+}
+
+const SessionStateSchema = z.object({
+  planModeEnabled: z.boolean(),
+  extendedContextEnabled: z.boolean(),
+  advisorEnabled: z.boolean(),
+  advisors: z.array(z.object({ model: z.unknown().optional() })),
+});
+
+async function readSessionState(channel: OmpSubagentChannel, agentId: string) {
+  const state = SessionStateSchema.safeParse(
+    await sendToOmp(channel, agentId, "state", OMP_GET_STATE),
+  );
+  if (!state.success) throw new OmpPublicError(OPERATION_FAILURES.state);
+  return state.data;
+}
+
+export async function resolveGetOmpSessionCapabilities(
+  input: RpcInput<typeof getOmpSessionCapabilities>,
+  channel: OmpSubagentChannel,
+): Promise<RpcOutput<typeof getOmpSessionCapabilities>> {
+  const state = await readSessionState(channel, input.agentId);
+  return {
+    planMode: state.planModeEnabled,
+    extendedContext: state.extendedContextEnabled,
+    advisorsEnabled: state.advisorEnabled,
+    advisors: state.advisors.filter((advisor) => advisor.model).length,
+  };
+}
+
+/** OMP answers a refused `/plan` with text, not an error, so the answer is the mode read back. */
+export async function resolveSetOmpPlanMode(
+  input: RpcInput<typeof setOmpPlanMode>,
+  channel: OmpSubagentChannel,
+): Promise<RpcOutput<typeof setOmpPlanMode>> {
+  await sendToOmp(channel, input.agentId, "plan", ompPlanCommand(input.enabled));
+  const state = await readSessionState(channel, input.agentId);
+  return { planMode: state.planModeEnabled };
 }
 
 export function resolveGetOmpSubagentControls(
@@ -426,6 +472,10 @@ export function registerOmpSubagents(
   server.handle(steerOmpSubagent, (input) => resolveSteerOmpSubagent(input, channel));
   server.handle(saveOmpBrief, (input) => resolveSaveOmpBrief(input, channel));
   server.handle(getOmpSubagentControls, (input) => resolveGetOmpSubagentControls(input, channel));
+  server.handle(getOmpSessionCapabilities, (input) =>
+    resolveGetOmpSessionCapabilities(input, channel),
+  );
+  server.handle(setOmpPlanMode, (input) => resolveSetOmpPlanMode(input, channel));
   return async () => {
     for (const remove of removers) remove();
     strips.clear();

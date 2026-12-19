@@ -40,6 +40,16 @@ const PILLS: readonly { key: ComposerPillKey; label: string; hint: string }[] = 
     label: "Brief",
     hint: "Save a continuation brief of the session on OMP 19.8.3 and later with subagent controls on",
   },
+  {
+    key: "session",
+    label: "Session",
+    hint: "Show which of plan mode, advisors and extended context are on, on OMP 19.8.3 and later with subagent controls on",
+  },
+  {
+    key: "plan",
+    label: "Plan mode",
+    hint: "Switch OMP's plan mode on or off, on OMP 19.8.3 and later with subagent controls on",
+  },
 ];
 
 function ComposerPillControls({ settings }: { settings: ReadySettings }) {

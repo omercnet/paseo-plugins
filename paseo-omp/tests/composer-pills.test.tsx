@@ -10,7 +10,12 @@ const state = vi.hoisted(() => ({
     prerelease: string | null;
   } | null,
   controls: "attached" as string | undefined,
+  capabilities: undefined as
+    | { planMode: boolean; extendedContext: boolean; advisorsEnabled: boolean; advisors: number }
+    | undefined,
   save: vi.fn(),
+  setPlan: vi.fn(),
+  refetch: vi.fn(),
   toast: { show: vi.fn(), error: vi.fn() },
 }));
 
@@ -24,7 +29,11 @@ vi.mock("@getpaseo/plugin/client", () => ({
       ? null
       : select({ provider: state.provider, model: "anthropic/example", status: "idle" }),
   useRpc: (contract: { name: string }) =>
-    contract.name === "paseo-omp.save-brief" ? state.save : vi.fn(),
+    contract.name === "paseo-omp.save-brief"
+      ? state.save
+      : contract.name === "paseo-omp.set-plan-mode"
+        ? state.setPlan
+        : vi.fn(),
   useSettings: () => ({
     status: "ready",
     values: {
@@ -33,6 +42,8 @@ vi.mock("@getpaseo/plugin/client", () => ({
       memory: true,
       quota: true,
       brief: true,
+      session: true,
+      plan: true,
     },
   }),
 }));
@@ -42,42 +53,48 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
 }));
 vi.mock("@tanstack/react-query", () => ({
   // Mirrors the shared cache: rows recorded by an OMP agent are visible to every caller.
-  useQuery: (options: { queryKey: unknown[] }) =>
+  useQuery: (options: { queryKey: unknown[]; enabled?: boolean }) =>
     options.queryKey[1] === "provider-health"
       ? { data: { binary: { version: state.version } } }
       : options.queryKey[1] === "subagent-controls"
         ? { data: state.controls ? { controls: state.controls } : undefined }
-        : options.queryKey[1] === "providers"
-          ? {
-              data: {
-                providers: [
-                  { id: "omp" },
-                  { id: "omp-team-alpha", store: { profile: "team-alpha" } },
-                ],
-              },
+        : options.queryKey[1] === "session-capabilities"
+          ? // Like the real query, nothing is read for an agent that is not attached.
+            {
+              data: options.enabled ? state.capabilities : undefined,
+              refetch: state.refetch,
             }
-          : options.queryKey[1] === "quotas"
+          : options.queryKey[1] === "providers"
             ? {
                 data: {
-                  quotas: [
-                    {
-                      provider: "anthropic",
-                      accountKey: "account",
-                      limitId: "five-hour",
-                      email: null,
-                      accountId: null,
-                      accountService: null,
-                      label: "Five hour",
-                      windowLabel: "5h",
-                      usedFraction: 0.5,
-                      status: "ok",
-                      resetsAt: null,
-                      recordedAt: 1,
-                    },
+                  providers: [
+                    { id: "omp" },
+                    { id: "omp-team-alpha", store: { profile: "team-alpha" } },
                   ],
                 },
               }
-            : { data: undefined },
+            : options.queryKey[1] === "quotas"
+              ? {
+                  data: {
+                    quotas: [
+                      {
+                        provider: "anthropic",
+                        accountKey: "account",
+                        limitId: "five-hour",
+                        email: null,
+                        accountId: null,
+                        accountService: null,
+                        label: "Five hour",
+                        windowLabel: "5h",
+                        usedFraction: 0.5,
+                        status: "ok",
+                        resetsAt: null,
+                        recordedAt: 1,
+                      },
+                    ],
+                  },
+                }
+              : { data: undefined },
 }));
 vi.mock("react-native", () => ({ Text: "Text", View: "View" }));
 vi.mock("../client/provider-icon", () => ({ quotaProviderIcon: () => "Gauge" }));
@@ -120,6 +137,101 @@ describe("quota composer pill", () => {
     expect(quotaPill("codex")).toBeNull();
     expect(quotaPill("claude")).toBeNull();
     expect(quotaPill(null)).toBeNull();
+  });
+});
+
+describe("session capability pills", () => {
+  const props = (id: string) =>
+    (pill(id, "omp") as { props: Record<string, unknown> } | null)?.props;
+
+  const pressPlan = async (): Promise<void> => {
+    const element = pill("plan", "omp") as { props: { onPress(): Promise<void> } } | null;
+    if (!element) throw new Error("The plan pill is hidden");
+    await element.props.onPress();
+  };
+
+  beforeEach(() => {
+    state.version = { major: 19, minor: 8, patch: 3, prerelease: null };
+    state.controls = "attached";
+    state.capabilities = {
+      planMode: false,
+      extendedContext: true,
+      advisorsEnabled: true,
+      advisors: 2,
+    };
+    state.setPlan.mockReset();
+    state.refetch.mockReset();
+    state.toast.show.mockReset();
+    state.toast.error.mockReset();
+  });
+
+  test("the status pill lists only the capabilities that are on", () => {
+    expect(props("session")?.label).toBe("Advisors 2, Extended context");
+    state.capabilities = {
+      planMode: true,
+      extendedContext: false,
+      advisorsEnabled: true,
+      advisors: 0,
+    };
+    expect(props("session")?.label).toBe("Plan, Advisors");
+    state.capabilities = {
+      planMode: false,
+      extendedContext: false,
+      advisorsEnabled: false,
+      advisors: 0,
+    };
+    expect(pill("session", "omp")).toBeNull();
+  });
+
+  test("both pills are hidden below OMP 19.8.3, when not attached, and off OMP", () => {
+    for (const id of ["session", "plan"]) {
+      expect(pill(id, "omp")).not.toBeNull();
+      state.version = { major: 19, minor: 8, patch: 2, prerelease: null };
+      expect(pill(id, "omp")).toBeNull();
+      state.version = null;
+      expect(pill(id, "omp")).toBeNull();
+      state.version = { major: 19, minor: 8, patch: 3, prerelease: null };
+      for (const controls of ["off", "reload", "wrapped", "unsupported", undefined]) {
+        state.controls = controls;
+        expect(pill(id, "omp")).toBeNull();
+      }
+      state.controls = "attached";
+      expect(pill(id, "codex")).toBeNull();
+    }
+  });
+
+  test("the plan pill shows the mode and turns it on", async () => {
+    expect(props("plan")?.label).toBe("Plan: off");
+    state.setPlan.mockResolvedValue({ planMode: true });
+    await pressPlan();
+    expect(state.setPlan).toHaveBeenCalledWith({ agentId: "agent", enabled: true });
+    expect(state.toast.show).not.toHaveBeenCalled();
+    expect(state.refetch).toHaveBeenCalled();
+  });
+
+  test("the plan pill turns the mode off when it is on", async () => {
+    state.capabilities = {
+      planMode: true,
+      extendedContext: false,
+      advisorsEnabled: false,
+      advisors: 0,
+    };
+    expect(props("plan")?.label).toBe("Plan: on");
+    state.setPlan.mockResolvedValue({ planMode: false });
+    await pressPlan();
+    expect(state.setPlan).toHaveBeenCalledWith({ agentId: "agent", enabled: false });
+  });
+
+  test("the plan pill says so when OMP leaves the mode unchanged or the request fails", async () => {
+    state.setPlan.mockResolvedValue({ planMode: false });
+    await pressPlan();
+    expect(state.toast.show).toHaveBeenCalledWith(expect.stringContaining("unchanged"));
+    state.setPlan.mockRejectedValue(
+      Object.assign(new Error("rpc"), { userMessage: "Not attached" }),
+    );
+    await pressPlan();
+    expect(state.toast.error).toHaveBeenCalledWith("Not attached");
+    expect(state.refetch).toHaveBeenCalledTimes(2);
   });
 });
 

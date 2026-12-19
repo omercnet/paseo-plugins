@@ -6,10 +6,12 @@ import { setImmediate } from "node:timers/promises";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
+  OMP_GET_STATE,
   OMP_LOCAL_HANDOFF,
   OmpProxyCommandError,
   OmpProxyTimeoutError,
   OmpRpcControlServer,
+  ompPlanCommand,
 } from "../server/omp-rpc-control";
 import { installOmpRpcProxy, ompRpcProxyFiles } from "../server/omp-rpc-proxy";
 import {
@@ -17,8 +19,10 @@ import {
   OmpSubagentStrips,
   registerOmpSubagents,
   resolveCancelOmpSubagent,
+  resolveGetOmpSessionCapabilities,
   resolveGetOmpSubagentControls,
   resolveSaveOmpBrief,
+  resolveSetOmpPlanMode,
   resolveSteerOmpSubagent,
 } from "../server/subagents";
 import type { OmpSubagentStrip } from "../shared/subagents";
@@ -62,6 +66,11 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (command.type === "handoff") {
     write({ type: "handoff_seen", local: command.local, keys: Object.keys(command).sort() });
     reply({ success: true, data: handoffs++ === 0 ? { savedPath: "/s/brief.md" } : null });
+  } else if (command.type === "get_state") {
+    reply({ success: true, data: { planModeEnabled: true, extendedContextEnabled: false, advisorEnabled: true, advisors: [{ name: "review", status: "ready", model: "m" }], systemPrompt: "secret prompt", dumpTools: [{ name: "bash" }] } });
+  } else if (command.type === "prompt") {
+    write({ type: "prompt_seen", message: command.message, keys: Object.keys(command).sort() });
+    reply({ success: true, data: { agentInvoked: false } });
   } else if (command.type === "echo") {
     write({ type: "received", line });
   } else if (command.type === "big") {
@@ -220,6 +229,84 @@ describe("OMP RPC proxy", () => {
       expect(seen).toEqual([
         { type: "handoff_seen", local: true, keys: ["id", "local", "type"] },
         { type: "handoff_seen", local: true, keys: ["id", "local", "type"] },
+      ]);
+      omp.child.stdin.end();
+    } finally {
+      await control.stop();
+    }
+  });
+
+  posix("reads only the capability fields of get_state and refuses every other shape", async () => {
+    const { files, fakeOmp, control, attached } = await proxyFixture();
+    try {
+      const omp = launch(
+        ["/bin/sh", files.launcher],
+        [process.execPath, fakeOmp, "--mode", "rpc-ui"],
+        "agent-1",
+      );
+      await until(() => (attached.includes("agent-1") ? true : undefined));
+
+      // The system prompt and tool schemas in OMP's answer never leave the proxy.
+      await expect(control.request("agent-1", OMP_GET_STATE)).resolves.toEqual({
+        planModeEnabled: true,
+        extendedContextEnabled: false,
+        advisorEnabled: true,
+        advisors: [{ name: "review", status: "ready", model: "m" }],
+      });
+      expect(omp.raw()).not.toContain("secret prompt");
+
+      for (const command of [
+        { type: "get_state", extra: true },
+        { type: "get_state", id: "x" },
+        undefined,
+      ]) {
+        await expect(control.request("agent-1", command as never)).rejects.toBeInstanceOf(
+          OmpProxyCommandError,
+        );
+      }
+      // A refused request never reaches OMP, and the proxy keeps serving after a malformed one.
+      await expect(control.request("agent-1", OMP_GET_STATE)).resolves.toMatchObject({
+        planModeEnabled: true,
+      });
+      omp.child.stdin.end();
+    } finally {
+      await control.stop();
+    }
+  });
+
+  posix("sends only /plan on and /plan off as prompts", async () => {
+    const { files, fakeOmp, control, attached } = await proxyFixture();
+    try {
+      const omp = launch(
+        ["/bin/sh", files.launcher],
+        [process.execPath, fakeOmp, "--mode", "rpc-ui"],
+        "agent-1",
+      );
+      await until(() => (attached.includes("agent-1") ? true : undefined));
+
+      await expect(control.request("agent-1", ompPlanCommand(true))).resolves.toEqual({
+        agentInvoked: false,
+      });
+      await control.request("agent-1", ompPlanCommand(false));
+
+      for (const command of [
+        { type: "prompt", message: "/plan" },
+        { type: "prompt", message: "/plan on now" },
+        { type: "prompt", message: "/plan  on" },
+        { type: "prompt", message: "/compact" },
+        { type: "prompt", message: "write the code" },
+        { type: "prompt", message: "/plan on", streamingBehavior: "steer" },
+        { type: "prompt", message: "/plan on", images: [] },
+        { type: "prompt" },
+      ]) {
+        await expect(control.request("agent-1", command as never)).rejects.toBeInstanceOf(
+          OmpProxyCommandError,
+        );
+      }
+      const seen = omp.frames.filter((frame) => frame.type === "prompt_seen");
+      expect(seen).toEqual([
+        { type: "prompt_seen", message: "/plan on", keys: ["id", "message", "type"] },
+        { type: "prompt_seen", message: "/plan off", keys: ["id", "message", "type"] },
       ]);
       omp.child.stdin.end();
     } finally {
@@ -492,6 +579,93 @@ describe("OMP subagent commands", () => {
     await expect(resolveSaveOmpBrief({ agentId: "a" }, channel(max))).resolves.toEqual({
       savedPath: "/".padEnd(4_096, "a"),
     });
+  });
+
+  const state = (overrides: Record<string, unknown> = {}) => ({
+    planModeEnabled: false,
+    extendedContextEnabled: true,
+    advisorEnabled: true,
+    advisors: [{ model: "a" }, {}, { model: "b" }],
+    ...overrides,
+  });
+
+  test("reports which session capabilities are on, counting only advisors with a model", async () => {
+    const request = vi.fn(() => Promise.resolve(state()));
+    await expect(
+      resolveGetOmpSessionCapabilities({ agentId: "a" }, { controls: () => "attached", request }),
+    ).resolves.toEqual({
+      planMode: false,
+      extendedContext: true,
+      advisorsEnabled: true,
+      advisors: 2,
+    });
+    expect(request).toHaveBeenCalledWith("a", { type: "get_state" });
+    await expect(
+      resolveGetOmpSessionCapabilities({ agentId: "a" }, channel(undefined)),
+    ).rejects.toThrow("Subagent controls are not attached to this agent");
+    await expect(
+      resolveGetOmpSessionCapabilities({ agentId: "a" }, channel(Promise.resolve({}))),
+    ).rejects.toThrow("OMP could not report the session state");
+    await expect(
+      resolveGetOmpSessionCapabilities(
+        { agentId: "a" },
+        channel(Promise.reject(new OmpProxyCommandError("secret session text"))),
+      ),
+    ).rejects.toThrow("OMP could not report the session state");
+    await expect(
+      resolveGetOmpSessionCapabilities(
+        { agentId: "a" },
+        channel(Promise.reject(new OmpProxyTimeoutError("t"))),
+      ),
+    ).rejects.toThrow("OMP did not report the session state in time");
+  });
+
+  test("switches plan mode with the exact command and reports the mode read back", async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ agentInvoked: false })
+      .mockResolvedValueOnce(state({ planModeEnabled: true }))
+      .mockResolvedValueOnce({ agentInvoked: false })
+      .mockResolvedValueOnce(state({ planModeEnabled: false }));
+    const attached: OmpSubagentChannel = { controls: () => "attached", request };
+    await expect(resolveSetOmpPlanMode({ agentId: "a", enabled: true }, attached)).resolves.toEqual(
+      { planMode: true },
+    );
+    await expect(
+      resolveSetOmpPlanMode({ agentId: "a", enabled: false }, attached),
+    ).resolves.toEqual({ planMode: false });
+    expect(request.mock.calls).toEqual([
+      ["a", { type: "prompt", message: "/plan on" }],
+      ["a", { type: "get_state" }],
+      ["a", { type: "prompt", message: "/plan off" }],
+      ["a", { type: "get_state" }],
+    ]);
+    // OMP answers a refused /plan with text: the read-back mode tells the caller it did not change.
+    const refused = vi
+      .fn()
+      .mockResolvedValueOnce({ agentInvoked: false })
+      .mockResolvedValueOnce(state({ planModeEnabled: false }));
+    await expect(
+      resolveSetOmpPlanMode(
+        { agentId: "a", enabled: true },
+        { controls: () => "attached", request: refused },
+      ),
+    ).resolves.toEqual({ planMode: false });
+    await expect(
+      resolveSetOmpPlanMode({ agentId: "a", enabled: true }, channel(undefined)),
+    ).rejects.toThrow("Subagent controls are not attached to this agent");
+    await expect(
+      resolveSetOmpPlanMode(
+        { agentId: "a", enabled: true },
+        channel(Promise.reject(new OmpProxyTimeoutError("t"))),
+      ),
+    ).rejects.toThrow("OMP did not confirm plan mode in time");
+    await expect(
+      resolveSetOmpPlanMode(
+        { agentId: "a", enabled: true },
+        channel(Promise.reject(new OmpProxyCommandError("secret"))),
+      ),
+    ).rejects.toThrow("OMP could not change plan mode");
   });
 
   test("reports the agent's controls status", () => {
