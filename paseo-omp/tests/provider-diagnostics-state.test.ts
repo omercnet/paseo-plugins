@@ -6,6 +6,7 @@ import {
   lspTone,
   mcpTone,
   ompSupportsRefresh,
+  ompSupportsReloadModes,
   processTone,
   refreshProviderDiagnostics,
   rpcUiTone,
@@ -363,5 +364,25 @@ describe("ompSupportsRefresh", () => {
     expect(ompSupportsRefresh(v(19, 7, 0, "rc.1"))).toBe(false);
     expect(ompSupportsRefresh(v(18, 9, 9))).toBe(false);
     expect(ompSupportsRefresh(null)).toBe(false);
+  });
+});
+
+describe("ompSupportsReloadModes", () => {
+  const v = (major: number, minor: number, patch: number, prerelease: string | null = null) => ({
+    major,
+    minor,
+    patch,
+    prerelease,
+  });
+  test("offers /reload keep and /reload tree from 19.7.1 on", () => {
+    expect(ompSupportsReloadModes(v(19, 7, 1))).toBe(true);
+    expect(ompSupportsReloadModes(v(19, 8, 0))).toBe(true);
+    expect(ompSupportsReloadModes(v(20, 0, 0))).toBe(true);
+  });
+  test("hides them for older, prerelease or unknown versions", () => {
+    expect(ompSupportsReloadModes(v(19, 7, 0))).toBe(false);
+    expect(ompSupportsReloadModes(v(19, 7, 1, "rc.1"))).toBe(false);
+    expect(ompSupportsReloadModes(v(18, 9, 9))).toBe(false);
+    expect(ompSupportsReloadModes(null)).toBe(false);
   });
 });

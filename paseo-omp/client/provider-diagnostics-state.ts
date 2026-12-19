@@ -94,13 +94,28 @@ export function formatOmpVersion(version: OmpVersion): string {
   return version.prerelease ? `${core}-${version.prerelease}` : core;
 }
 
+/** True when `version` is at or above the stable release `major.minor.patch`. */
+function ompAtLeast(
+  version: OmpVersion | null | undefined,
+  major: number,
+  minor: number,
+  patch: number,
+): boolean {
+  if (!version) return false;
+  if (version.major !== major) return version.major > major;
+  if (version.minor !== minor) return version.minor > minor;
+  if (version.patch !== patch) return version.patch > patch;
+  return version.prerelease === null;
+}
+
 /** OMP 19.7.0 added `/refresh`, which applies tool and MCP changes held while the cache is warm. */
 export function ompSupportsRefresh(version: OmpVersion | null | undefined): boolean {
-  if (!version) return false;
-  const { major, minor, patch, prerelease } = version;
-  if (major !== 19) return major > 19;
-  if (minor !== 7) return minor > 7;
-  return patch > 0 || prerelease === null;
+  return ompAtLeast(version, 19, 7, 0);
+}
+
+/** OMP 19.7.1 is the first release with `/reload keep` and `/reload tree` (upstream b9a42ecc). */
+export function ompSupportsReloadModes(version: OmpVersion | null | undefined): boolean {
+  return ompAtLeast(version, 19, 7, 1);
 }
 
 export interface BinaryHealthSummary {
