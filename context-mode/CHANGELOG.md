@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.1.0](https://github.com/omercnet/paseo-plugins/compare/paseo-context-mode-v5.0.3...paseo-context-mode-v5.1.0) (2026-12-19)
+
+
+### Features
+
+* **context-mode:** read newer Context Mode databases with a warning ([#831](https://github.com/omercnet/paseo-plugins/issues/831)) ([16f8b16](https://github.com/omercnet/paseo-plugins/commit/16f8b1642ed5b98bdebd2f91420e9dc5e4a1c9a2))
+
 ## [5.0.3](https://github.com/omercnet/paseo-plugins/compare/paseo-context-mode-v5.0.2...paseo-context-mode-v5.0.3) (2026-12-19)
 
 
