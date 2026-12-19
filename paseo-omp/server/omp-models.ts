@@ -6,6 +6,7 @@ import {
   type listOmpModels,
   type OmpModelCandidate,
   OmpModelCandidateSchema,
+  OmpModelCostSchema,
   type OmpModelListResult,
 } from "../shared/omp-models";
 import { modelsEnvironment } from "./omp-models-file";
@@ -39,6 +40,8 @@ const OmpModelSchema = z.object({
     .object({ efforts: z.array(z.string()).optional() })
     .optional()
     .catch(undefined),
+  pricingStatus: z.enum(["free", "included", "variable", "unknown"]).optional().catch(undefined),
+  cost: OmpModelCostSchema.optional().catch(undefined),
 });
 const ModelsResponseSchema = z.object({
   type: z.literal("response"),
@@ -81,7 +84,8 @@ function toCandidate(raw: unknown): OmpModelCandidate[] {
   const model = OmpModelSchema.safeParse(raw);
   if (!model.success) return [];
   const text = (value: string, maxBytes = MAX_TEXT_BYTES) => truncateUtf8(value, maxBytes);
-  const { provider, id, name, reasoning, input, contextWindow, thinking } = model.data;
+  const { provider, id, name, reasoning, input, contextWindow, thinking, pricingStatus, cost } =
+    model.data;
   const candidate = OmpModelCandidateSchema.safeParse({
     selector: `${text(provider)}/${text(id)}`,
     provider: text(provider),
@@ -93,6 +97,8 @@ function toCandidate(raw: unknown): OmpModelCandidate[] {
     thinkingLevels: (thinking?.efforts ?? [])
       .slice(0, MAX_LIST_ITEMS)
       .map((value) => text(value, 32)),
+    ...(pricingStatus !== undefined ? { pricingStatus } : {}),
+    ...(cost !== undefined ? { cost } : {}),
   });
   return candidate.success ? [candidate.data] : [];
 }

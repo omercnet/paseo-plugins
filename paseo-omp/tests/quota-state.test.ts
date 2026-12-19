@@ -294,6 +294,7 @@ describe("OMP quota reader", () => {
       now,
     );
     usage.run(5, "xai-oauth", "oauth|account:e", null, now);
+    usage.run(8, "stencil", "oauth|account:f", null, now);
     usage.run(7, "github-copilot", "oauth|account:h", null, now);
     usage.run(
       6,
@@ -338,6 +339,11 @@ describe("OMP quota reader", () => {
       "usage_cache:report:github-copilot:default:oauth|account:h",
       report("github-copilot", 1, { planType: "  ", plan: "business" }),
     );
+    // An omp pass report names its plan as subscriptionPlan.
+    cache.run(
+      "usage_cache:report:stencil:default:oauth|account:f",
+      report("stencil", 1, { subscriptionPlan: "omp pass Pro", planStatus: "active" }),
+    );
     cache.run("usage_cache:report:xai-oauth:default:oauth|account:e", "not json");
     cache.run("usage_cache:report:xai-oauth:other:oauth|account:e", null);
     // A newer report names only a plan, an older one only an organization: never mixed.
@@ -361,6 +367,7 @@ describe("OMP quota reader", () => {
     expect(tagsOf("anthropic", "me@example.invalid")).toEqual(["Personal"]);
     expect(tagsOf("anthropic", "work@example.invalid")).toEqual(["Example Team"]);
     expect(tagsOf("xai-oauth", null)).toEqual([]);
+    expect(tagsOf("stencil", null)).toEqual(["omp pass Pro"]);
     expect(tagsOf("openai-codex", "mixed@example.invalid")).toEqual(["Plus"]);
     expect(tagsOf("github-copilot", null)).toEqual(["Business"]);
   });

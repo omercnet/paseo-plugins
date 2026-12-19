@@ -407,6 +407,33 @@ describe.skipIf(ON_WINDOWS)("listing", () => {
     ]);
   });
 
+  test("tags a login with the plan an omp pass report names as subscriptionPlan", async () => {
+    const tagsOf = async (metadata: object) => {
+      const view = await (
+        await install({
+          usage: {
+            reports: [
+              {
+                provider: "anthropic",
+                fetchedAt: NOW,
+                limits: [limit("anthropic:5h", 0.25)],
+                metadata: { accountId: "acc-a", email: "a@example.test", ...metadata },
+              },
+            ],
+          },
+        })
+      ).list(undefined, false);
+      return view.accounts.find((a) => a.provider === "anthropic" && a.credentialId === 3)?.tags;
+    };
+
+    expect(await tagsOf({ subscriptionPlan: "omp pass Pro", planStatus: "active" })).toEqual([
+      "omp pass Pro",
+    ]);
+    // Older reports carry no subscriptionPlan; planType and plan still win when both exist.
+    expect(await tagsOf({ planType: "plus", subscriptionPlan: "omp pass Pro" })).toEqual(["Plus"]);
+    expect(await tagsOf({ planStatus: "none" })).toEqual([]);
+  });
+
   test("does not guess between same-provider logins it cannot tell apart", async () => {
     const accounts = await install({
       resets: { accounts: [] },

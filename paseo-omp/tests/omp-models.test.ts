@@ -128,6 +128,26 @@ describe("resolveListOmpModels", () => {
     expect(OmpModelListResultSchema.parse(result)).toEqual(result);
   });
 
+  test("keeps included-price metadata, and nothing for models without it", async () => {
+    const cost = { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 };
+    const harness = withModels([
+      { ...MODEL, id: "pass", pricingStatus: "included", cost: { ...cost, longContext: {} } },
+      { ...MODEL, id: "bad", pricingStatus: "bogus", cost: { input: "2" } },
+      MODEL,
+    ]);
+
+    const { models } = await resolveListOmpModels({}, harness.run);
+
+    expect(models.map((model) => model.id)).toEqual(["pass", "bad", MODEL.id]);
+    expect(models[0]).toMatchObject({ pricingStatus: "included", cost });
+    expect(Object.keys(models[0]?.cost ?? {}).sort()).toEqual(Object.keys(cost).sort());
+    for (const plain of models.slice(1)) {
+      expect(plain).not.toHaveProperty("pricingStatus");
+      expect(plain).not.toHaveProperty("cost");
+    }
+    expect(OmpModelListResultSchema.parse({ models })).toEqual({ models });
+  });
+
   test("runs OMP inside the selected store without mutating process.env", async () => {
     const harness = createRunHarness();
     const ambientProfile = process.env.OMP_PROFILE;

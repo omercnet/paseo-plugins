@@ -32,7 +32,9 @@ export function accountTags(input: {
     tags.push(
       Object.hasOwn(PLAN_LABELS, key)
         ? PLAN_LABELS[key]
-        : plan.charAt(0).toUpperCase() + plan.slice(1),
+        : /\s/.test(plan)
+          ? plan // a display name ("omp pass Pro"), not a raw plan id
+          : plan.charAt(0).toUpperCase() + plan.slice(1),
     );
   }
   // Codex reports its plan as the organization name too; that is not an organization.
