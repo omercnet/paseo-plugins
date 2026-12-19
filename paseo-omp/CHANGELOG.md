@@ -1,5 +1,15 @@
 # Changelog
 
+## [6.2.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.1.0...paseo-omp-v6.2.0) (2026-12-19)
+
+
+### Features
+
+* **paseo-omp:** offer cache-keeping and subagent reloads on OMP 19.8 ([#823](https://github.com/omercnet/paseo-plugins/issues/823)) ([090f387](https://github.com/omercnet/paseo-plugins/commit/090f3873d9da6454942b976c60e85678ec1fe6bc))
+* **paseo-omp:** save a session brief with OMP local handoff ([#824](https://github.com/omercnet/paseo-plugins/issues/824)) ([3f85157](https://github.com/omercnet/paseo-plugins/commit/3f8515787c35007d1d49800f9c1d6fd305ff1b9c))
+* **paseo-omp:** show included prices and subscription plans from OMP 19.8 ([#825](https://github.com/omercnet/paseo-plugins/issues/825)) ([45b6347](https://github.com/omercnet/paseo-plugins/commit/45b63477834eceda5da947f7dc7b79a4125258a9))
+* **paseo-omp:** show OMP session capabilities and a plan mode toggle ([#827](https://github.com/omercnet/paseo-plugins/issues/827)) ([f49847a](https://github.com/omercnet/paseo-plugins/commit/f49847ae5791d108b74c25dce4b2c54e81bff320))
+
 ## [6.1.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.0.0...paseo-omp-v6.1.0) (2026-12-17)
 
 
