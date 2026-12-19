@@ -1,16 +1,9 @@
-import {
-  type PluginComposerPillPopoverProps,
-  useAgent,
-  usePaseo,
-  useRpc,
-} from "@getpaseo/plugin/client";
+import { type PluginComposerPillPopoverProps, useAgent, usePaseo } from "@getpaseo/plugin/client";
 import { TextInput } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { buildOmpMcpServerCommand, type OmpMcpServerAction } from "../shared/mcp";
-import { getOmpProviderHealth } from "../shared/provider-diagnostics";
-import { ompStoreKey, useOmpProvider } from "./omp-store-state";
+import { useOmpBinaryVersion, useOmpProvider } from "./omp-store-state";
 import { PopoverFrame } from "./popover-frame";
 import { ompSupportsRefresh, ompSupportsReloadModes } from "./provider-diagnostics-state";
 
@@ -89,19 +82,9 @@ function McpBody({ theme, layout, close, agentId }: PluginComposerPillPopoverPro
   }));
   const omp = useOmpProvider(agent?.provider);
   const unavailable = omp === undefined;
-  const loadHealth = useRpc(getOmpProviderHealth);
-  // Same key as the config surface, so the cached `omp --version` probe is shared.
-  const health = useQuery({
-    queryKey: ["paseo-omp", "provider-health", ompStoreKey(omp?.store), agent?.cwd ?? "global"],
-    queryFn: () =>
-      loadHealth({
-        ...(omp?.store ? { store: omp.store } : {}),
-        ...(agent?.cwd ? { cwd: agent.cwd } : {}),
-      }),
-    enabled: !unavailable,
-  });
-  const canRefresh = ompSupportsRefresh(health.data?.binary.version);
-  const canReloadModes = ompSupportsReloadModes(health.data?.binary.version);
+  const ompVersion = useOmpBinaryVersion(omp, agent?.cwd);
+  const canRefresh = ompSupportsRefresh(ompVersion);
+  const canReloadModes = ompSupportsReloadModes(ompVersion);
 
   async function send(command: string): Promise<void> {
     setPendingCommand(command);

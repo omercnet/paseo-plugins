@@ -6,6 +6,7 @@ import { setImmediate } from "node:timers/promises";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
+  OMP_LOCAL_HANDOFF,
   OmpProxyCommandError,
   OmpProxyTimeoutError,
   OmpRpcControlServer,
@@ -16,6 +17,8 @@ import {
   OmpSubagentStrips,
   registerOmpSubagents,
   resolveCancelOmpSubagent,
+  resolveGetOmpSubagentControls,
+  resolveSaveOmpBrief,
   resolveSteerOmpSubagent,
 } from "../server/subagents";
 import type { OmpSubagentStrip } from "../shared/subagents";
@@ -45,6 +48,7 @@ const FAKE_OMP = `
 import { createInterface } from "node:readline";
 const write = (frame) => process.stdout.write(JSON.stringify(frame) + "\\n");
 write({ type: "ready", protocolVersion: 1 });
+let handoffs = 0;
 for await (const line of createInterface({ input: process.stdin })) {
   const command = JSON.parse(line);
   const reply = (fields) => write({ id: command.id, type: "response", command: command.type, ...fields });
@@ -55,6 +59,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     write({ type: "subagent_lifecycle", payload: { id: "Worker", status: "aborted" } });
   } else if (command.type === "steer_subagent") {
     reply({ success: false, error: "Subagent not running: " + command.subagentId });
+  } else if (command.type === "handoff") {
+    write({ type: "handoff_seen", local: command.local, keys: Object.keys(command).sort() });
+    reply({ success: true, data: handoffs++ === 0 ? { savedPath: "/s/brief.md" } : null });
   } else if (command.type === "echo") {
     write({ type: "received", line });
   } else if (command.type === "big") {
@@ -177,6 +184,44 @@ describe("OMP RPC proxy", () => {
       omp.child.stdin.write('{"type":"exit"}\n');
       await expect(omp.exited).resolves.toBe(3);
       await until(() => (control.isAttached("agent-1") ? undefined : true));
+    } finally {
+      await control.stop();
+    }
+  });
+
+  posix("sends only the exact local handoff and refuses every other handoff", async () => {
+    const { files, fakeOmp, control, attached } = await proxyFixture();
+    try {
+      const omp = launch(
+        ["/bin/sh", files.launcher],
+        [process.execPath, fakeOmp, "--mode", "rpc-ui"],
+        "agent-1",
+      );
+      await until(() => (attached.includes("agent-1") ? true : undefined));
+
+      await expect(control.request("agent-1", OMP_LOCAL_HANDOFF)).resolves.toEqual({
+        savedPath: "/s/brief.md",
+      });
+      // OMP answers `null` when the session has no recorded task.
+      await expect(control.request("agent-1", OMP_LOCAL_HANDOFF)).resolves.toBeNull();
+
+      for (const command of [
+        { type: "handoff" },
+        { type: "handoff", local: false },
+        { type: "handoff", local: "true" },
+        { type: "handoff", local: true, customInstructions: "focus" },
+      ]) {
+        await expect(control.request("agent-1", command as never)).rejects.toBeInstanceOf(
+          OmpProxyCommandError,
+        );
+      }
+      // A refused handoff never reaches OMP, where a model handoff would replace the session.
+      const seen = omp.frames.filter((frame) => frame.type === "handoff_seen");
+      expect(seen).toEqual([
+        { type: "handoff_seen", local: true, keys: ["id", "local", "type"] },
+        { type: "handoff_seen", local: true, keys: ["id", "local", "type"] },
+      ]);
+      omp.child.stdin.end();
     } finally {
       await control.stop();
     }
@@ -409,6 +454,53 @@ describe("OMP subagent commands", () => {
   const channel = (reply: Promise<unknown> | undefined): OmpSubagentChannel => ({
     controls: () => "attached",
     request: () => reply,
+  });
+
+  test("saves a brief with the local handoff command", async () => {
+    const request = vi.fn(() => Promise.resolve({ savedPath: "/s/brief.md" }));
+    const input = { agentId: "a" };
+    await expect(
+      resolveSaveOmpBrief(input, { controls: () => "attached", request }),
+    ).resolves.toEqual({ savedPath: "/s/brief.md" });
+    expect(request).toHaveBeenCalledWith("a", { type: "handoff", local: true });
+    await expect(resolveSaveOmpBrief(input, channel(Promise.resolve(null)))).resolves.toEqual({
+      savedPath: null,
+    });
+    await expect(resolveSaveOmpBrief(input, channel(undefined))).rejects.toThrow(
+      "Subagent controls are not attached to this agent",
+    );
+    await expect(resolveSaveOmpBrief(input, channel(Promise.resolve({})))).rejects.toThrow(
+      "OMP could not save the brief",
+    );
+    await expect(
+      resolveSaveOmpBrief(
+        input,
+        channel(Promise.reject(new OmpProxyCommandError("secret session text"))),
+      ),
+    ).rejects.toThrow("OMP could not save the brief");
+    await expect(
+      resolveSaveOmpBrief(input, channel(Promise.reject(new OmpProxyTimeoutError("t")))),
+    ).rejects.toThrow("OMP did not confirm the brief in time");
+  });
+
+  test("fails an overlong saved path with the plugin's own message", async () => {
+    const long = Promise.resolve({ savedPath: "/".padEnd(4_097, "a") });
+    await expect(resolveSaveOmpBrief({ agentId: "a" }, channel(long))).rejects.toThrow(
+      "OMP could not save the brief",
+    );
+    const max = Promise.resolve({ savedPath: "/".padEnd(4_096, "a") });
+    await expect(resolveSaveOmpBrief({ agentId: "a" }, channel(max))).resolves.toEqual({
+      savedPath: "/".padEnd(4_096, "a"),
+    });
+  });
+
+  test("reports the agent's controls status", () => {
+    expect(
+      resolveGetOmpSubagentControls(
+        { agentId: "a" },
+        { controls: () => "wrapped", request: () => undefined },
+      ),
+    ).toEqual({ controls: "wrapped" });
   });
 
   test("never forwards OMP's own error text", async () => {

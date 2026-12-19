@@ -9,16 +9,24 @@ import type {
 import { z } from "zod";
 import {
   cancelOmpSubagent,
+  getOmpSubagentControls,
   MAX_OMP_SUBAGENT_STRIP_ENTRIES,
+  OMP_BRIEF_PATH_MAX_LENGTH,
   OMP_SUBAGENT_DESCRIPTION_MAX_LENGTH,
   OMP_SUBAGENT_STRIP_KIND,
   type OmpSubagentControls,
   type OmpSubagentStrip,
+  saveOmpBrief,
   steerOmpSubagent,
   subagentControlSettings,
 } from "../shared/subagents";
 import { isOmpProviderId } from "./omp-providers";
-import { type OmpProxyCommand, OmpProxyTimeoutError, OmpRpcControlServer } from "./omp-rpc-control";
+import {
+  OMP_LOCAL_HANDOFF,
+  type OmpProxyCommand,
+  OmpProxyTimeoutError,
+  OmpRpcControlServer,
+} from "./omp-rpc-control";
 import { installOmpRpcProxy, type OmpRpcProxyFiles, ompRpcProxyFiles } from "./omp-rpc-proxy";
 import { paseoHomeDir } from "./paths";
 import { OmpPublicError } from "./security";
@@ -248,17 +256,19 @@ export class OmpSubagentStrips {
   }
 }
 
-type SubagentOperation = "cancel" | "steer";
+type SubagentOperation = "cancel" | "steer" | "brief";
 
 const OPERATION_FAILURES: Record<SubagentOperation, string> = {
   cancel: "OMP could not cancel the subagent",
   steer: "OMP did not accept the message. The subagent may have finished or refused it",
+  brief: "OMP could not save the brief. This agent may need to be reopened after a plugin update",
 };
 
 // A timed-out request is not withdrawn from OMP, so its outcome is unknown rather than failed.
 const OPERATION_TIMEOUTS: Record<SubagentOperation, string> = {
   cancel: "OMP did not confirm the cancellation in time. Check the subagent before retrying",
   steer: "OMP did not confirm delivery in time. The subagent may still receive the message",
+  brief: "OMP did not confirm the brief in time. It may still be saved",
 };
 
 async function sendToOmp(
@@ -302,6 +312,26 @@ export async function resolveSteerOmpSubagent(
     message: input.message,
   });
   return { accepted: true };
+}
+
+export async function resolveSaveOmpBrief(
+  input: RpcInput<typeof saveOmpBrief>,
+  channel: OmpSubagentChannel,
+): Promise<RpcOutput<typeof saveOmpBrief>> {
+  const reply = await sendToOmp(channel, input.agentId, "brief", OMP_LOCAL_HANDOFF);
+  const result = z
+    .object({ savedPath: z.string().min(1).max(OMP_BRIEF_PATH_MAX_LENGTH) })
+    .nullable()
+    .safeParse(reply);
+  if (!result.success) throw new OmpPublicError(OPERATION_FAILURES.brief);
+  return { savedPath: result.data?.savedPath ?? null };
+}
+
+export function resolveGetOmpSubagentControls(
+  input: RpcInput<typeof getOmpSubagentControls>,
+  channel: OmpSubagentChannel,
+): RpcOutput<typeof getOmpSubagentControls> {
+  return { controls: channel.controls(input.agentId) };
 }
 
 export interface OmpSubagentOptions {
@@ -394,6 +424,8 @@ export function registerOmpSubagents(
   ];
   server.handle(cancelOmpSubagent, (input) => resolveCancelOmpSubagent(input, channel));
   server.handle(steerOmpSubagent, (input) => resolveSteerOmpSubagent(input, channel));
+  server.handle(saveOmpBrief, (input) => resolveSaveOmpBrief(input, channel));
+  server.handle(getOmpSubagentControls, (input) => resolveGetOmpSubagentControls(input, channel));
   return async () => {
     for (const remove of removers) remove();
     strips.clear();

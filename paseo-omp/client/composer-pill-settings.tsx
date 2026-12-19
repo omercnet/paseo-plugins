@@ -35,6 +35,11 @@ const PILLS: readonly { key: ComposerPillKey; label: string; hint: string }[] = 
     label: "Quota",
     hint: "Provider quota usage when OMP has matching account data",
   },
+  {
+    key: "brief",
+    label: "Brief",
+    hint: "Save a continuation brief of the session on OMP 19.8.3 and later with subagent controls on",
+  },
 ];
 
 function ComposerPillControls({ settings }: { settings: ReadySettings }) {

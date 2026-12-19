@@ -6,6 +6,7 @@ export const DEFAULT_COMPOSER_PILL_SETTINGS = {
   hub: true,
   memory: true,
   quota: true,
+  brief: true,
 } as const;
 
 export const composerPillSettingsSchema = z.object({
@@ -13,6 +14,7 @@ export const composerPillSettingsSchema = z.object({
   hub: z.boolean().default(DEFAULT_COMPOSER_PILL_SETTINGS.hub),
   memory: z.boolean().default(DEFAULT_COMPOSER_PILL_SETTINGS.memory),
   quota: z.boolean().default(DEFAULT_COMPOSER_PILL_SETTINGS.quota),
+  brief: z.boolean().default(DEFAULT_COMPOSER_PILL_SETTINGS.brief),
 });
 
 export type ComposerPillSettings = z.infer<typeof composerPillSettingsSchema>;

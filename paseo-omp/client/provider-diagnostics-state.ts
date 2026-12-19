@@ -118,6 +118,11 @@ export function ompSupportsReloadModes(version: OmpVersion | null | undefined): 
   return ompAtLeast(version, 19, 7, 1);
 }
 
+/** OMP 19.8.3 added `local: true` to the RPC `handoff` command, a brief saved without a model. */
+export function ompSupportsLocalHandoff(version: OmpVersion | null | undefined): boolean {
+  return ompAtLeast(version, 19, 8, 3);
+}
+
 export interface BinaryHealthSummary {
   label: string;
   tone: ProviderHealthTone;
