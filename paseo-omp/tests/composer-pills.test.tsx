@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useMemo: (factory: () => unknown) => factory(),
+  useRef: (current: unknown) => ({ current }),
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
   useAgent: (_agentId: string, select: (agent: object) => unknown) =>
@@ -59,11 +60,8 @@ vi.mock("@tanstack/react-query", () => ({
       : options.queryKey[1] === "subagent-controls"
         ? { data: state.controls ? { controls: state.controls } : undefined }
         : options.queryKey[1] === "session-capabilities"
-          ? // Like the real query, nothing is read for an agent that is not attached.
-            {
-              data: options.enabled ? state.capabilities : undefined,
-              refetch: state.refetch,
-            }
+          ? // Like the real query, the last answer stays cached after the query is disabled.
+            { data: state.capabilities, refetch: state.refetch }
           : options.queryKey[1] === "providers"
             ? {
                 data: {
@@ -207,6 +205,35 @@ describe("session capability pills", () => {
     expect(state.setPlan).toHaveBeenCalledWith({ agentId: "agent", enabled: true });
     expect(state.toast.show).not.toHaveBeenCalled();
     expect(state.refetch).toHaveBeenCalled();
+  });
+
+  test("both pills drop their cached state once the attachment is lost", () => {
+    for (const id of ["session", "plan"]) {
+      state.controls = "attached";
+      state.capabilities = {
+        planMode: true,
+        extendedContext: true,
+        advisorsEnabled: true,
+        advisors: 1,
+      };
+      expect(pill(id, "omp")).not.toBeNull();
+      state.controls = "off";
+      expect(pill(id, "omp")).toBeNull();
+    }
+  });
+
+  test("the plan pill sends one request for presses made while one is in flight", async () => {
+    const { promise, resolve: finish } = Promise.withResolvers<{ planMode: boolean }>();
+    state.setPlan.mockReturnValue(promise);
+    const element = pill("plan", "omp") as { props: { onPress(): Promise<void> } };
+    const first = element.props.onPress();
+    await element.props.onPress();
+    expect(state.setPlan).toHaveBeenCalledTimes(1);
+    finish({ planMode: true });
+    await first;
+    state.setPlan.mockResolvedValue({ planMode: true });
+    await element.props.onPress();
+    expect(state.setPlan).toHaveBeenCalledTimes(2);
   });
 
   test("the plan pill turns the mode off when it is on", async () => {

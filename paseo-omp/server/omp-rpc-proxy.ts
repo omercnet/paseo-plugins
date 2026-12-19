@@ -36,8 +36,11 @@ const STATE_FIELDS = ${JSON.stringify(OMP_STATE_FIELDS)};
 const OWN_RESPONSE = Buffer.from('"' + ID_PREFIX);
 const READY = Buffer.from('"ready"');
 const SUBAGENT_EVENTS = [Buffer.from('"subagent_lifecycle"'), Buffer.from('"subagent_progress"')];
-// OMP's own answers are small; a longer line is Paseo's and passes through without buffering.
+// OMP's own answers are small; a longer line is Paseo's and passes through without buffering,
+// unless its head shows it answers one of the proxy's own requests: that line is dropped.
 const MAX_INSPECTED_LINE = 1024 * 1024;
+const OWN_ID_HEAD = 4096;
+const OWN_ID = /"id":"(${OMP_PROXY_REQUEST_ID_PREFIX}\\d+)"/;
 const MAX_CONTROL_LINE = 64 * 1024;
 const AGENT_ID = process.env.PASEO_AGENT_ID ?? "";
 
@@ -89,6 +92,7 @@ function inject(line) {
 let parts = [];
 let partBytes = 0;
 let passthrough = false;
+let dropping = false;
 let ready = false;
 process.stdout.on("error", () => {});
 process.stdout.on("drain", () => child.stdout.resume());
@@ -99,6 +103,10 @@ child.stdout.on("data", (chunk) => {
     const end = newline === -1 ? chunk.length : newline + 1;
     const piece = chunk.subarray(start, end);
     start = end;
+    if (dropping) {
+      if (newline !== -1) dropping = false;
+      continue;
+    }
     if (passthrough) {
       toPaseo(piece);
       if (newline !== -1) passthrough = false;
@@ -108,10 +116,16 @@ child.stdout.on("data", (chunk) => {
       parts.push(piece);
       partBytes += piece.length;
       if (partBytes > MAX_INSPECTED_LINE) {
-        for (const part of parts) toPaseo(part);
+        const own = Buffer.concat(parts).subarray(0, OWN_ID_HEAD).toString("latin1").match(OWN_ID);
+        if (own) {
+          tooLarge(own[1]);
+          dropping = true;
+        } else {
+          for (const part of parts) toPaseo(part);
+          passthrough = true;
+        }
         parts = [];
         partBytes = 0;
-        passthrough = true;
       }
       continue;
     }
@@ -121,6 +135,12 @@ child.stdout.on("data", (chunk) => {
     if (!keep(line)) toPaseo(line);
   }
 });
+function tooLarge(ompId) {
+  const pending = inflight.get(ompId);
+  if (pending === undefined) return;
+  inflight.delete(ompId);
+  send({ type: "response", id: pending.id, success: false, error: "reply too large" });
+}
 function toPaseo(bytes) {
   if (!process.stdout.write(bytes)) child.stdout.pause();
 }

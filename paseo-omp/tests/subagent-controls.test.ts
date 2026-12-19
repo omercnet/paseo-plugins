@@ -66,6 +66,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (command.type === "handoff") {
     write({ type: "handoff_seen", local: command.local, keys: Object.keys(command).sort() });
     reply({ success: true, data: handoffs++ === 0 ? { savedPath: "/s/brief.md" } : null });
+  } else if (command.type === "get_state" && process.env.FAKE_BIG_STATE) {
+    reply({ success: true, data: { planModeEnabled: true, systemPrompt: "secret prompt ".repeat(200000) } });
   } else if (command.type === "get_state") {
     reply({ success: true, data: { planModeEnabled: true, extendedContextEnabled: false, advisorEnabled: true, advisors: [{ name: "review", status: "ready", model: "m" }], systemPrompt: "secret prompt", dumpTools: [{ name: "bash" }] } });
   } else if (command.type === "prompt") {
@@ -88,10 +90,15 @@ interface Running {
   exited: Promise<number | null>;
 }
 
-function launch(wrap: readonly string[], command: readonly string[], agentId: string): Running {
+function launch(
+  wrap: readonly string[],
+  command: readonly string[],
+  agentId: string,
+  env: Record<string, string> = {},
+): Running {
   const [executable, ...args] = [...wrap, ...command];
   const child = spawn(executable ?? "", args, {
-    env: { ...process.env, PASEO_AGENT_ID: agentId },
+    env: { ...process.env, PASEO_AGENT_ID: agentId, ...env },
     stdio: ["pipe", "pipe", "pipe"],
   });
   children.push(child);
@@ -267,6 +274,34 @@ describe("OMP RPC proxy", () => {
       // A refused request never reaches OMP, and the proxy keeps serving after a malformed one.
       await expect(control.request("agent-1", OMP_GET_STATE)).resolves.toMatchObject({
         planModeEnabled: true,
+      });
+      omp.child.stdin.end();
+    } finally {
+      await control.stop();
+    }
+  });
+
+  posix("fails a get_state whose reply is too large to inspect without forwarding it", async () => {
+    const { files, fakeOmp, control, attached } = await proxyFixture();
+    try {
+      const omp = launch(
+        ["/bin/sh", files.launcher],
+        [process.execPath, fakeOmp, "--mode", "rpc-ui"],
+        "agent-1",
+        { FAKE_BIG_STATE: "1" },
+      );
+      await until(() => (attached.includes("agent-1") ? true : undefined));
+
+      // The 3 MiB reply is dropped, so the read fails at once instead of timing out.
+      await expect(control.request("agent-1", OMP_GET_STATE, 5_000)).rejects.toBeInstanceOf(
+        OmpProxyCommandError,
+      );
+      expect(omp.raw()).not.toContain("secret prompt");
+      expect(omp.raw()).not.toContain("paseo-omp-proxy:");
+
+      // The line after the dropped one is read normally.
+      await expect(control.request("agent-1", { type: "get_subagents" })).resolves.toMatchObject({
+        subagents: [{ id: "Worker" }],
       });
       omp.child.stdin.end();
     } finally {

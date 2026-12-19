@@ -7,7 +7,7 @@ import {
 } from "@getpaseo/plugin/client";
 import { ComposerPill, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { type ComposerPillKey, composerPillSettings } from "../shared/composer-pill-settings";
 import { listHubProcesses } from "../shared/hub";
 import type { OmpVersion } from "../shared/provider-diagnostics";
@@ -101,16 +101,20 @@ function BriefPill({ agentId }: PluginComposerPillItemProps) {
   );
 }
 
-/** The agent's OMP session capabilities, polled while the proxy is attached; undefined until read. */
+/**
+ * The agent's OMP session capabilities, polled while the proxy is attached; undefined until read
+ * and while detached, since the query keeps its last answer after it stops fetching.
+ */
 function useSessionCapabilities(agentId: string, enabled: boolean) {
   const attached = useAttachedOmp(agentId, enabled, ompSupportsSessionState);
   const load = useRpc(getOmpSessionCapabilities);
-  return useQuery({
+  const query = useQuery({
     queryKey: ["paseo-omp", "session-capabilities", agentId],
     queryFn: () => load({ agentId }),
     enabled: attached,
     refetchInterval: CONTROLS_POLL_MS,
   });
+  return { data: attached ? query.data : undefined, refetch: query.refetch };
 }
 
 function sessionCapabilityLabels(capabilities: OmpSessionCapabilities): string[] {
@@ -145,6 +149,7 @@ function PlanPill({ agentId }: PluginComposerPillItemProps) {
   const capabilities = useSessionCapabilities(agentId, enabled);
   const setPlanMode = useRpc(setOmpPlanMode);
   const toast = useToast();
+  const pending = useRef(false);
   if (!enabled || !capabilities.data) return null;
   const planMode = capabilities.data.planMode;
   return (
@@ -153,6 +158,9 @@ function PlanPill({ agentId }: PluginComposerPillItemProps) {
       label={planMode ? "Plan: on" : "Plan: off"}
       title={planMode ? "Turn OMP plan mode off" : "Turn OMP plan mode on"}
       onPress={async () => {
+        // A press while the last one is in flight would send the same prompt twice.
+        if (pending.current) return;
+        pending.current = true;
         try {
           const result = await setPlanMode({ agentId, enabled: !planMode });
           if (result.planMode === planMode)
@@ -162,7 +170,11 @@ function PlanPill({ agentId }: PluginComposerPillItemProps) {
         } catch (cause) {
           toast.error(subagentRequestError(cause));
         }
-        await capabilities.refetch();
+        try {
+          await capabilities.refetch();
+        } finally {
+          pending.current = false;
+        }
       }}
     />
   );
