@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.0.3](https://github.com/omercnet/paseo-plugins/compare/paseo-context-mode-v5.0.2...paseo-context-mode-v5.0.3) (2026-12-19)
+
+
+### Bug Fixes
+
+* **context-mode:** say forgetting a session also deletes the sources it indexed ([#829](https://github.com/omercnet/paseo-plugins/issues/829)) ([bf089b6](https://github.com/omercnet/paseo-plugins/commit/bf089b6b6c814341a159e972f07a798dce4c4042))
+* **deps:** update dependency context-mode to v2.2.21 ([#828](https://github.com/omercnet/paseo-plugins/issues/828)) ([afbb231](https://github.com/omercnet/paseo-plugins/commit/afbb231523dd5378540ef0caefc965a8d912c265))
+
 ## [5.0.2](https://github.com/omercnet/paseo-plugins/compare/paseo-context-mode-v5.0.1...paseo-context-mode-v5.0.2) (2026-12-17)
 
 
