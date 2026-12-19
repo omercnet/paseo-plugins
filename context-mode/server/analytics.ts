@@ -9,7 +9,10 @@ import type {
   ProjectAnalytics,
   SessionAnalytics,
 } from "../shared/analytics";
-import { CONTEXT_MODE_ANALYTICS_SCHEMA_VERSION } from "../shared/analytics";
+import {
+  CONTEXT_MODE_ANALYTICS_SCHEMA_VERSION,
+  SUPPORTED_CONTEXT_MODE_DATABASE_USER_VERSIONS,
+} from "../shared/analytics";
 import {
   CONTEXT_MODE_PROVIDERS,
   IN_PROCESS_PROVIDERS,
@@ -216,6 +219,7 @@ export async function collectContextModeAnalytics(
   const sources: IndexedSourceAnalytics[] = [];
   const recentSessions: SessionAnalytics[] = [];
   let unsupportedSchema = false;
+  let newerSchemaVersion: number | null = null;
 
   for (const database of databases) {
     let snapshot: ContextModeDatabaseSnapshot;
@@ -281,9 +285,19 @@ export async function collectContextModeAnalytics(
         provider: storeProvider(session.agent, database.dataDir),
       })),
     );
+    if (snapshot.newerSchemaVersion !== null) {
+      newerSchemaVersion = Math.max(newerSchemaVersion ?? 0, snapshot.newerSchemaVersion);
+    }
     for (const message of snapshot.truncated) {
       warnings.add({ code: "result-truncated", project: database.project, message });
     }
+  }
+
+  if (newerSchemaVersion !== null) {
+    warnings.add({
+      code: "unsupported-schema",
+      message: `Context Mode database version ${newerSchemaVersion} is newer than this plugin knows (${Math.max(...SUPPORTED_CONTEXT_MODE_DATABASE_USER_VERSIONS)}). Totals may be incomplete. Update the plugin.`,
+    });
   }
 
   const allAgents = [...agents.values()]

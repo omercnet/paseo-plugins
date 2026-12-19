@@ -86,7 +86,7 @@ interface DatabaseFixture {
   events: EventFixture[];
   sources?: SourceFixture[];
   wal?: boolean;
-  userVersion?: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+  userVersion?: number;
 }
 
 async function temporaryDataDir(): Promise<string> {
@@ -787,11 +787,11 @@ describe("structured Context Mode analytics", () => {
     expect(result.sources).toHaveLength(1);
   });
 
-  test("rejects unsupported user_versions without reading them", async () => {
+  test("rejects user_versions older than the oldest known without reading them", async () => {
     const dataDir = await temporaryDataDir();
     for (const [project, userVersion] of [
       ["1111111111111111", 5],
-      ["2222222222222222", 12],
+      ["2222222222222222", 0],
     ] as const) {
       const database = await openDatabase(dataDir, project, {
         worktree: "/work/unsupported",
@@ -814,7 +814,62 @@ describe("structured Context Mode analytics", () => {
       expect.objectContaining({
         code: "unsupported-schema",
         project: "2222222222222222",
-        message: expect.stringContaining("version 12; expected 6 or 7 or 8 or 9 or 10 or 11."),
+        message: expect.stringContaining("version 0; expected 6 or 7 or 8 or 9 or 10 or 11."),
+      }),
+    ]);
+  });
+
+  test("reads newer user_versions and warns once about the newest", async () => {
+    const dataDir = await temporaryDataDir();
+    for (const [project, userVersion] of [
+      ["1111111111111111", 12],
+      ["2222222222222222", 14],
+      ["3333333333333333", 11],
+    ] as const) {
+      const database = await openDatabase(dataDir, project, {
+        worktree: `/work/${project}`,
+        userVersion,
+        events: [singleCall("mcp:new", "codex", 100, 10)],
+      });
+      database.close();
+    }
+
+    const result = await collect(dataDir);
+
+    expect(result.completeness).toBe("partial");
+    expect(result.totals.events).toBe(3);
+    expect(result.totals.projects).toBe(3);
+    expect(result.warnings).toEqual([
+      {
+        code: "unsupported-schema",
+        message:
+          "Context Mode database version 14 is newer than this plugin knows (11). Totals may be incomplete. Update the plugin.",
+      },
+    ]);
+  });
+
+  test("degrades safely when a newer database lacks a required column", async () => {
+    const dataDir = await temporaryDataDir();
+    const directory = join(dataDir, "projects", "1111111111111111");
+    await mkdir(directory, { recursive: true });
+    const database = new DatabaseSync(join(directory, "context.db"));
+    database.exec(`
+      CREATE TABLE events (session_id TEXT, worktree TEXT, agent TEXT, kind TEXT, tool TEXT,
+        sandbox_bytes INTEGER, created_at INTEGER);
+      CREATE TABLE sources (id INTEGER, worktree TEXT, agent TEXT, kind TEXT, label TEXT,
+        bytes_total INTEGER, chunk_count INTEGER, created_ts INTEGER);
+      PRAGMA user_version = 12;
+    `);
+    database.close();
+
+    const result = await collect(dataDir);
+
+    expect(result.completeness).toBe("unsupported");
+    expect(result.totals.events).toBe(0);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({
+        code: "unsupported-schema",
+        message: expect.stringContaining("returned_bytes"),
       }),
     ]);
   });
