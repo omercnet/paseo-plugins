@@ -204,6 +204,8 @@ export interface ContextModeDatabaseSnapshot extends DatabaseSavings {
   sessionList: DatabaseSessionSnapshot[];
   /** Human-readable notes for result sets cut at their row limit. */
   truncated: string[];
+  /** The database's `user_version` when it is newer than every version this plugin knows, else null. */
+  newerSchemaVersion: number | null;
 }
 
 function nonNegativeInteger(value: unknown): number {
@@ -265,7 +267,10 @@ function limited(rows: DatabaseRow[], maximum: number, label: string, truncated:
   return rows.slice(0, maximum);
 }
 
-function readSnapshot(database: DatabaseSync): ContextModeDatabaseSnapshot {
+function readSnapshot(
+  database: DatabaseSync,
+  newerSchemaVersion: number | null,
+): ContextModeDatabaseSnapshot {
   const truncated: string[] = [];
   const totals = database.prepare(TOTALS).get() as DatabaseRow;
   const sourceTotals = database.prepare(SOURCE_TOTALS).get() as DatabaseRow;
@@ -365,6 +370,7 @@ function readSnapshot(database: DatabaseSync): ContextModeDatabaseSnapshot {
     sources,
     sessionList,
     truncated,
+    newerSchemaVersion,
   };
 }
 
@@ -441,7 +447,10 @@ export function readContextModeDatabase(path: string): ContextModeDatabaseSnapsh
     database.exec("PRAGMA query_only = ON");
     const versionRow = database.prepare("PRAGMA user_version").get() as DatabaseRow | undefined;
     const userVersion = nonNegativeInteger(versionRow?.user_version);
-    if (!SUPPORTED_CONTEXT_MODE_DATABASE_USER_VERSIONS.some((version) => version === userVersion)) {
+    // Newer versions are read with the newest known reader; assertRequiredSchema still guards the columns.
+    const newest = Math.max(...SUPPORTED_CONTEXT_MODE_DATABASE_USER_VERSIONS);
+    const newer = userVersion > newest;
+    if (!newer && !SUPPORTED_CONTEXT_MODE_DATABASE_USER_VERSIONS.some((v) => v === userVersion)) {
       throw new ContextModeDatabaseError(
         "unsupported-schema",
         path,
@@ -451,7 +460,7 @@ export function readContextModeDatabase(path: string): ContextModeDatabaseSnapsh
     assertRequiredSchema(database, path);
     database.exec("BEGIN DEFERRED");
     try {
-      return readSnapshot(database);
+      return readSnapshot(database, newer ? userVersion : null);
     } finally {
       database.exec("ROLLBACK");
     }
