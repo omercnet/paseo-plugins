@@ -237,6 +237,16 @@ describe("createOwnership: how often it reads", () => {
     expect(fresh.sessions.map((s) => s.agentId)).toEqual(["a1", "a2"]);
   });
 
+  it("includes archived agents in the very first read, so their sessions are named from the start", async () => {
+    const { paseo, agents } = fakeDaemon({ agents: [mine("a1"), mine("archived-before-start")] });
+    const own = createOwnership(() => 0);
+    await own(paseo, [session("archived-before-start")], NONE);
+    await settle();
+    expect(agents.mock.calls[0]?.[0].filter?.includeArchived).toBe(true);
+    const result = await own(paseo, [session("archived-before-start")], NONE);
+    expect(result.sessions.map((s) => s.agentId)).toEqual(["archived-before-start"]);
+  });
+
   it("lists archived agents only every ten minutes, still naming their sessions in between", async () => {
     let clock = 0;
     const { paseo, state, agents } = fakeDaemon({ agents: [mine("a1", "old")] });
