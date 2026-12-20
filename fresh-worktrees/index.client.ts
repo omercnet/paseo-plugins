@@ -9,6 +9,8 @@ import { createWorkspaceSummary } from "./client/workspace-summary";
 import { refreshSourceBranch, workspaceFreshness } from "./shared/workspace-freshness";
 
 const REFRESH_INTERVAL_MS = 5 * 60_000;
+/** The next sweep waits at least this many times as long as the last one took, so big hosts back off. */
+const SWEEP_BACKOFF_FACTOR = 4;
 const MAX_CONCURRENT_CHECKS = 4;
 
 interface WorkspaceEntry {
@@ -314,17 +316,30 @@ export default function contribute(client: PluginClientContext) {
       if (!stopped) console.warn("[fresh-worktrees] Could not list workspaces", error);
     });
 
-  const interval = setInterval(() => {
-    for (const workspaceId of workspaceLocations.keys()) {
-      void scheduleFreshnessCheck(workspaceId).catch((error) => {
-        console.warn(`[fresh-worktrees] Could not inspect workspace ${workspaceId}`, error);
-      });
-    }
-  }, REFRESH_INTERVAL_MS);
+  let sweepTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleSweep = (delay: number) => {
+    sweepTimer = setTimeout(() => void sweep(), delay);
+  };
+  // A sweep starts only after the previous one finished, so Git never runs back to back on a big host.
+  async function sweep() {
+    sweepTimer = null;
+    if (stopped) return;
+    const startedAt = Date.now();
+    await Promise.allSettled(
+      [...workspaceLocations.keys()].map((workspaceId) =>
+        scheduleFreshnessCheck(workspaceId).catch((error) => {
+          console.warn(`[fresh-worktrees] Could not inspect workspace ${workspaceId}`, error);
+        }),
+      ),
+    );
+    if (stopped) return;
+    scheduleSweep(Math.max(REFRESH_INTERVAL_MS, SWEEP_BACKOFF_FACTOR * (Date.now() - startedAt)));
+  }
+  scheduleSweep(REFRESH_INTERVAL_MS);
 
   return () => {
     stopped = true;
-    clearInterval(interval);
+    if (sweepTimer) clearTimeout(sweepTimer);
     for (const queued of pendingChecks.splice(0)) queued.cancel();
     unsubscribe();
     removeFooter();

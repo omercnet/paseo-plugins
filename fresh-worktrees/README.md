@@ -48,7 +48,7 @@ left to finish instead of being killed mid-pack, which would leave `tmp_pack_*` 
 
 ### Behind indicators
 
-Every five minutes the plugin compares each workspace's `HEAD` with the base Paseo recorded for it
+About every five minutes (longer on hosts where a check of every workspace takes a while) the plugin compares each workspace's `HEAD` with the base Paseo recorded for it
 (for older workspaces without one, the upstream of the source checkout's current branch).
 
 - **Workspace header:** `Behind · N`. Select it to recheck. On phones and narrow windows it is a row
