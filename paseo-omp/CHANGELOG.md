@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.2.1](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.2.0...paseo-omp-v6.2.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **paseo-omp:** explain wildcard model overrides and the subagent effort cap ([#837](https://github.com/omercnet/paseo-plugins/issues/837)) ([157bd99](https://github.com/omercnet/paseo-plugins/commit/157bd999c616a2375c938c51317c2d24e2fc1fce))
+
 ## [6.2.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.1.0...paseo-omp-v6.2.0) (2026-12-19)
 
 
