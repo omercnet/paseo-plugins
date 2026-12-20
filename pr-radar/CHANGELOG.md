@@ -6,6 +6,13 @@
 
 * Migrate PR Radar to Paseo 0.8 runtime entries.
 
+## [4.0.1](https://github.com/omercnet/paseo-plugins/compare/pr-radar-v4.0.0...pr-radar-v4.0.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.22.1 ([#834](https://github.com/omercnet/paseo-plugins/issues/834)) ([5b5c4ec](https://github.com/omercnet/paseo-plugins/commit/5b5c4ecaf49841a5db554daeb524ff015cb5da37))
+
 ## [4.0.0](https://github.com/omercnet/paseo-plugins/compare/pr-radar-v3.5.2...pr-radar-v4.0.0) (2026-12-11)
 
 

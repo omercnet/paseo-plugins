@@ -10,6 +10,13 @@
 
 * **settings:** stop exposing the non-persistent Remember last bucket option
 
+## [5.0.1](https://github.com/omercnet/paseo-plugins/compare/agent-monitor-v5.0.0...agent-monitor-v5.0.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.22.1 ([#834](https://github.com/omercnet/paseo-plugins/issues/834)) ([5b5c4ec](https://github.com/omercnet/paseo-plugins/commit/5b5c4ecaf49841a5db554daeb524ff015cb5da37))
+
 ## [5.0.0](https://github.com/omercnet/paseo-plugins/compare/agent-monitor-v4.4.8...agent-monitor-v5.0.0) (2026-12-11)
 
 

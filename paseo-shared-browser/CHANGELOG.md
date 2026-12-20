@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.0.3](https://github.com/omercnet/paseo-plugins/compare/shared-browser-v5.0.2...shared-browser-v5.0.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.22.1 ([#834](https://github.com/omercnet/paseo-plugins/issues/834)) ([5b5c4ec](https://github.com/omercnet/paseo-plugins/commit/5b5c4ecaf49841a5db554daeb524ff015cb5da37))
+
 ## [5.0.2](https://github.com/omercnet/paseo-plugins/compare/shared-browser-v5.0.1...shared-browser-v5.0.2) (2026-12-18)
 
 
