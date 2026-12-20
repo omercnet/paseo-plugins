@@ -10,6 +10,13 @@
 - add an explicit pending-permission modal with Allow and Deny actions
 - pin Paseo plugin packages to `0.8.0-beta.1`
 
+## [5.0.1](https://github.com/omercnet/paseo-plugins/compare/agent-crew-v5.0.0...agent-crew-v5.0.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.22.1 ([#834](https://github.com/omercnet/paseo-plugins/issues/834)) ([5b5c4ec](https://github.com/omercnet/paseo-plugins/commit/5b5c4ecaf49841a5db554daeb524ff015cb5da37))
+
 ## [5.0.0](https://github.com/omercnet/paseo-plugins/compare/agent-crew-v4.1.7...agent-crew-v5.0.0) (2026-12-11)
 
 

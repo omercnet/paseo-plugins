@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.1](https://github.com/omercnet/paseo-plugins/compare/tell-agent-v3.0.0...tell-agent-v3.0.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** support Paseo 0.22.1 ([#834](https://github.com/omercnet/paseo-plugins/issues/834)) ([5b5c4ec](https://github.com/omercnet/paseo-plugins/commit/5b5c4ecaf49841a5db554daeb524ff015cb5da37))
+
 ## [3.0.0](https://github.com/omercnet/paseo-plugins/compare/tell-agent-v2.0.5...tell-agent-v3.0.0) (2026-12-11)
 
 
