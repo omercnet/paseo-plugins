@@ -12,6 +12,11 @@ const EARLY_REFRESH_MS = 5000;
 const FIRST_FETCH_TIMEOUT_MS = 3000;
 /** A read that has not settled by now is abandoned and cancelled, so a hung daemon cannot block later reads. */
 const REFRESH_LIFETIME_MS = 20_000;
+/**
+ * Archived agents far outnumber live ones and the daemon rebuilds the whole list for every page, so
+ * they are read this rarely; the reads in between list only unarchived agents.
+ */
+const ARCHIVED_REFRESH_MS = 10 * 60_000;
 const PAGE_SIZE = 200;
 export const MAX_PAGES = 25;
 export const MAX_SESSIONS = 10;
@@ -21,8 +26,14 @@ interface Load {
   rss: number;
 }
 
+interface Entry {
+  title: string | null;
+  workspaceId: string | null;
+  provider: string;
+}
+
 interface Known {
-  agents: Map<string, { title: string | null; workspaceId: string | null; provider: string }>;
+  agents: Map<string, Entry>;
   workspaces: Map<string, string>;
 }
 
@@ -72,7 +83,12 @@ export function createOwnership(now = Date.now, firstFetchTimeoutMs = FIRST_FETC
   let known: Known | null = null;
   /** Agents confirmed absent from the latest read, so they do not trigger another one. */
   let foreign = new Set<string>();
+  /** Agents one unarchived-only read missed; one may have been restored mid-read, so look once more. */
+  let doubted = new Set<string>();
   let fetchedAt = Number.NEGATIVE_INFINITY;
+  /** Every agent, archived included, as of the last read that listed them all. */
+  let everyAgent = new Map<string, Entry>();
+  let everyAgentAt = Number.NEGATIVE_INFINITY;
   let inflight: { done: Promise<void>; startedAt: number; abort: AbortController } | null = null;
 
   const refresh = (paseo: PaseoApi, candidates: string[]) => {
@@ -86,12 +102,13 @@ export function createOwnership(now = Date.now, firstFetchTimeoutMs = FIRST_FETC
     const { signal } = abort;
     const run = { done: Promise.resolve(), startedAt: fetchedAt, abort };
     inflight = run;
+    const withArchived = fetchedAt - everyAgentAt >= ARCHIVED_REFRESH_MS;
     run.done = (async () => {
       try {
         const [agents, workspaces] = await Promise.all([
           collect(signal, (cursor) =>
             paseo.agents.list({
-              filter: { includeArchived: true },
+              ...(withArchived ? { filter: { includeArchived: true } } : {}),
               includeBackground: true,
               // Oldest first: an agent's creation time never changes, so paging cannot skip one that
               // is busy and being updated while the pages are read.
@@ -110,23 +127,41 @@ export function createOwnership(now = Date.now, firstFetchTimeoutMs = FIRST_FETC
         ]);
         // An abandoned read must not overwrite what a newer one stored.
         if (inflight !== run) return;
+        const listed = new Map(
+          agents.map(({ agent }) => [
+            agent.id,
+            {
+              title: agent.title ?? null,
+              workspaceId: agent.workspaceId ?? null,
+              provider: agent.provider,
+            },
+          ]),
+        );
+        if (withArchived) {
+          everyAgent = listed;
+          everyAgentAt = run.startedAt;
+        }
+        // An agent archived since the last full list has left the unarchived one; keep its name
+        // while its sessions run, until the next full list says whether it still exists.
+        const carried = withArchived
+          ? []
+          : candidates.flatMap((id) => {
+              const entry = known?.agents.get(id);
+              return entry && !listed.has(id) ? [[id, entry] as const] : [];
+            });
         const next: Known = {
-          agents: new Map(
-            agents.map(({ agent }) => [
-              agent.id,
-              {
-                title: agent.title ?? null,
-                workspaceId: agent.workspaceId ?? null,
-                provider: agent.provider,
-              },
-            ]),
-          ),
+          agents: new Map([...everyAgent, ...carried, ...listed]),
           workspaces: new Map(
             workspaces.map((workspace) => [workspace.id, workspace.title ?? workspace.name]),
           ),
         };
         known = next;
-        foreign = new Set(candidates.filter((id) => !next.agents.has(id)));
+        const missing = candidates.filter((id) => !next.agents.has(id));
+        const settled = withArchived
+          ? missing
+          : missing.filter((id) => foreign.has(id) || doubted.has(id));
+        foreign = new Set(settled);
+        doubted = new Set(missing.filter((id) => !foreign.has(id)));
       } catch {
         // Keep the previous lists.
       } finally {

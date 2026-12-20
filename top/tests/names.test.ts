@@ -237,6 +237,29 @@ describe("createOwnership: how often it reads", () => {
     expect(fresh.sessions.map((s) => s.agentId)).toEqual(["a1", "a2"]);
   });
 
+  it("lists archived agents only every ten minutes, still naming their sessions in between", async () => {
+    let clock = 0;
+    const { paseo, state, agents } = fakeDaemon({ agents: [mine("a1", "old")] });
+    const own = createOwnership(() => clock);
+    const archivedReads = () =>
+      agents.mock.calls.filter(([options]) => options.filter?.includeArchived).length;
+    const sessions = [session("a1"), session("old"), session("gone")];
+    await own(paseo, sessions, NONE);
+    state.agents = [mine("a1")]; // the daemon now lists only unarchived agents
+    for (const at of [30_000, 60_000, 590_000]) {
+      clock = at;
+      await own(paseo, sessions, NONE);
+      await settle();
+      const result = await own(paseo, sessions, NONE);
+      expect(result.sessions.map((s) => s.agentId)).toEqual(["a1", "old"]);
+    }
+    expect(archivedReads()).toBe(1);
+    clock = 620_000;
+    await own(paseo, sessions, NONE);
+    await settle();
+    expect(archivedReads()).toBe(2);
+  });
+
   it("retries after a failed first read within seconds, not after thirty", async () => {
     let clock = 0;
     const { paseo, state, agents } = fakeDaemon();
