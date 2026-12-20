@@ -1,4 +1,7 @@
 import { describe, expect, type Mock, test, vi } from "vitest";
+import en from "../client/locales/en";
+import ko from "../client/locales/ko";
+import { messages } from "../client/messages";
 
 vi.mock("../client/chat-footer", () => ({ ContextModeChatFooter: () => null }));
 vi.mock("../client/footer", () => ({ ContextModeFooter: () => null }));
@@ -34,6 +37,34 @@ function fakeClient(without: readonly string[] = []) {
 }
 
 describe("client contributions", () => {
+  test("leaves action, settings and composer titles for Paseo to resolve on language changes", () => {
+    const { client, calls } = fakeClient();
+    const cleanup = contribute(client as never);
+    const labels = calls.filter(({ method }) =>
+      ["addAction", "addSettingsScreen", "addComposerPillItem"].includes(method),
+    );
+    expect(labels).toHaveLength(4);
+    for (const { value } of labels) expect(value.title).toEqual(expect.any(Object));
+    cleanup();
+  });
+
+  test("ships both catalogs with matching messages, including destructive confirmations", () => {
+    // The SDK validates interpolation arguments when defining the catalogs.
+    expect(messages.resources.en).toBe(en);
+    expect(messages.resources.ko).toBe(ko);
+    function keys(resource: object): string[] {
+      return Object.entries(resource)
+        .flatMap(([key, value]) =>
+          typeof value === "string" ? [key] : keys(value).map((child) => `${key}.${child}`),
+        )
+        .sort();
+    }
+    expect(keys(ko)).toEqual(keys(en));
+    expect(ko.knowledge.reviewPurge).toContain("{{target}}");
+    expect(ko.knowledge.reviewPurge).toContain("{{path}}");
+    expect(ko.knowledge.reviewPurge).toContain("{{effect}}");
+  });
+
   test("binds the opener and knowledge search to actions and cleans up in reverse", () => {
     const { client, calls } = fakeClient();
     const cleanup = contribute(client as never);

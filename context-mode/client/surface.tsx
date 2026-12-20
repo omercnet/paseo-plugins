@@ -25,6 +25,7 @@ import {
 } from "./controls";
 import { DiagnosticsSection } from "./diagnostics-section";
 import { BUILTIN_KNOWLEDGE_PROVIDERS, KnowledgeSection, providerLabel } from "./knowledge-section";
+import { type Translate, useMessages } from "./messages";
 import { ScopedKnowledgeSection } from "./scoped-knowledge-section";
 import { parseScreenParams, type ScreenParams, type SurfaceTab } from "./screen-scope";
 
@@ -33,30 +34,16 @@ interface ContextModeSurfaceProps extends PluginSurfaceProps {
   params?: Record<string, string>;
 }
 
-const SURFACE_TABS: readonly ChoiceOption<SurfaceTab>[] = [
-  { value: "savings", label: "Savings" },
-  { value: "knowledge", label: "Knowledge" },
-  { value: "setup", label: "Diagnostics" },
-];
-
 interface Presentation {
   label: string;
   tone: StatusTone;
 }
 
-const ACTIVATION: Record<ProviderIntegration["activation"], Presentation> = {
-  native: { label: "Native", tone: "success" },
-  mcp: { label: "MCP", tone: "success" },
-  disabled: { label: "Off", tone: "neutral" },
-};
-
-const UNSUPPORTED: Presentation = { label: "Unsupported", tone: "neutral" };
-
-function statusPresentation(status: BinaryStatus): Presentation {
-  if (status.state === "ready") return { label: "Connected", tone: "success" };
-  if (status.code === "not-installed") return { label: "Not installed", tone: "warning" };
-  if (status.code === "unsupported") return { label: "Unsupported", tone: "warning" };
-  return { label: "Unavailable", tone: "warning" };
+function statusPresentation(status: BinaryStatus, t: Translate): Presentation {
+  if (status.state === "ready") return { label: t("surface.connected"), tone: "success" };
+  if (status.code === "not-installed") return { label: t("surface.notInstalled"), tone: "warning" };
+  if (status.code === "unsupported") return { label: t("surface.unsupported"), tone: "warning" };
+  return { label: t("surface.unavailable"), tone: "warning" };
 }
 
 /** Providers the panel can search and index for: those Context Mode serves over MCP. */
@@ -80,6 +67,7 @@ export function ContextModeSurface({
   onOpenSettings,
   params,
 }: ContextModeSurfaceProps) {
+  const { t } = useMessages();
   const settings = useSettings(contextModeSettings);
   const loadStatus = useRpc(getContextModeStatus);
   const loadIntegrationAudit = useRpc(getContextModeIntegrationAudit);
@@ -114,7 +102,7 @@ export function ContextModeSurface({
       void queryClient.invalidateQueries({
         queryKey: ["context-mode", host.id, "analytics-dashboard"],
       });
-      toast.show("Context Mode status refreshed", { variant: "success" });
+      toast.show(t("surface.refreshed"), { variant: "success" });
     },
   });
   const contentStyle = {
@@ -133,7 +121,7 @@ export function ContextModeSurface({
       <View style={[{ flex: 1, backgroundColor: theme.colors.surface0 }, contentStyle]}>
         <Text style={titleStyle}>Context Mode</Text>
         <ErrorText theme={theme} error={settings.error} />
-        <ActionButton theme={theme} label="Reload settings" onPress={settings.reload} />
+        <ActionButton theme={theme} label={t("surface.reload")} onPress={settings.reload} />
       </View>
     );
   }
@@ -157,7 +145,7 @@ export function ContextModeSurface({
         <View style={{ flex: 1, gap: 4 }}>
           <Text style={titleStyle}>Context Mode</Text>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
-            Context saved across your agents on {host.label}
+            {t("surface.subtitle", { host: host.label })}
           </Text>
         </View>
       </View>
@@ -209,6 +197,12 @@ function SurfaceTabs({
   providers,
   providersLoading,
 }: SurfaceTabsProps) {
+  const { t } = useMessages();
+  const tabs: readonly ChoiceOption<SurfaceTab>[] = [
+    { value: "savings", label: t("surface.savings") },
+    { value: "knowledge", label: t("surface.knowledge") },
+    { value: "setup", label: t("surface.diagnostics") },
+  ];
   const [activeTab, setActiveTab] = useState<SurfaceTab>(screenParams.section);
   const hidden = { display: "none" as const };
   return (
@@ -216,7 +210,7 @@ function SurfaceTabs({
       <Choices<SurfaceTab>
         theme={theme}
         role="tab"
-        options={SURFACE_TABS}
+        options={tabs}
         value={activeTab}
         onChange={setActiveTab}
         accessibilityLabel={(tab) => tab.label}
@@ -248,7 +242,8 @@ function KnowledgePanel({
   providers,
   providersLoading,
 }: SurfaceTabsProps) {
-  if (providersLoading) return <Pending theme={theme} label="Loading providers..." />;
+  const { t } = useMessages();
+  if (providersLoading) return <Pending theme={theme} label={t("surface.loading")} />;
   if (screenParams.agentId || screenParams.workspaceId) {
     return (
       <ScopedKnowledgeSection
@@ -262,11 +257,11 @@ function KnowledgePanel({
   return <KnowledgeSection key={host.id} host={host} theme={theme} providers={providers} />;
 }
 
-function coverageSummary(audit: IntegrationAudit | undefined): string {
+function coverageSummary(audit: IntegrationAudit | undefined, t: Translate): string {
   const supported = coveredProviders(audit);
-  if (supported.length === 0) return "Coverage unavailable";
+  if (supported.length === 0) return t("surface.unknown");
   const covered = supported.filter(({ activation }) => activation !== "disabled").length;
-  return `${covered} of ${supported.length} providers covered`;
+  return t("surface.coverage", { count: supported.length, covered });
 }
 
 interface HealthStripProps {
@@ -290,12 +285,13 @@ function HealthStrip({
   onRefresh,
   onOpenSettings,
 }: HealthStripProps) {
+  const { t } = useMessages();
   const [expanded, setExpanded] = useState(false);
   const supported = coveredProviders(audit);
   const nativeCount = supported.filter(({ activation }) => activation === "native").length;
   const mcpCount = supported.filter(({ activation }) => activation === "mcp").length;
   const offCount = supported.length - nativeCount - mcpCount;
-  const presentation = status ? statusPresentation(status) : null;
+  const presentation = status ? statusPresentation(status, t) : null;
   const version = status?.state === "ready" ? status.version : null;
   const valueStyle = { color: theme.colors.foreground, fontSize: 14 };
   const mutedStyle = { color: theme.colors.foregroundMuted, fontSize: 13 };
@@ -309,13 +305,13 @@ function HealthStrip({
   return (
     <Card theme={theme}>
       <View style={rowStyle}>
-        {pending ? <Pending theme={theme} label="Checking..." /> : null}
+        {pending ? <Pending theme={theme} label={t("surface.checking")} /> : null}
         {presentation ? (
           <StatusPill theme={theme} label={presentation.label} tone={presentation.tone} />
         ) : null}
         {version ? <Text style={valueStyle}>v{version}</Text> : null}
         <View style={{ flex: 1 }} />
-        <Text style={valueStyle}>{coverageSummary(audit)}</Text>
+        <Text style={valueStyle}>{coverageSummary(audit, t)}</Text>
       </View>
 
       {status?.state === "unavailable" ? <Text style={mutedStyle}>{status.message}</Text> : null}
@@ -325,26 +321,21 @@ function HealthStrip({
         <ActionButton
           theme={theme}
           expanded={expanded}
-          label={expanded ? "Hide coverage" : "Coverage details"}
+          label={expanded ? t("surface.hide") : t("surface.show")}
           onPress={() => setExpanded((value) => !value)}
         />
         <ActionButton
           theme={theme}
           disabled={refreshing}
-          label={refreshing ? "Refreshing..." : "Refresh"}
+          label={refreshing ? t("surface.refreshing") : t("surface.refresh")}
           onPress={onRefresh}
         />
-        <ActionButton theme={theme} label="Settings" onPress={onOpenSettings} />
+        <ActionButton theme={theme} label={t("surface.settings")} onPress={onOpenSettings} />
       </View>
 
       {expanded && audit ? (
         <View style={{ gap: 8 }}>
-          {mcpCount > 0 ? (
-            <Text style={mutedStyle}>
-              MCP coverage is added each time an agent opens, for agents created since this plugin
-              version. Older agents keep the MCP setup they were created with.
-            </Text>
-          ) : null}
+          {mcpCount > 0 ? <Text style={mutedStyle}>{t("surface.mcpHint")}</Text> : null}
           {audit.providers.map(({ provider, warning }) =>
             warning ? (
               <Text key={provider} style={{ color: theme.colors.statusWarning, fontSize: 13 }}>
@@ -358,7 +349,7 @@ function HealthStrip({
             ))}
           </View>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-            {nativeCount} native · {mcpCount} MCP · {offCount} off
+            {t("surface.counts", { nativeCount, mcpCount, offCount })}
           </Text>
         </View>
       ) : null}
@@ -372,8 +363,16 @@ interface ProviderCoverageProps {
 }
 
 function ProviderCoverage({ provider, theme }: ProviderCoverageProps) {
+  const { t } = useMessages();
+  const activationLabels: Record<ProviderIntegration["activation"], Presentation> = {
+    native: { label: t("surface.native"), tone: "success" },
+    mcp: { label: "MCP", tone: "success" },
+    disabled: { label: t("surface.off"), tone: "neutral" },
+  };
+
+  const unsupportedLabel: Presentation = { label: t("surface.unsupported"), tone: "neutral" };
   const unsupported = provider.platform === null && provider.activation !== "native";
-  const activation = unsupported ? UNSUPPORTED : ACTIVATION[provider.activation];
+  const activation = unsupported ? unsupportedLabel : activationLabels[provider.activation];
   return (
     <StatusPill
       theme={theme}

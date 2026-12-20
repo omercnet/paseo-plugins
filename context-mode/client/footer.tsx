@@ -4,17 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Text } from "react-native";
 import { getContextModeStatus } from "../shared/contracts";
 import { contextModeSettings } from "../shared/settings";
+import { useMessages } from "./messages";
 
 // The footer stays mounted all session; poll slowly because each status miss spawns the binary.
 const FOOTER_REFRESH_MS = 60_000;
 
 type FooterHealth = "failing" | "healthy" | "checking";
-
-const HEALTH_LABELS: Record<FooterHealth, string> = {
-  failing: "Failing",
-  healthy: "Healthy",
-  checking: "Checking",
-};
 
 export function ContextModeFooter({
   theme,
@@ -22,6 +17,7 @@ export function ContextModeFooter({
   currentScreen,
   openScreen,
 }: PluginSidebarItemProps) {
+  const { t } = useMessages();
   const settings = useSettings(contextModeSettings);
   const loadStatus = useRpc(getContextModeStatus);
   const status = useQuery({
@@ -49,7 +45,7 @@ export function ContextModeFooter({
       active={currentScreen?.screenId === "context-mode"}
       onPress={() => openScreen({ screenId: "context-mode" })}
       trailing={
-        <Text style={{ color: healthColors[health], fontSize: 12 }}>{HEALTH_LABELS[health]}</Text>
+        <Text style={{ color: healthColors[health], fontSize: 12 }}>{t(`health.${health}`)}</Text>
       }
     />
   );

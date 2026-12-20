@@ -1,5 +1,6 @@
 import type { PluginComposerPillItemProps } from "@getpaseo/plugin/client";
 import { ComposerPill } from "@getpaseo/plugin/client/ui";
+import { useMessages } from "./messages";
 
 /** Opens Knowledge scoped to the agent whose composer shows the pill. */
 export function ContextModeComposerPill({
@@ -7,11 +8,12 @@ export function ContextModeComposerPill({
   workspaceId,
   openScreen,
 }: PluginComposerPillItemProps) {
+  const { t } = useMessages();
   return (
     <ComposerPill
       icon="Gauge"
       label="Context Mode"
-      title="Open Context Mode knowledge"
+      title={t("menu.knowledge")}
       onPress={() =>
         openScreen({
           screenId: "context-mode",

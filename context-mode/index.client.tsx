@@ -1,6 +1,7 @@
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 import { ContextModeChatFooter } from "./client/chat-footer";
 import { ContextModeFooter } from "./client/footer";
+import { messages } from "./client/messages";
 import { ContextModeComposerPill } from "./client/pill";
 import { ContextModeSettingsScreen } from "./client/settings-screen";
 import { ContextModeSurface } from "./client/surface";
@@ -15,12 +16,12 @@ export default function contribute(client: PluginClientContext) {
   const cleanups = [
     client.addComposerPillItem({
       id: "context-mode",
-      title: "Open Context Mode knowledge",
+      title: messages.message("menu.knowledge"),
       Component: ContextModeComposerPill,
     }),
     client.addSettingsScreen({
       id: "context-mode",
-      title: "Context Mode settings",
+      title: messages.message("menu.settings"),
       icon: "Settings",
       Component: ContextModeSettingsScreen,
     }),
@@ -32,14 +33,14 @@ export default function contribute(client: PluginClientContext) {
     }),
     client.addAction({
       id: "open",
-      title: "Open Context Mode",
+      title: messages.message("menu.open"),
       icon: "Gauge",
       context: "global",
       run: ({ openScreen }) => openScreen({ screenId: "context-mode" }),
     }),
     client.addAction({
       id: "search-knowledge",
-      title: "Search Context Mode knowledge",
+      title: messages.message("menu.search"),
       icon: "Search",
       context: "global",
       run: ({ openScreen }) =>

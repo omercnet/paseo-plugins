@@ -25,20 +25,16 @@ import {
   StatusPill,
   type StatusTone,
 } from "./controls";
+import { useMessages } from "./messages";
 
 const PROVIDER_OPTIONS: readonly ChoiceOption<ContextModeProvider>[] = CONTEXT_MODE_PROVIDERS.map(
   ({ provider, label }) => ({ value: provider, label }),
 );
 
-interface DoctorStatusPresentation {
-  label: string;
-  tone: StatusTone;
-}
-
-const DOCTOR_STATUS: Record<DoctorStatusRow["status"], DoctorStatusPresentation> = {
-  ok: { label: "OK", tone: "success" },
-  warning: { label: "Warning", tone: "warning" },
-  error: { label: "Error", tone: "danger" },
+const DOCTOR_TONES: Record<DoctorStatusRow["status"], StatusTone> = {
+  ok: "success",
+  warning: "warning",
+  error: "danger",
 };
 
 interface DiagnosticsSectionProps {
@@ -46,6 +42,7 @@ interface DiagnosticsSectionProps {
 }
 
 export function DiagnosticsSection({ theme }: DiagnosticsSectionProps) {
+  const { t } = useMessages();
   const loadDoctor = useRpc(getContextModeDoctorReport);
   const [provider, setProvider] = useState<ContextModeProvider>("claude");
   const doctor = useMutation({
@@ -58,29 +55,26 @@ export function DiagnosticsSection({ theme }: DiagnosticsSectionProps) {
   }
 
   return (
-    <SettingsSection
-      title="Diagnostics"
-      info="Doctor runs against a Paseo-owned probe store, so your project data is untouched."
-    >
+    <SettingsSection title={t("diagnostics.title")} info={t("diagnostics.info")}>
       <View style={{ gap: 16 }}>
         <SettingsCard>
           <SettingsSelect
-            label="Provider"
+            label={t("diagnostics.provider")}
             value={provider}
             options={PROVIDER_OPTIONS}
             disabled={doctor.isPending}
             onValueChange={changeProvider}
           />
           <SettingsAction
-            label="Doctor"
-            hint="Health checks for the Context Mode runtime"
-            actionLabel={doctor.isPending ? "Running..." : "Run doctor"}
+            label={t("diagnostics.doctor")}
+            hint={t("diagnostics.hint")}
+            actionLabel={doctor.isPending ? t("diagnostics.running") : t("diagnostics.run")}
             disabled={doctor.isPending}
             error={doctor.error ? errorMessage(doctor.error) : null}
             onPress={() => doctor.mutate(provider)}
           />
         </SettingsCard>
-        {doctor.isPending ? <Pending theme={theme} label="Running diagnostics..." /> : null}
+        {doctor.isPending ? <Pending theme={theme} label={t("diagnostics.pending")} /> : null}
         {doctor.data ? <DoctorResult report={doctor.data} theme={theme} /> : null}
       </View>
     </SettingsSection>
@@ -93,6 +87,7 @@ interface DoctorResultProps {
 }
 
 function DoctorResult({ report, theme }: DoctorResultProps) {
+  const { t } = useMessages();
   const [showRaw, setShowRaw] = useState(false);
   const hasRows = report.rows.length > 0;
   const hasRawOutput = report.rawOutput.trim().length > 0;
@@ -102,7 +97,7 @@ function DoctorResult({ report, theme }: DoctorResultProps) {
   return (
     <Card theme={theme}>
       <View accessibilityLiveRegion="polite" style={{ gap: 12 }}>
-        <Text style={mutedStyle}>Checked as {report.platform}</Text>
+        <Text style={mutedStyle}>{t("diagnostics.checked", { platform: report.platform })}</Text>
         {report.rows.map((row) => (
           <DoctorRow key={`${row.status}:${row.check}:${row.detail}`} row={row} theme={theme} />
         ))}
@@ -111,7 +106,7 @@ function DoctorResult({ report, theme }: DoctorResultProps) {
             theme={theme}
             variant="outline"
             expanded={showRaw}
-            label={showRaw ? "Hide raw diagnostics" : "Show raw diagnostics"}
+            label={showRaw ? t("diagnostics.hide") : t("diagnostics.show")}
             onPress={() => setShowRaw((visible) => !visible)}
           />
         ) : null}
@@ -127,13 +122,14 @@ interface DoctorRowProps {
 }
 
 function DoctorRow({ row, theme }: DoctorRowProps) {
-  const status = DOCTOR_STATUS[row.status];
+  const { t } = useMessages();
+  const label = t(`diagnostics.${row.status}`);
   const detailStyle = { color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 16 };
   return (
-    <View accessibilityLabel={`${row.check}: ${status.label}. ${row.detail}`} style={{ gap: 4 }}>
+    <View accessibilityLabel={`${row.check}: ${label}. ${row.detail}`} style={{ gap: 4 }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <Text style={{ flexShrink: 1, color: theme.colors.foreground }}>{row.check}</Text>
-        <StatusPill theme={theme} label={status.label} tone={status.tone} />
+        <StatusPill theme={theme} label={label} tone={DOCTOR_TONES[row.status]} />
       </View>
       {row.detail ? (
         <Text selectable style={detailStyle}>
@@ -142,7 +138,7 @@ function DoctorRow({ row, theme }: DoctorRowProps) {
       ) : null}
       {row.fix ? (
         <Text selectable style={detailStyle}>
-          Fix: {row.fix}
+          {t("diagnostics.fix", { fix: row.fix })}
         </Text>
       ) : null}
     </View>
@@ -155,10 +151,11 @@ interface RawOutputProps {
 }
 
 function RawOutput({ output, theme }: RawOutputProps) {
+  const { t } = useMessages();
   return (
     <View style={{ gap: 4 }}>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "500" }}>
-        Raw diagnostic output
+        {t("diagnostics.raw")}
       </Text>
       <ScrollView nestedScrollEnabled style={{ maxHeight: 220 }}>
         <Text
@@ -170,7 +167,7 @@ function RawOutput({ output, theme }: RawOutputProps) {
             lineHeight: 16,
           }}
         >
-          {output || "No diagnostic text"}
+          {output || t("diagnostics.empty")}
         </Text>
       </ScrollView>
     </View>

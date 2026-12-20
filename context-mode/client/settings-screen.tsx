@@ -18,16 +18,12 @@ import {
   contextModeSettings,
 } from "../shared/settings";
 import { type ChoiceOption, ErrorText } from "./controls";
+import { useMessages } from "./messages";
 
 type ReadySettings = Extract<SettingsState<typeof contextModeSettings.schema>, { status: "ready" }>;
 type RefreshInterval = ContextModeSettings["refreshIntervalMs"];
 type RefreshValue = `${RefreshInterval}`;
 type RuntimeChoice = "bundled" | "own";
-
-const RUNTIME_OPTIONS: readonly ChoiceOption<RuntimeChoice>[] = [
-  { label: "Bundled", value: "bundled" },
-  { label: "Your own binary", value: "own" },
-];
 
 const REFRESH_INTERVALS: Record<RefreshValue, RefreshInterval> = {
   "5000": 5_000,
@@ -35,13 +31,6 @@ const REFRESH_INTERVALS: Record<RefreshValue, RefreshInterval> = {
   "30000": 30_000,
   "60000": 60_000,
 };
-
-const REFRESH_OPTIONS: readonly ChoiceOption<RefreshValue>[] = [
-  { label: "5 seconds", value: "5000" },
-  { label: "15 seconds", value: "15000" },
-  { label: "30 seconds", value: "30000" },
-  { label: "60 seconds", value: "60000" },
-];
 
 function refreshValue(interval: RefreshInterval): RefreshValue {
   return `${interval}`;
@@ -53,6 +42,7 @@ interface ReadyContextModeSettingsProps {
 }
 
 function ReadyContextModeSettings({ settings, theme }: ReadyContextModeSettingsProps) {
+  const { t } = useMessages();
   const savedPath = settings.values.binaryPath;
   const [runtime, setRuntime] = useState<RuntimeChoice>(savedPath === null ? "bundled" : "own");
   const [binaryPath, setBinaryPath] = useState(savedPath ?? "");
@@ -77,28 +67,38 @@ function ReadyContextModeSettings({ settings, theme }: ReadyContextModeSettingsP
   const pathError =
     pathResult.success || normalizedPath === ""
       ? null
-      : pathResult.error.issues.map((issue) => issue.message).join(" ");
+      : pathResult.error.issues
+          .map((issue) =>
+            issue.code === "custom"
+              ? t("settings.absolute")
+              : issue.code === "too_big"
+                ? t("settings.tooLong", { limit: String(issue.maximum) })
+                : issue.message,
+          )
+          .join(" ");
   const canSavePath = !settings.saving && pathChanged && pathResult.success;
 
   return (
     <View style={{ gap: 16 }}>
-      <SettingsSection
-        title="Runtime"
-        info="Context Mode runs from the runtime bundled with this plugin unless you point it at your own executable."
-      >
+      <SettingsSection title={t("settings.runtime")} info={t("settings.runtimeInfo")}>
         <SettingsCard>
           <SettingsSelect
-            label="Runtime"
+            label={t("settings.runtime")}
             value={runtime}
-            options={RUNTIME_OPTIONS}
+            options={
+              [
+                { label: t("settings.bundled"), value: "bundled" },
+                { label: t("settings.own"), value: "own" },
+              ] satisfies readonly ChoiceOption<RuntimeChoice>[]
+            }
             disabled={settings.saving}
             onValueChange={chooseRuntime}
           />
           {runtime === "own" ? (
             <>
               <SettingsInput
-                label="Absolute binary path"
-                hint="The Context Mode executable the daemon should run"
+                label={t("settings.path")}
+                hint={t("settings.pathHint")}
                 error={pathChanged ? pathError : null}
                 initialValue={binaryPath}
                 onChangeText={setBinaryPath}
@@ -106,8 +106,8 @@ function ReadyContextModeSettings({ settings, theme }: ReadyContextModeSettingsP
                 disabled={settings.saving}
               />
               <SettingsAction
-                label="Use this binary"
-                actionLabel="Save"
+                label={t("settings.use")}
+                actionLabel={t("settings.save")}
                 disabled={!canSavePath}
                 onPress={() => save({ binaryPath: normalizedPath })}
               />
@@ -116,21 +116,18 @@ function ReadyContextModeSettings({ settings, theme }: ReadyContextModeSettingsP
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection
-        title="Agent activation"
-        info="Context Mode is added to supported Paseo agents each time they open. It is never saved on the agent."
-      >
+      <SettingsSection title={t("settings.activation")} info={t("settings.activationInfo")}>
         <SettingsCard>
           <SettingsSwitch
-            label="Automatically activate Context Mode"
-            hint="Add the Context Mode MCP server to Claude, Codex, Copilot, and OpenCode agents created since this plugin version"
+            label={t("settings.auto")}
+            hint={t("settings.autoHint")}
             value={settings.values.autoInject}
             disabled={settings.saving}
             onValueChange={(autoInject) => save({ autoInject })}
           />
           <SettingsSwitch
-            label="Prefer native integrations"
-            hint="Skip injection when Context Mode is already installed natively for a provider, so its tools are not registered twice"
+            label={t("settings.native")}
+            hint={t("settings.nativeHint")}
             value={settings.values.preferNativeIntegrations}
             disabled={settings.saving || !settings.values.autoInject}
             onValueChange={(preferNativeIntegrations) => save({ preferNativeIntegrations })}
@@ -138,50 +135,52 @@ function ReadyContextModeSettings({ settings, theme }: ReadyContextModeSettingsP
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Display">
+      <SettingsSection title={t("settings.display")}>
         <SettingsCard>
           <SettingsSelect
-            label="Status refresh interval"
+            label={t("settings.interval")}
             value={refreshValue(settings.values.refreshIntervalMs)}
-            options={REFRESH_OPTIONS}
+            options={Object.values(REFRESH_INTERVALS).map((ms) => ({
+              label: t("settings.seconds", { count: ms / 1000 }),
+              value: refreshValue(ms),
+            }))}
             disabled={settings.saving}
             onValueChange={(value) => save({ refreshIntervalMs: REFRESH_INTERVALS[value] })}
           />
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Storage">
+      <SettingsSection title={t("settings.storage")}>
         <SettingsCard>
-          <SettingsRow
-            label="Data location"
-            hint="Context Mode keeps one store per project, shared by every provider"
-          >
-            <Text style={textStyle}>Per project</Text>
+          <SettingsRow label={t("settings.location")} hint={t("settings.locationHint")}>
+            <Text style={textStyle}>{t("settings.perProject")}</Text>
           </SettingsRow>
-          <SettingsRow label="Context Mode runtime">
+          <SettingsRow label={t("settings.binary")}>
             <Text selectable style={mutedStyle}>
-              {savedPath ?? "Bundled with this plugin"}
+              {savedPath ?? t("settings.included")}
             </Text>
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Persistence">
+      <SettingsSection title={t("settings.persistence")}>
         <SettingsCard>
-          <SettingsRow label="Settings" hint="Shared by clients connected to this host">
-            <Text style={textStyle}>{settings.saving ? "Saving..." : "Saved on host"}</Text>
+          <SettingsRow label={t("settings.settings")} hint={t("settings.shared")}>
+            <Text style={textStyle}>
+              {settings.saving ? t("settings.saving") : t("settings.saved")}
+            </Text>
           </SettingsRow>
           <SettingsAction
-            label="Restore defaults"
-            actionLabel="Reset"
+            label={t("settings.defaults")}
+            actionLabel={t("settings.reset")}
             disabled={settings.saving}
             onPress={() => void settings.reset()}
           />
           {settings.saveError ? (
             <SettingsAction
-              label="Reload saved values"
+              label={t("settings.reloadSaved")}
               error={settings.saveError}
-              actionLabel="Reload"
+              actionLabel={t("settings.reload")}
               disabled={settings.saving}
               onPress={settings.reload}
             />
@@ -193,23 +192,24 @@ function ReadyContextModeSettings({ settings, theme }: ReadyContextModeSettingsP
 }
 
 export function ContextModeSettingsScreen({ theme }: PluginSurfaceProps) {
+  const { t } = useMessages();
   const settings = useSettings(contextModeSettings);
 
   if (settings.status === "loading") return <Loading />;
   if (settings.status !== "ready") {
     return (
-      <SettingsSection title="Context Mode settings">
+      <SettingsSection title={t("menu.settings")}>
         <ErrorText theme={theme} error={settings.error} />
         <SettingsCard>
           <SettingsAction
-            label="Read settings again"
-            actionLabel="Reload"
+            label={t("settings.retry")}
+            actionLabel={t("settings.reload")}
             onPress={settings.reload}
           />
           {settings.status === "invalid" ? (
             <SettingsAction
-              label="Replace invalid data with defaults"
-              actionLabel="Reset"
+              label={t("settings.replace")}
+              actionLabel={t("settings.reset")}
               disabled={settings.saving}
               onPress={() => void settings.reset()}
             />
