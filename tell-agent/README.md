@@ -71,7 +71,9 @@ If the source agent is busy, the instruction steers its running turn, and the ag
 /tell --interrupt Payments :: Stop and review the authentication change.
 ```
 
-Either choice only applies to the source agent. Its forward to the target is a separate send: Paseo steers it into the target's running turn, or queues it until that turn ends when the provider cannot steer. Queued messages are stored on the host and survive a daemon restart. A target that already reported back with `send_agent_prompt` sends no extra finished notice.
+Either choice only applies to the source agent. Its forward to the target is a separate send: Paseo steers it into the target's running turn, or queues it until that turn ends when the provider cannot steer. Queued messages are stored on the host and survive a daemon restart.
+
+How the source agent hears back depends on the Paseo version. Up to 0.21 the forward also asks Paseo to tell the source agent when the target finishes. From 0.22 a forward no longer subscribes the source agent: it hears back when the target replies with `send_agent_prompt`, and gets a finished notice only if it has subscribed to the target with `subscribe_agent`. On every version, a target that already reported back with `send_agent_prompt` sends no extra finished notice.
 
 `tell-agent` refuses to tell a target back while that target still has a message queued for the source agent. Let it arrive first, so the two agents do not keep answering each other. `--interrupt` skips this check.
 
