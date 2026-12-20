@@ -1,5 +1,9 @@
 import { describe, expect, test, vi } from "vitest";
-import { parseScreenParams, resolveKnowledgeScope } from "../client/screen-scope";
+import {
+  parseScreenParams,
+  resolveKnowledgeScope,
+  WorkspaceMismatchError,
+} from "../client/screen-scope";
 
 describe("screen scope", () => {
   test("accepts sections and IDs, ignoring URL paths and search text", () => {
@@ -42,7 +46,7 @@ describe("screen scope", () => {
     ).toEqual({
       provider: null,
       projectPath: "",
-      note: "The agent this screen was opened from is not on this host. Select an agent and project.",
+      note: "missingAgent",
     });
   });
   test("rejects mismatched workspace and requires provider selection for workspace-only links", async () => {
@@ -62,7 +66,7 @@ describe("screen scope", () => {
         agentId: "a",
         workspaceId: "w",
       }),
-    ).rejects.toThrow("no longer belongs");
+    ).rejects.toThrow(WorkspaceMismatchError);
     expect(
       await resolveKnowledgeScope(paseo as never, { section: "knowledge", workspaceId: "w" }),
     ).toMatchObject({ provider: null, projectPath: "/workspace" });
@@ -74,7 +78,7 @@ describe("screen scope", () => {
     ).toEqual({
       provider: null,
       projectPath: "",
-      note: "The workspace this screen was opened from is not on this host. Select an agent and project.",
+      note: "missingWorkspace",
     });
   });
   test("a failed lookup still surfaces as an error", async () => {

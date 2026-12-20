@@ -3,13 +3,15 @@ import { useQuery } from "@tanstack/react-query";
 import { View } from "react-native";
 import { ErrorText, Pending } from "./controls";
 import { KnowledgeSection, type KnowledgeSectionProps } from "./knowledge-section";
-import { resolveKnowledgeScope, type ScreenParams } from "./screen-scope";
+import { useMessages } from "./messages";
+import { resolveKnowledgeScope, type ScreenParams, WorkspaceMismatchError } from "./screen-scope";
 
 interface ScopedKnowledgeSectionProps extends Omit<KnowledgeSectionProps, "initialScope"> {
   params: ScreenParams;
 }
 
 export function ScopedKnowledgeSection({ params, ...props }: ScopedKnowledgeSectionProps) {
+  const { t } = useMessages();
   const paseo = usePaseo();
   const scope = useQuery({
     queryKey: [
@@ -22,11 +24,16 @@ export function ScopedKnowledgeSection({ params, ...props }: ScopedKnowledgeSect
     queryFn: () => resolveKnowledgeScope(paseo, params),
     retry: false,
   });
-  if (scope.isPending) return <Pending theme={props.theme} label="Resolving knowledge scope..." />;
+  if (scope.isPending) return <Pending theme={props.theme} label={t("knowledge.resolving")} />;
   if (scope.error)
     return (
       <View style={{ gap: 12 }}>
-        <ErrorText theme={props.theme} error={scope.error} />
+        <ErrorText
+          theme={props.theme}
+          error={
+            scope.error instanceof WorkspaceMismatchError ? t("knowledge.mismatch") : scope.error
+          }
+        />
         <KnowledgeSection
           key="scope-error"
           {...props}

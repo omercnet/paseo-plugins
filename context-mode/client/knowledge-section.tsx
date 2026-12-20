@@ -21,6 +21,7 @@ import {
 } from "../shared/knowledge";
 import { CONTEXT_MODE_PROVIDERS, IN_PROCESS_PROVIDERS } from "../shared/providers";
 import { ActionButton, Card, type ChoiceOption, Choices, ErrorText, Pending } from "./controls";
+import { type Translate, useMessages } from "./messages";
 import type { KnowledgeScope } from "./screen-scope";
 
 /** Used until the integration audit reports the configured providers. */
@@ -40,29 +41,17 @@ type SearchScope = SearchKnowledgeInput["scope"];
 type SearchSort = SearchKnowledgeInput["sort"];
 type PurgeScope = PurgeKnowledgeInput["scope"];
 
-const SEARCH_SCOPES: readonly ChoiceOption<SearchScope>[] = [
-  { value: "worktree", label: "Worktree" },
-  { value: "project", label: "Project" },
-];
-
-/** Timeline is upstream's oldest-first order. */
-const SEARCH_SORTS: readonly ChoiceOption<SearchSort>[] = [
-  { value: "relevance", label: "Relevance" },
-  { value: "timeline", label: "Timeline" },
-];
-
-const PURGE_SCOPES: readonly ChoiceOption<PurgeScope>[] = [
-  { value: "project", label: "Project" },
-  { value: "session", label: "Session" },
-  { value: "source", label: "Source" },
-];
-
 /** What `ctx_purge` removes per scope: a session purge also deletes the sources that session indexed. */
-export const PURGE_CONSEQUENCE: Readonly<Record<PurgeScope, string>> = {
-  project: "Every agent working in this project loses its recorded activity and indexed sources.",
-  session: "The session's recorded activity, resume state and the sources it indexed are deleted.",
-  source: "Every agent working in this project loses it.",
-};
+function consequence(scope: PurgeScope, t: Translate) {
+  switch (scope) {
+    case "session":
+      return t("knowledge.removeSession");
+    case "source":
+      return t("knowledge.removeSource");
+    case "project":
+      return t("knowledge.removeProject");
+  }
+}
 
 type PurgeTarget =
   | { scope: "project" }
@@ -85,10 +74,10 @@ function useRefreshAnalytics(hostId: string): () => Promise<void> {
     queryClient.invalidateQueries({ queryKey: ["context-mode", hostId, "analytics-dashboard"] });
 }
 
-function describePurgeTarget(target: PurgeTarget): string {
-  if (target.scope === "session") return `session ${target.sessionId}`;
-  if (target.scope === "source") return `source ${target.source}`;
-  return "all project knowledge";
+function describePurgeTarget(target: PurgeTarget, t: Translate): string {
+  if (target.scope === "session") return t("knowledge.targetSession", { id: target.sessionId });
+  if (target.scope === "source") return t("knowledge.targetSource", { name: target.source });
+  return t("knowledge.all");
 }
 
 /** Drops agent-only footers (the More results button pages instead) and tool-name prefixes. */
@@ -246,21 +235,22 @@ interface ResultPanelProps {
 }
 
 function ResultPanel({ theme, result, pending, error, emptyLabel, source }: ResultPanelProps) {
+  const { t } = useMessages();
   const styles = createStyles(theme);
-  if (pending) return <Pending theme={theme} label="Working..." />;
+  if (pending) return <Pending theme={theme} label={t("knowledge.working")} />;
   if (error) return <ErrorText theme={theme} error={error} />;
   if (!result) return null;
   return (
     <View accessibilityLiveRegion="polite" style={styles.result}>
       <View style={styles.metaRow}>
-        <Text style={styles.metaLabel}>Agent</Text>
+        <Text style={styles.metaLabel}>{t("knowledge.agent")}</Text>
         <Text selectable style={styles.metaValue}>
           {providerLabel(result.provider)}
         </Text>
       </View>
       {source ? (
         <View style={styles.metaRow}>
-          <Text style={styles.metaLabel}>Source</Text>
+          <Text style={styles.metaLabel}>{t("knowledge.source")}</Text>
           <Text selectable style={styles.metaValue}>
             {source}
           </Text>
@@ -293,6 +283,7 @@ function ConfirmPanel({
   onConfirm,
   onCancel,
 }: ConfirmPanelProps) {
+  const { t } = useMessages();
   const styles = createStyles(theme);
   return (
     <View
@@ -316,7 +307,12 @@ function ConfirmPanel({
           label={pending ? pendingLabel : confirmLabel}
           onPress={onConfirm}
         />
-        <ActionButton theme={theme} disabled={pending} label="Cancel" onPress={onCancel} />
+        <ActionButton
+          theme={theme}
+          disabled={pending}
+          label={t("knowledge.cancel")}
+          onPress={onCancel}
+        />
       </View>
     </View>
   );
@@ -334,15 +330,16 @@ function initialProvider(scope: KnowledgeScope | undefined, providers: readonly 
   return null;
 }
 
-function scopeNote(scope: KnowledgeScope | undefined, providers: readonly string[]) {
-  if (scope?.note) return scope.note;
+function scopeNote(scope: KnowledgeScope | undefined, providers: readonly string[], t: Translate) {
+  if (scope?.note) return t(`knowledge.${scope.note}`);
   if (!scope?.provider || providers.includes(scope.provider)) return null;
-  return `Knowledge needs an agent Paseo can run Context Mode for, and ${scope.provider} is not one. Select another agent.`;
+  return t("knowledge.unsupported", { provider: scope.provider });
 }
 
 export function KnowledgeSection({ theme, host, initialScope, providers }: KnowledgeSectionProps) {
+  const { t } = useMessages();
   const styles = createStyles(theme);
-  const note = scopeNote(initialScope, providers);
+  const note = scopeNote(initialScope, providers, t);
   const [provider, setProvider] = useState<string | null>(() =>
     initialProvider(initialScope, providers),
   );
@@ -353,33 +350,33 @@ export function KnowledgeSection({ theme, host, initialScope, providers }: Knowl
   const destination: KnowledgeDestination | null =
     provider !== null && trimmedPath ? { provider, projectPath: trimmedPath } : null;
   const destinationNote = destination
-    ? `Current destination: the project store for ${destination.projectPath}, recorded as ${providerLabel(destination.provider)}.`
-    : "Select an agent and absolute project path.";
+    ? t("knowledge.destination", {
+        path: destination.projectPath,
+        agent: providerLabel(destination.provider),
+      })
+    : t("knowledge.select");
   const providerOptions = providers.map((id) => ({ value: id, label: providerLabel(id) }));
   // Results belong to the agent they were recorded as, so a new agent starts the workflows fresh.
   const workflowKey = provider ?? "none";
 
   return (
-    <SettingsSection
-      title="Knowledge"
-      info="Search or add material in the Context Mode store of one project. Every agent working in that project shares it and the agent labels who added what. A provider with its own CONTEXT_MODE_DATA_DIR uses the store in that directory."
-    >
+    <SettingsSection title={t("knowledge.title")} info={t("knowledge.info")}>
       <View style={{ gap: 16 }}>
         <Card theme={theme}>
           {note ? <Text style={styles.muted}>{note}</Text> : null}
           <LabeledChoices
             theme={theme}
-            label="Agent"
+            label={t("knowledge.agent")}
             disabled={busy}
-            accessibilityLabel={(option) => `${option.label} agent`}
+            accessibilityLabel={(option) => t("knowledge.agentLabel", { name: option.label })}
             onChange={setProvider}
             options={providerOptions}
             value={provider}
           />
           <Field
             theme={theme}
-            accessibilityLabel="Knowledge project path"
-            label="Project path"
+            accessibilityLabel={t("knowledge.projectPath")}
+            label={t("knowledge.path")}
             disabled={busy}
             maxLength={4_096}
             onChangeText={setProjectPath}
@@ -403,7 +400,7 @@ export function KnowledgeSection({ theme, host, initialScope, providers }: Knowl
           variant="outline"
           disabled={busy}
           expanded={managementExpanded}
-          label={managementExpanded ? "Hide source management" : "Add or manage sources"}
+          label={managementExpanded ? t("knowledge.hide") : t("knowledge.manage")}
           onPress={() => setManagementExpanded((expanded) => !expanded)}
         />
 
@@ -442,6 +439,17 @@ function forDestination(
 }
 
 function SearchCard({ theme, hostId, destination }: WorkflowProps) {
+  const { t } = useMessages();
+  const searchScopes: readonly ChoiceOption<SearchScope>[] = [
+    { value: "worktree", label: t("knowledge.worktree") },
+    { value: "project", label: t("knowledge.project") },
+  ];
+
+  /** Timeline is upstream's oldest-first order. */
+  const searchSorts: readonly ChoiceOption<SearchSort>[] = [
+    { value: "relevance", label: t("knowledge.relevance") },
+    { value: "timeline", label: t("knowledge.timeline") },
+  ];
   const styles = createStyles(theme);
   const searchKnowledge = useRpc(searchContextModeKnowledge);
   const [query, setQuery] = useState("");
@@ -487,53 +495,55 @@ function SearchCard({ theme, hostId, destination }: WorkflowProps) {
   return (
     <WorkflowCard
       theme={theme}
-      title="Search"
-      description="Search indexed knowledge. Add a source filter when you only want matches from one named source."
+      title={t("knowledge.search")}
+      description={t("knowledge.searchInfo")}
     >
       <Field
         theme={theme}
-        accessibilityLabel="Knowledge search query"
-        label="Query"
+        accessibilityLabel={t("knowledge.searchQuery")}
+        label={t("knowledge.query")}
         maxLength={1_024}
         onChangeText={setQuery}
-        placeholder="What do you need to find?"
+        placeholder={t("knowledge.queryHint")}
         value={query}
       />
       <Field
         theme={theme}
-        accessibilityLabel="Knowledge search source filter"
-        label="Source filter (optional)"
+        accessibilityLabel={t("knowledge.searchFilter")}
+        label={t("knowledge.filter")}
         maxLength={512}
         onChangeText={setSource}
-        placeholder="docs, repository, or source label"
+        placeholder={t("knowledge.filterHint")}
         value={source}
       />
       <LabeledChoices<SearchScope>
         theme={theme}
-        label="Scope"
-        accessibilityLabel={(option) => `Search ${option.label.toLowerCase()} scope`}
+        label={t("knowledge.scope")}
+        accessibilityLabel={(option) =>
+          t("knowledge.searchScope", { scope: option.label.toLowerCase() })
+        }
         onChange={setScope}
-        options={SEARCH_SCOPES}
+        options={searchScopes}
         value={scope}
       />
       <LabeledChoices<SearchSort>
         theme={theme}
-        label="Order"
-        accessibilityLabel={(option) => `Order results by ${option.label.toLowerCase()}`}
+        label={t("knowledge.order")}
+        accessibilityLabel={(option) => t("knowledge.sort", { order: option.label.toLowerCase() })}
         onChange={setSort}
-        options={SEARCH_SORTS}
+        options={searchSorts}
         value={sort}
       />
       <ActionButton
         theme={theme}
         variant="primary"
         disabled={!canSearch || search.isPending || moreResults.isPending}
-        label={search.isPending ? "Searching..." : "Search knowledge"}
+        label={search.isPending ? t("knowledge.searching") : t("knowledge.submit")}
         onPress={startSearch}
       />
       <ResultPanel
         theme={theme}
-        emptyLabel="No matching knowledge"
+        emptyLabel={t("knowledge.noMatch")}
         {...forDestination(search, destination)}
         source={request?.source}
       />
@@ -545,16 +555,16 @@ function SearchCard({ theme, hostId, destination }: WorkflowProps) {
               style={styles.result}
             >
               <Text style={styles.metaLabel}>Page {pageIndex + 2}</Text>
-              <OutputFrame theme={theme} output={page.output} emptyLabel="No more matches" />
+              <OutputFrame theme={theme} output={page.output} emptyLabel={t("knowledge.end")} />
             </View>
           ))
         : null}
       {current && nextPage && !search.isPending ? (
         <ActionButton
           theme={theme}
-          accessibilityLabel="Load more search results"
+          accessibilityLabel={t("knowledge.moreResults")}
           disabled={moreResults.isPending}
-          label={moreResults.isPending ? "Loading..." : "More results"}
+          label={moreResults.isPending ? t("knowledge.loading") : t("knowledge.more")}
           onPress={loadMore}
         />
       ) : null}
@@ -574,6 +584,7 @@ function SourceManagement(props: WorkflowProps) {
 }
 
 function IndexPathCard({ theme, hostId, destination }: WorkflowProps) {
+  const { t } = useMessages();
   const indexPath = useRpc(indexContextModePath);
   const refreshAnalytics = useRefreshAnalytics(hostId);
   const [path, setPath] = useState("");
@@ -591,13 +602,13 @@ function IndexPathCard({ theme, hostId, destination }: WorkflowProps) {
   return (
     <WorkflowCard
       theme={theme}
-      title="Index a local path"
-      description="Add a file or directory inside the selected project."
+      title={t("knowledge.indexLocal")}
+      description={t("knowledge.localInfo")}
     >
       <Field
         theme={theme}
-        accessibilityLabel="Local path to index"
-        label="Local path"
+        accessibilityLabel={t("knowledge.localPath")}
+        label={t("knowledge.local")}
         maxLength={4_096}
         onChangeText={setPath}
         placeholder="/absolute/path/to/docs"
@@ -606,12 +617,12 @@ function IndexPathCard({ theme, hostId, destination }: WorkflowProps) {
       <ActionButton
         theme={theme}
         disabled={!destination || !target || index.isPending}
-        label={index.isPending ? "Indexing..." : "Index path"}
+        label={index.isPending ? t("knowledge.indexing") : t("knowledge.indexPath")}
         onPress={submit}
       />
       <ResultPanel
         theme={theme}
-        emptyLabel="No report"
+        emptyLabel={t("knowledge.noReport")}
         {...forDestination(index, destination)}
         source={index.variables?.path}
       />
@@ -620,6 +631,7 @@ function IndexPathCard({ theme, hostId, destination }: WorkflowProps) {
 }
 
 function IndexUrlCard({ theme, hostId, destination }: WorkflowProps) {
+  const { t } = useMessages();
   const fetchAndIndex = useRpc(fetchAndIndexContextMode);
   const refreshAnalytics = useRefreshAnalytics(hostId);
   const [url, setUrl] = useState("");
@@ -637,12 +649,12 @@ function IndexUrlCard({ theme, hostId, destination }: WorkflowProps) {
   return (
     <WorkflowCard
       theme={theme}
-      title="Index a URL"
-      description="Fetch one public HTTP or HTTPS page and add it to the selected project store."
+      title={t("knowledge.indexUrlTitle")}
+      description={t("knowledge.urlInfo")}
     >
       <Field
         theme={theme}
-        accessibilityLabel="URL to fetch and index"
+        accessibilityLabel={t("knowledge.fetchUrl")}
         label="URL"
         maxLength={4_096}
         onChangeText={setUrl}
@@ -652,12 +664,12 @@ function IndexUrlCard({ theme, hostId, destination }: WorkflowProps) {
       <ActionButton
         theme={theme}
         disabled={!destination || !target || fetch.isPending}
-        label={fetch.isPending ? "Indexing..." : "Index URL"}
+        label={fetch.isPending ? t("knowledge.indexing") : t("knowledge.indexUrl")}
         onPress={submit}
       />
       <ResultPanel
         theme={theme}
-        emptyLabel="No report"
+        emptyLabel={t("knowledge.noReport")}
         {...forDestination(fetch, destination)}
         source={fetch.variables?.url}
       />
@@ -677,6 +689,12 @@ function purgeTargetFor(
 }
 
 function PurgeCard({ theme, hostId, destination }: WorkflowProps) {
+  const { t } = useMessages();
+  const purgeScopes: readonly ChoiceOption<PurgeScope>[] = [
+    { value: "project", label: t("knowledge.project") },
+    { value: "session", label: t("knowledge.session") },
+    { value: "source", label: t("knowledge.source") },
+  ];
   const purgeKnowledge = useRpc(purgeContextModeKnowledge);
   const refreshAnalytics = useRefreshAnalytics(hostId);
   const [scope, setScope] = useState<PurgeScope | null>(null);
@@ -704,47 +722,49 @@ function PurgeCard({ theme, hostId, destination }: WorkflowProps) {
   }
 
   return (
-    <WorkflowCard
-      theme={theme}
-      title="Purge knowledge"
-      description="Purge part of the selected project store for every agent. Select a scope, review it, then confirm."
-    >
+    <WorkflowCard theme={theme} title={t("knowledge.purge")} description={t("knowledge.purgeInfo")}>
       <LabeledChoices
         theme={theme}
-        label="Scope"
-        accessibilityLabel={(option) => `Purge ${option.label.toLowerCase()} scope`}
+        label={t("knowledge.scope")}
+        accessibilityLabel={(option) =>
+          t("knowledge.purgeScope", { scope: option.label.toLowerCase() })
+        }
         onChange={changeScope}
-        options={PURGE_SCOPES}
+        options={purgeScopes}
         value={scope}
       />
       {scope === "session" ? (
         <Field
           theme={theme}
-          accessibilityLabel="Session identifier to purge"
-          label="Session ID"
+          accessibilityLabel={t("knowledge.sessionIdLabel")}
+          label={t("knowledge.sessionId")}
           maxLength={256}
           onChangeText={setSessionId}
-          placeholder="Exact Context Mode session ID"
+          placeholder={t("knowledge.sessionHint")}
           value={sessionId}
         />
       ) : null}
       {scope === "source" ? (
         <Field
           theme={theme}
-          accessibilityLabel="Source label to forget"
-          label="Source label"
+          accessibilityLabel={t("knowledge.sourceLabel")}
+          label={t("knowledge.sourceName")}
           maxLength={512}
           onChangeText={setSource}
-          placeholder="Exact indexed source label"
+          placeholder={t("knowledge.sourceHint")}
           value={source}
         />
       ) : null}
       {armed && destination && target ? (
         <ConfirmPanel
           theme={theme}
-          message={`Delete ${describePurgeTarget(target)} from the ${destination.projectPath} store? ${PURGE_CONSEQUENCE[target.scope]}`}
-          confirmLabel="Confirm purge"
-          pendingLabel="Purging..."
+          message={t("knowledge.reviewPurge", {
+            target: describePurgeTarget(target, t),
+            path: destination.projectPath,
+            effect: consequence(target.scope, t),
+          })}
+          confirmLabel={t("knowledge.confirmPurge")}
+          pendingLabel={t("knowledge.purging")}
           pending={purge.isPending}
           onConfirm={confirm}
           onCancel={() => setArmedFor(null)}
@@ -754,11 +774,15 @@ function PurgeCard({ theme, hostId, destination }: WorkflowProps) {
           theme={theme}
           variant="outline"
           disabled={!destination || !target || purge.isPending}
-          label="Review purge"
+          label={t("knowledge.review")}
           onPress={() => setArmedFor(reviewKey)}
         />
       )}
-      <ResultPanel theme={theme} emptyLabel="Purged" {...forDestination(purge, destination)} />
+      <ResultPanel
+        theme={theme}
+        emptyLabel={t("knowledge.purged")}
+        {...forDestination(purge, destination)}
+      />
     </WorkflowCard>
   );
 }
@@ -774,6 +798,7 @@ interface ForgetProps extends ForgetButtonProps {
 
 /** Per-row "Forget" with the same review-then-confirm step as purge. */
 function ForgetButton({ theme, host, provider, projectPath, target }: ForgetProps) {
+  const { t } = useMessages();
   const purgeKnowledge = useRpc(purgeContextModeKnowledge);
   const refreshAnalytics = useRefreshAnalytics(host.id);
   const [armed, setArmed] = useState(false);
@@ -783,19 +808,23 @@ function ForgetButton({ theme, host, provider, projectPath, target }: ForgetProp
     onSuccess: refreshAnalytics,
     onSettled: () => setArmed(false),
   });
-  const targetLabel = describePurgeTarget(target);
+  const targetLabel = describePurgeTarget(target, t);
   const mutedStyle = createStyles(theme).muted;
 
-  if (forget.isSuccess) return <Text style={mutedStyle}>Forgotten</Text>;
+  if (forget.isSuccess) return <Text style={mutedStyle}>{t("knowledge.forgotten")}</Text>;
   return (
     <View style={{ gap: 4 }}>
       {armed ? (
         <ConfirmPanel
           theme={theme}
-          message={`Forget ${targetLabel} from the ${projectPath} store? ${PURGE_CONSEQUENCE[target.scope]}`}
-          confirmAccessibilityLabel={`Confirm forget ${targetLabel}`}
-          confirmLabel="Confirm forget"
-          pendingLabel="Forgetting..."
+          message={t("knowledge.reviewForget", {
+            target: targetLabel,
+            path: projectPath,
+            effect: consequence(target.scope, t),
+          })}
+          confirmAccessibilityLabel={t("knowledge.confirmTarget", { target: targetLabel })}
+          confirmLabel={t("knowledge.confirmForget")}
+          pendingLabel={t("knowledge.forgetting")}
           pending={forget.isPending}
           onConfirm={() => forget.mutate({ provider, projectPath, confirm: true, ...target })}
           onCancel={() => setArmed(false)}
@@ -804,8 +833,8 @@ function ForgetButton({ theme, host, provider, projectPath, target }: ForgetProp
         <ActionButton
           theme={theme}
           variant="outline"
-          accessibilityLabel={`Forget ${targetLabel}`}
-          label="Forget"
+          accessibilityLabel={t("knowledge.forgetTarget", { target: targetLabel })}
+          label={t("knowledge.forget")}
           onPress={() => setArmed(true)}
         />
       )}

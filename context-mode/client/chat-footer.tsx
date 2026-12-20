@@ -3,6 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Pressable, Text } from "react-native";
 import { getContextModeIntegrationAudit, LAUNCH_MARKER } from "../shared/contracts";
+import { useMessages } from "./messages";
 
 const FOOTER_REFRESH_MS = 60_000;
 
@@ -16,6 +17,7 @@ export function ContextModeChatFooter({
   theme,
   openScreen,
 }: PluginChatFooterItemProps) {
+  const { t } = useMessages();
   const provider = useAgent(agentId, (agent) => agent.provider);
   const marked = useAgent(agentId, (agent) => agent.metadata[LAUNCH_MARKER] === true);
   const loadAudit = useRpc(getContextModeIntegrationAudit);
@@ -33,7 +35,7 @@ export function ContextModeChatFooter({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Context Mode: ${warning}`}
+      accessibilityLabel={t("health.warning", { warning })}
       onPress={() => openScreen({ screenId: "context-mode", params: { section: "setup" } })}
       style={{
         flexDirection: "row",

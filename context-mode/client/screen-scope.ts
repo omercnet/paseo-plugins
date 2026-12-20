@@ -7,7 +7,7 @@ export type SurfaceTab = "savings" | "knowledge" | "setup";
 export interface KnowledgeScope {
   provider: string | null;
   projectPath: string;
-  note?: string;
+  note?: "missingAgent" | "missingWorkspace" | "chooseAgent";
 }
 
 export interface ScreenParams {
@@ -31,9 +31,11 @@ function notOnThisHost(kind: "agent" | "workspace"): KnowledgeScope {
   return {
     provider: null,
     projectPath: "",
-    note: `The ${kind} this screen was opened from is not on this host. Select an agent and project.`,
+    note: kind === "agent" ? "missingAgent" : "missingWorkspace",
   };
 }
+
+export class WorkspaceMismatchError extends Error {}
 
 export async function resolveKnowledgeScope(
   paseo: PaseoApi,
@@ -43,9 +45,7 @@ export async function resolveKnowledgeScope(
     const result = await paseo.agents.ref(params.agentId).refresh();
     if (!result) return notOnThisHost("agent");
     if (params.workspaceId && result.agent.workspaceId !== params.workspaceId) {
-      throw new Error(
-        "Agent no longer belongs to this workspace. Select an agent and project explicitly.",
-      );
+      throw new WorkspaceMismatchError();
     }
     return { provider: result.agent.provider, projectPath: result.agent.cwd };
   }
@@ -56,6 +56,6 @@ export async function resolveKnowledgeScope(
   return {
     provider: null,
     projectPath: workspace.workspaceDirectory,
-    note: "Select which agent to record knowledge work as for this workspace.",
+    note: "chooseAgent",
   };
 }

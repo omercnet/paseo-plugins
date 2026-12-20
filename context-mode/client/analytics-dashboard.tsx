@@ -19,58 +19,66 @@ import {
   ForgetSourceButton,
   presentKnowledgeOutput,
 } from "./knowledge-section";
-
-const integerFormatter = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
-const compactFormatter = new Intl.NumberFormat(undefined, {
-  maximumFractionDigits: 1,
-  notation: "compact",
-});
-const percentFormatter = new Intl.NumberFormat(undefined, {
-  maximumFractionDigits: 1,
-  minimumFractionDigits: 0,
-});
-const dateFormatter = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const timestampFormatter = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
+import { useMessages } from "./messages";
 
 const DEFAULT_DAY_LIMIT = 14;
 const DEFAULT_SOURCE_LIMIT = 20;
 
-function formatInteger(value: number): string {
-  return integerFormatter.format(value);
+function createFormatters(locale: string) {
+  const integerFormatter = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+  const compactFormatter = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: 1,
+    notation: "compact",
+  });
+  const percentFormatter = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: 1,
+    minimumFractionDigits: 0,
+  });
+  const dateFormatter = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
+  const timestampFormatter = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+
+  function formatInteger(value: number): string {
+    return integerFormatter.format(value);
+  }
+
+  function formatCompact(value: number): string {
+    return compactFormatter.format(value);
+  }
+
+  function formatBytes(value: number): string {
+    if (value < 1_024) return `${formatInteger(value)} B`;
+    if (value < 1_048_576) return `${(value / 1_024).toFixed(1)} KB`;
+    if (value < 1_073_741_824) return `${(value / 1_048_576).toFixed(1)} MB`;
+    return `${(value / 1_073_741_824).toFixed(1)} GB`;
+  }
+
+  function formatDate(value: string, includeTime = false): string {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    return includeTime ? timestampFormatter.format(date) : dateFormatter.format(date);
+  }
+  return { formatInteger, formatCompact, formatDate, formatBytes, percentFormatter };
 }
 
-function formatCompact(value: number): string {
-  return compactFormatter.format(value);
-}
+const formats = new Map<string, ReturnType<typeof createFormatters>>();
 
-function formatBytes(value: number): string {
-  if (value < 1_024) return `${formatInteger(value)} B`;
-  if (value < 1_048_576) return `${(value / 1_024).toFixed(1)} KB`;
-  if (value < 1_073_741_824) return `${(value / 1_048_576).toFixed(1)} MB`;
-  return `${(value / 1_073_741_824).toFixed(1)} GB`;
-}
-
-function formatDate(value: string, includeTime = false): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return includeTime ? timestampFormatter.format(date) : dateFormatter.format(date);
+function formatters(locale: string) {
+  const existing = formats.get(locale);
+  if (existing) return existing;
+  const value = createFormatters(locale);
+  formats.set(locale, value);
+  return value;
 }
 
 type Completeness = AnalyticsDashboardData["completeness"];
 
-interface CompletenessPresentation {
-  label: string;
-  tone: StatusTone;
-  notice: string;
-}
-
-const COMPLETENESS: Record<Completeness, CompletenessPresentation> = {
-  complete: { label: "Complete", tone: "success", notice: "Analytics notice" },
-  partial: { label: "Partial", tone: "warning", notice: "Some analytics are partial" },
-  unsupported: { label: "Unsupported", tone: "danger", notice: "Analytics unavailable" },
+const tones: Record<Completeness, StatusTone> = {
+  complete: "success",
+  partial: "warning",
+  unsupported: "danger",
 };
 
 function createStyles(theme: PluginTheme, compact: boolean) {
@@ -156,6 +164,7 @@ export function AnalyticsDashboard({
   health,
   display = "full",
 }: AnalyticsDashboardProps) {
+  const { t } = useMessages();
   const showHero = display !== "details";
   const showDetails = display !== "hero";
   const loadDashboard = useRpc(getContextModeAnalyticsDashboard);
@@ -170,7 +179,7 @@ export function AnalyticsDashboard({
     return (
       <View style={styles.root}>
         {heroHealth}
-        <Pending theme={theme} label="Loading lifetime impact..." />
+        <Pending theme={theme} label={t("analytics.loading")} />
       </View>
     );
   }
@@ -183,9 +192,9 @@ export function AnalyticsDashboard({
           <ErrorText theme={theme} error={dashboard.error} />
           <ActionButton
             theme={theme}
-            accessibilityLabel="Retry loading Context Mode analytics"
+            accessibilityLabel={t("analytics.retryLabel")}
             disabled={dashboard.isFetching}
-            label={dashboard.isFetching ? "Retrying..." : "Try again"}
+            label={dashboard.isFetching ? t("analytics.retrying") : t("analytics.retry")}
             onPress={() => void dashboard.refetch()}
           />
         </Card>
@@ -215,28 +224,36 @@ interface HeroProps extends DashboardPartProps {
 }
 
 function Hero({ data, health, styles, theme }: HeroProps) {
-  const completeness = COMPLETENESS[data.completeness];
+  const { t, locale } = useMessages();
+  const { percentFormatter, formatCompact } = formatters(locale);
+
   const savedPercent = percentFormatter.format(data.totals.savingsPercent);
   const showNotice = data.completeness !== "complete" || data.warnings.length > 0;
   return (
     <>
       <View
         accessible
-        accessibilityLabel={`${formatInteger(data.totals.savedTokens)} lifetime tokens saved, ${savedPercent} percent reduction`}
+        accessibilityLabel={t("analytics.hero", {
+          saved: data.totals.savedTokens,
+          percent: savedPercent,
+        })}
       >
         <Card theme={theme}>
           <View style={styles.row}>
-            <Text style={[styles.caption, styles.grow]}>Lifetime impact</Text>
+            <Text style={[styles.caption, styles.grow]}>{t("analytics.lifetime")}</Text>
             {data.completeness === "complete" ? null : (
-              <StatusPill theme={theme} label={completeness.label} tone={completeness.tone} />
+              <StatusPill
+                theme={theme}
+                label={t(`analytics.${data.completeness}`)}
+                tone={tones[data.completeness]}
+              />
             )}
           </View>
           <View style={{ gap: 4 }}>
             <Text style={styles.headline}>{formatCompact(data.totals.savedTokens)}</Text>
-            <Text style={styles.emphasis}>tokens saved</Text>
+            <Text style={styles.emphasis}>{t("analytics.tokens")}</Text>
             <Text style={styles.subtitle}>
-              {savedPercent}% less context returned across {formatInteger(data.totals.sessions)}{" "}
-              sessions
+              {t("analytics.impact", { count: data.totals.sessions, percent: savedPercent })}
             </Text>
           </View>
         </Card>
@@ -248,8 +265,9 @@ function Hero({ data, health, styles, theme }: HeroProps) {
 }
 
 function AnalyticsNotice({ data, styles, theme }: DashboardPartProps) {
+  const { t } = useMessages();
   const [expanded, setExpanded] = useState(false);
-  const completeness = COMPLETENESS[data.completeness];
+
   return (
     <View
       accessibilityRole="alert"
@@ -263,14 +281,22 @@ function AnalyticsNotice({ data, styles, theme }: DashboardPartProps) {
       }}
     >
       <View style={styles.row}>
-        <Text style={[styles.rowTitle, styles.grow]}>{completeness.notice}</Text>
+        <Text style={[styles.rowTitle, styles.grow]}>
+          {t(`analytics.${data.completeness}Notice`)}
+        </Text>
         {data.warnings.length > 0 ? (
           <ActionButton
             theme={theme}
             variant="outline"
             expanded={expanded}
-            accessibilityLabel={expanded ? "Hide analytics warnings" : "Show analytics warnings"}
-            label={expanded ? "Hide" : `${data.warnings.length} details`}
+            accessibilityLabel={
+              expanded ? t("analytics.hideWarnings") : t("analytics.showWarnings")
+            }
+            label={
+              expanded
+                ? t("analytics.hide")
+                : t("analytics.details", { count: data.warnings.length })
+            }
             onPress={() => setExpanded((value) => !value)}
           />
         ) : null}
@@ -313,12 +339,11 @@ function isEmptyDashboard(data: AnalyticsDashboardData): boolean {
 }
 
 function DashboardDetails({ data, host, styles, theme }: DashboardDetailsProps) {
+  const { t } = useMessages();
   if (isEmptyDashboard(data)) {
     const unsupported = data.completeness === "unsupported";
-    const title = unsupported ? "Analytics unavailable" : "No activity yet";
-    const hint = unsupported
-      ? "Update Context Mode to a supported analytics schema to populate this dashboard."
-      : "Lifetime metrics will appear after Context Mode records tool activity or indexes a source.";
+    const title = unsupported ? t("analytics.unsupportedNotice") : t("analytics.empty");
+    const hint = unsupported ? t("analytics.update") : t("analytics.emptyHint");
     return (
       <Card theme={theme}>
         <Text style={styles.emphasis}>{title}</Text>
@@ -341,17 +366,31 @@ function DashboardDetails({ data, host, styles, theme }: DashboardDetailsProps) 
 }
 
 function AtAGlance({ data, styles, theme }: DashboardPartProps) {
+  const { t, locale } = useMessages();
+  const { formatInteger } = formatters(locale);
   const [expanded, setExpanded] = useState(false);
   const { totals } = data;
   return (
-    <SettingsSection title="At a glance">
+    <SettingsSection title={t("analytics.summary")}>
       <View style={styles.stack}>
         <View style={styles.metricGrid}>
-          <Metric label="Agents" value={formatInteger(totals.agents)} styles={styles} />
-          <Metric label="Sessions" value={formatInteger(totals.sessions)} styles={styles} />
-          <Metric label="Tool calls" value={formatInteger(totals.toolCalls)} styles={styles} />
           <Metric
-            label="Indexed sources"
+            label={t("analytics.agents")}
+            value={formatInteger(totals.agents)}
+            styles={styles}
+          />
+          <Metric
+            label={t("analytics.sessions")}
+            value={formatInteger(totals.sessions)}
+            styles={styles}
+          />
+          <Metric
+            label={t("analytics.toolCalls")}
+            value={formatInteger(totals.toolCalls)}
+            styles={styles}
+          />
+          <Metric
+            label={t("analytics.indexedSources")}
             value={formatInteger(totals.indexedSources)}
             styles={styles}
           />
@@ -360,8 +399,8 @@ function AtAGlance({ data, styles, theme }: DashboardPartProps) {
           theme={theme}
           variant="outline"
           expanded={expanded}
-          accessibilityLabel={expanded ? "Hide analytics details" : "Show analytics details"}
-          label={expanded ? "Hide detail" : "More detail"}
+          accessibilityLabel={expanded ? t("analytics.hideDetails") : t("analytics.showDetails")}
+          label={expanded ? t("analytics.less") : t("analytics.more")}
           onPress={() => setExpanded((value) => !value)}
         />
         {expanded ? <MoreDetail data={data} styles={styles} theme={theme} /> : null}
@@ -371,32 +410,56 @@ function AtAGlance({ data, styles, theme }: DashboardPartProps) {
 }
 
 function MoreDetail({ data, styles, theme }: DashboardPartProps) {
+  const { t, locale } = useMessages();
+  const { formatInteger, formatBytes, formatCompact, formatDate } = formatters(locale);
   const { totals } = data;
   const bytes = totals.byteAccounting;
-  const lastActivity = totals.lastActivityAt ? formatDate(totals.lastActivityAt, true) : "None";
+  const lastActivity = totals.lastActivityAt
+    ? formatDate(totals.lastActivityAt, true)
+    : t("analytics.none");
   const version = data.contextModeVersion ? ` · Context Mode ${data.contextModeVersion}` : "";
   return (
     <>
       <View style={styles.metricGrid}>
-        <Metric label="Last activity" value={lastActivity} styles={styles} />
-        <Metric label="Projects" value={formatInteger(totals.projects)} styles={styles} />
-        <Metric label="Events" value={formatInteger(totals.events)} styles={styles} />
-        <Metric label="Input tokens" value={formatCompact(totals.inputTokens)} styles={styles} />
-        <Metric label="Output tokens" value={formatCompact(totals.outputTokens)} styles={styles} />
+        <Metric label={t("analytics.last")} value={lastActivity} styles={styles} />
         <Metric
-          label="Indexed chunks"
+          label={t("analytics.projects")}
+          value={formatInteger(totals.projects)}
+          styles={styles}
+        />
+        <Metric
+          label={t("analytics.events")}
+          value={formatInteger(totals.events)}
+          styles={styles}
+        />
+        <Metric
+          label={t("analytics.input")}
+          value={formatCompact(totals.inputTokens)}
+          styles={styles}
+        />
+        <Metric
+          label={t("analytics.output")}
+          value={formatCompact(totals.outputTokens)}
+          styles={styles}
+        />
+        <Metric
+          label={t("analytics.indexedChunks")}
           value={formatInteger(totals.indexedChunks)}
           styles={styles}
         />
       </View>
       <Card theme={theme}>
-        <Text style={styles.rowTitle}>Byte accounting</Text>
+        <Text style={styles.rowTitle}>{t("analytics.bytes")}</Text>
         <Text style={styles.subtitle}>
-          {formatBytes(bytes.savedBytes)} saved · {formatBytes(bytes.returnedBytes)} returned ·{" "}
-          {formatBytes(bytes.producedBytes)} produced
+          {t("analytics.accounting", {
+            saved: formatBytes(bytes.savedBytes),
+            returned: formatBytes(bytes.returnedBytes),
+            produced: formatBytes(bytes.producedBytes),
+          })}
         </Text>
         <Text style={styles.label}>
-          {formatBytes(bytes.indexedBytes)} indexed{version}
+          {t("analytics.indexed", { size: formatBytes(bytes.indexedBytes) })}
+          {version}
         </Text>
       </Card>
     </>
@@ -456,14 +519,17 @@ function ShowMoreToggle({
 }
 
 function SavingsOverTime({ data, styles, theme }: DashboardPartProps) {
+  const { t } = useMessages();
   const [dayLimit, setDayLimit] = useState(DEFAULT_DAY_LIMIT);
   const visibleDays = data.byDay.slice(-dayLimit).reverse();
   const dailySavings = visibleDays.map((day) => day.savedTokens);
   const maxDailySavings = Math.max(1, ...dailySavings);
   return (
-    <SettingsSection title="Savings over time">
+    <SettingsSection title={t("analytics.timeline")}>
       <Card theme={theme}>
-        {data.byDay.length === 0 ? <Text style={styles.subtitle}>No dated activity</Text> : null}
+        {data.byDay.length === 0 ? (
+          <Text style={styles.subtitle}>{t("analytics.noDates")}</Text>
+        ) : null}
         {visibleDays.map((day) => (
           <DayRow key={day.date} day={day} max={maxDailySavings} styles={styles} />
         ))}
@@ -474,12 +540,10 @@ function SavingsOverTime({ data, styles, theme }: DashboardPartProps) {
           initialLimit={DEFAULT_DAY_LIMIT}
           step={30}
           onLimitChange={setDayLimit}
-          moreLabel={() => "Show more history"}
-          moreAccessibilityLabel={(remaining) =>
-            `Show more savings history, ${remaining} days remaining`
-          }
-          lessLabel={`Show recent ${DEFAULT_DAY_LIMIT} days`}
-          lessAccessibilityLabel="Show recent savings history only"
+          moreLabel={() => t("analytics.history")}
+          moreAccessibilityLabel={(remaining) => t("analytics.remainingDays", { count: remaining })}
+          lessLabel={t("analytics.days", { count: DEFAULT_DAY_LIMIT })}
+          lessAccessibilityLabel={t("analytics.recent")}
         />
       </Card>
     </SettingsSection>
@@ -493,13 +557,19 @@ interface DayRowProps {
 }
 
 function DayRow({ day, max, styles }: DayRowProps) {
+  const { t, locale } = useMessages();
+  const { formatDate, formatCompact } = formatters(locale);
   const formattedDate = formatDate(day.date);
   const percent = Math.max(2, Math.round((day.savedTokens / max) * 100));
   const width: `${number}%` = `${percent}%`;
   return (
     <View
       accessible
-      accessibilityLabel={`${formattedDate}: ${formatInteger(day.calls)} calls, ${formatInteger(day.savedTokens)} tokens saved`}
+      accessibilityLabel={t("analytics.day", {
+        date: formattedDate,
+        calls: t("analytics.calls", { count: day.calls }),
+        saved: t("analytics.tokensSaved", { count: day.savedTokens }),
+      })}
       style={styles.listRow}
     >
       <Text style={styles.timelineDate}>{formattedDate}</Text>
@@ -528,26 +598,40 @@ function Divided({ index, styles, children }: DividedProps) {
 }
 
 function AgentBreakdown({ data, styles, theme }: DashboardPartProps) {
+  const { t, locale } = useMessages();
+  const { formatCompact, percentFormatter } = formatters(locale);
   return (
-    <SettingsSection title="Agents">
+    <SettingsSection title={t("analytics.agents")}>
       <Card theme={theme}>
-        {data.byAgent.length === 0 ? <Text style={styles.subtitle}>No agent activity</Text> : null}
+        {data.byAgent.length === 0 ? (
+          <Text style={styles.subtitle}>{t("analytics.noAgents")}</Text>
+        ) : null}
         {data.byAgent.map((agent, index) => (
           <Divided key={agent.agent} index={index} styles={styles}>
             <View
               accessible
-              accessibilityLabel={`${agent.agent}: ${formatInteger(agent.projects)} projects, ${formatInteger(agent.sessions)} sessions, ${formatInteger(agent.toolCalls)} tool calls, ${formatInteger(agent.savedTokens)} tokens saved, ${percentFormatter.format(agent.savingsPercent)} percent reduction`}
+              accessibilityLabel={t("analytics.agentLabel", {
+                agent: agent.agent,
+                projects: t("analytics.projectCount", { count: agent.projects }),
+                sessions: t("analytics.sessionCount", { count: agent.sessions }),
+                calls: t("analytics.toolCount", { count: agent.toolCalls }),
+                saved: t("analytics.tokensSaved", { count: agent.savedTokens }),
+                percent: percentFormatter.format(agent.savingsPercent),
+              })}
               style={styles.listRow}
             >
               <View style={styles.grow}>
                 <Text style={styles.rowTitle}>{agent.agent}</Text>
                 <Text style={styles.label}>
-                  {formatInteger(agent.projects)} projects · {formatInteger(agent.sessions)}{" "}
-                  sessions · {formatInteger(agent.toolCalls)} calls
+                  {t("analytics.agentStats", {
+                    projects: t("analytics.projectCount", { count: agent.projects }),
+                    sessions: t("analytics.sessionCount", { count: agent.sessions }),
+                    calls: t("analytics.calls", { count: agent.toolCalls }),
+                  })}
                 </Text>
               </View>
               <SavedValue
-                value={`${formatCompact(agent.savedTokens)} saved`}
+                value={t("analytics.saved", { value: formatCompact(agent.savedTokens) })}
                 percent={agent.savingsPercent}
                 styles={styles}
               />
@@ -566,41 +650,59 @@ interface SavedValueProps {
 }
 
 function SavedValue({ value, percent, styles }: SavedValueProps) {
+  const { t, locale } = useMessages();
+  const { percentFormatter } = formatters(locale);
   return (
     <View>
       <Text style={styles.rowValue}>{value}</Text>
-      <Text style={styles.meta}>{percentFormatter.format(percent)}% reduction</Text>
+      <Text style={styles.meta}>
+        {t("analytics.reduction", { percent: percentFormatter.format(percent) })}
+      </Text>
     </View>
   );
 }
 
 function ProjectBreakdown({ data, styles, theme }: DashboardPartProps) {
+  const { t, locale } = useMessages();
+  const { formatBytes } = formatters(locale);
   const truncated = data.totals.projects > data.byProject.length;
   return (
-    <SettingsSection title="Projects">
+    <SettingsSection title={t("analytics.projects")}>
       <Card theme={theme}>
         {data.byProject.length === 0 ? (
-          <Text style={styles.subtitle}>No project activity</Text>
+          <Text style={styles.subtitle}>{t("analytics.noProjects")}</Text>
         ) : null}
         {data.byProject.map((project, index) => {
           const worktrees =
-            project.worktrees > 1 ? ` · ${formatInteger(project.worktrees)} worktrees` : "";
+            project.worktrees > 1 ? t("analytics.worktrees", { count: project.worktrees }) : "";
           return (
             <Divided key={project.path} index={index} styles={styles}>
               <View
                 accessible
-                accessibilityLabel={`${project.path}: ${formatInteger(project.sessions)} sessions, ${formatInteger(project.toolCalls)} tool calls, ${formatInteger(project.indexedSources)} indexed sources, ${formatInteger(project.savedTokens)} tokens saved`}
+                accessibilityLabel={t("analytics.projectLabel", {
+                  path: project.path,
+                  sessions: t("analytics.sessionCount", { count: project.sessions }),
+                  calls: t("analytics.toolCount", { count: project.toolCalls }),
+                  sources: t("analytics.indexedCount", { count: project.indexedSources }),
+                  saved: t("analytics.tokensSaved", { count: project.savedTokens }),
+                })}
                 style={styles.listRow}
               >
                 <View style={styles.grow}>
                   <Text style={styles.rowTitle}>{project.path}</Text>
                   <Text style={styles.label}>
-                    {formatInteger(project.sessions)} sessions · {formatInteger(project.toolCalls)}{" "}
-                    calls · {formatInteger(project.indexedSources)} sources{worktrees}
+                    {t("analytics.projectStats", {
+                      sessions: t("analytics.sessionCount", { count: project.sessions }),
+                      calls: t("analytics.calls", { count: project.toolCalls }),
+                      sources: t("analytics.sourceCount", { count: project.indexedSources }),
+                    })}
+                    {worktrees && ` · ${worktrees}`}
                   </Text>
                 </View>
                 <SavedValue
-                  value={`${formatBytes(project.byteAccounting.savedBytes)} saved`}
+                  value={t("analytics.saved", {
+                    value: formatBytes(project.byteAccounting.savedBytes),
+                  })}
                   percent={project.savingsPercent}
                   styles={styles}
                 />
@@ -610,8 +712,7 @@ function ProjectBreakdown({ data, styles, theme }: DashboardPartProps) {
         })}
         {truncated ? (
           <Text style={styles.label}>
-            Top {formatInteger(data.byProject.length)} of {formatInteger(data.totals.projects)}{" "}
-            projects by savings
+            {t("analytics.top", { shown: data.byProject.length, total: data.totals.projects })}
           </Text>
         ) : null}
       </Card>
@@ -624,8 +725,9 @@ interface HostPartProps extends DashboardPartProps {
 }
 
 function RecentSessions({ data, host, styles, theme }: HostPartProps) {
+  const { t } = useMessages();
   return (
-    <SettingsSection title="Recent sessions">
+    <SettingsSection title={t("analytics.recentSessions")}>
       <Card theme={theme}>
         {data.recentSessions.map((session, index) => (
           <Divided
@@ -642,22 +744,30 @@ function RecentSessions({ data, host, styles, theme }: HostPartProps) {
 }
 
 function CategoryBreakdown({ data, styles, theme }: DashboardPartProps) {
+  const { t, locale } = useMessages();
+  const { formatCompact } = formatters(locale);
   return (
-    <SettingsSection title="Where savings come from">
+    <SettingsSection title={t("analytics.categories")}>
       <Card theme={theme}>
         {data.byCategory.length === 0 ? (
-          <Text style={styles.subtitle}>No category breakdown</Text>
+          <Text style={styles.subtitle}>{t("analytics.noCategories")}</Text>
         ) : null}
         {data.byCategory.map((category, index) => (
           <Divided key={category.category} index={index} styles={styles}>
             <View
               accessible
-              accessibilityLabel={`${category.category}: ${formatInteger(category.count)} events, ${formatInteger(category.savedTokens)} tokens saved`}
+              accessibilityLabel={t("analytics.category", {
+                category: category.category,
+                events: t("analytics.eventCount", { count: category.count }),
+                saved: t("analytics.tokensSaved", { count: category.savedTokens }),
+              })}
               style={styles.listRow}
             >
               <Text style={[styles.rowTitle, styles.grow]}>{category.category}</Text>
-              <Text style={styles.label}>{formatInteger(category.count)} calls</Text>
-              <Text style={styles.rowValue}>{formatCompact(category.savedTokens)} saved</Text>
+              <Text style={styles.label}>{t("analytics.calls", { count: category.count })}</Text>
+              <Text style={styles.rowValue}>
+                {t("analytics.saved", { value: formatCompact(category.savedTokens) })}
+              </Text>
             </View>
           </Divided>
         ))}
@@ -667,12 +777,15 @@ function CategoryBreakdown({ data, styles, theme }: DashboardPartProps) {
 }
 
 function KnowledgeSources({ data, host, styles, theme }: HostPartProps) {
+  const { t } = useMessages();
   const [sourceLimit, setSourceLimit] = useState(DEFAULT_SOURCE_LIMIT);
   const visibleSources = data.sources.slice(0, sourceLimit);
   return (
-    <SettingsSection title="Knowledge sources">
+    <SettingsSection title={t("analytics.sources")}>
       <Card theme={theme}>
-        {data.sources.length === 0 ? <Text style={styles.subtitle}>No indexed sources</Text> : null}
+        {data.sources.length === 0 ? (
+          <Text style={styles.subtitle}>{t("analytics.noSources")}</Text>
+        ) : null}
         {visibleSources.map((source, index) => (
           <Divided
             key={`${source.agent}:${source.projectPath}:${source.source}:${source.indexedAt ?? ""}`}
@@ -689,12 +802,10 @@ function KnowledgeSources({ data, host, styles, theme }: HostPartProps) {
           initialLimit={DEFAULT_SOURCE_LIMIT}
           step={100}
           onLimitChange={setSourceLimit}
-          moreLabel={(next) => `Show next ${next} sources`}
-          moreAccessibilityLabel={(remaining) =>
-            `Show more indexed sources, ${remaining} remaining`
-          }
-          lessLabel={`Show first ${DEFAULT_SOURCE_LIMIT} sources`}
-          lessAccessibilityLabel="Collapse indexed sources"
+          moreLabel={(next) => t("analytics.next", { count: next })}
+          moreAccessibilityLabel={(remaining) => t("analytics.remaining", { remaining })}
+          lessLabel={t("analytics.first", { count: DEFAULT_SOURCE_LIMIT })}
+          lessAccessibilityLabel={t("analytics.collapse")}
         />
       </Card>
     </SettingsSection>
@@ -707,12 +818,20 @@ interface SourceRowProps extends Pick<PluginSurfaceProps, "theme" | "host"> {
 }
 
 function SourceRow({ host, source, styles, theme }: SourceRowProps) {
+  const { t, locale } = useMessages();
+  const { formatBytes, formatDate } = formatters(locale);
   const indexedAt = source.indexedAt ? ` · ${formatDate(source.indexedAt, true)}` : "";
   return (
     <View style={styles.stack}>
       <View
         accessible
-        accessibilityLabel={`${source.source} from ${source.agent} in ${source.projectPath}: ${formatInteger(source.chunks)} chunks, ${source.kind}`}
+        accessibilityLabel={t("analytics.sourceLabel", {
+          source: source.source,
+          agent: source.agent,
+          path: source.projectPath,
+          chunks: t("analytics.chunks", { count: source.chunks }),
+          kind: t(`analytics.kind.${source.kind}`),
+        })}
         style={styles.listRow}
       >
         <View style={styles.grow}>
@@ -726,8 +845,8 @@ function SourceRow({ host, source, styles, theme }: SourceRowProps) {
           <Text style={styles.label}>{source.projectPath}</Text>
         </View>
         <View>
-          <Text style={[styles.label, styles.caption]}>{source.kind}</Text>
-          <Text style={styles.meta}>{formatInteger(source.chunks)} chunks</Text>
+          <Text style={[styles.label, styles.caption]}>{t(`analytics.kind.${source.kind}`)}</Text>
+          <Text style={styles.meta}>{t("analytics.chunks", { count: source.chunks })}</Text>
         </View>
       </View>
       {source.provider ? (
@@ -749,14 +868,22 @@ interface RecentSessionRowProps extends Pick<PluginSurfaceProps, "theme" | "host
 }
 
 function RecentSessionRow({ theme, host, session, styles }: RecentSessionRowProps) {
+  const { t, locale } = useMessages();
+  const { formatDate, formatInteger } = formatters(locale);
   const lastActivity = session.lastActivityAt
     ? formatDate(session.lastActivityAt, true)
-    : "No recorded activity";
+    : t("analytics.noActivity");
   return (
     <View style={styles.stack}>
       <View
         accessible
-        accessibilityLabel={`Session ${session.sessionId} from ${session.agent} in ${session.projectPath}: ${formatInteger(session.events)} events, last activity ${lastActivity}`}
+        accessibilityLabel={t("analytics.sessionLabel", {
+          id: session.sessionId,
+          agent: session.agent,
+          path: session.projectPath,
+          events: t("analytics.eventCount", { count: session.events }),
+          last: lastActivity,
+        })}
         style={styles.listRow}
       >
         <View style={styles.grow}>
@@ -767,12 +894,12 @@ function RecentSessionRow({ theme, host, session, styles }: RecentSessionRowProp
             {session.agent} · {lastActivity}
           </Text>
           <Text selectable style={styles.label}>
-            Session {session.sessionId}
+            {t("analytics.session", { id: session.sessionId })}
           </Text>
         </View>
         <View>
           <Text style={styles.rowValue}>{formatInteger(session.events)}</Text>
-          <Text style={styles.meta}>events</Text>
+          <Text style={styles.meta}>{t("analytics.eventUnit")}</Text>
         </View>
       </View>
       {session.provider ? (
@@ -807,6 +934,7 @@ interface ResumeStateProps {
 
 /** The `ctx_resume` block an agent would get for this session, loaded on demand. */
 function ResumeState({ target, styles, theme }: ResumeStateProps) {
+  const { t } = useMessages();
   const resumeSession = useRpc(resumeContextModeSession);
   const [expanded, setExpanded] = useState(false);
   const resume = useMutation({ mutationFn: (input: ResumeSessionInput) => resumeSession(input) });
@@ -822,15 +950,19 @@ function ResumeState({ target, styles, theme }: ResumeStateProps) {
         theme={theme}
         variant="outline"
         expanded={expanded}
-        accessibilityLabel={`${expanded ? "Hide" : "Show"} resume state for session ${target.sessionId}`}
-        label={expanded ? "Hide" : "Resume state"}
+        accessibilityLabel={t(expanded ? "analytics.hideState" : "analytics.showState", {
+          id: target.sessionId,
+        })}
+        label={expanded ? t("analytics.hide") : t("analytics.resume")}
         onPress={toggle}
       />
-      {expanded && resume.isPending ? <Pending theme={theme} label="Loading..." /> : null}
+      {expanded && resume.isPending ? (
+        <Pending theme={theme} label={t("analytics.pending")} />
+      ) : null}
       {expanded ? <ErrorText theme={theme} error={resume.error} /> : null}
       {expanded && resume.data ? (
         <Text selectable style={styles.raw}>
-          {presentKnowledgeOutput(resume.data.output) || "No resume state for this session"}
+          {presentKnowledgeOutput(resume.data.output) || t("analytics.noState")}
         </Text>
       ) : null}
     </>
