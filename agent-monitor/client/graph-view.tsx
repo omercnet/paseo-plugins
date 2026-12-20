@@ -23,6 +23,7 @@ import {
   hostColor,
   hostOf,
   placement,
+  projectName,
 } from "./monitor";
 import { onWheel, type WheelInput } from "./web";
 
@@ -128,7 +129,7 @@ export function AgentGraph({
   const projectKeys = useMemo(() => {
     const map = new Map<string, string>();
     for (const entry of entries) {
-      const name = baseProjectName(entry.project.projectName);
+      const name = baseProjectName(projectName(entry));
       if (name && !map.has(name)) map.set(name, placement(entry));
     }
     return map;
@@ -137,7 +138,7 @@ export function AgentGraph({
   const workspaces = useMemo(
     () =>
       [
-        ...new Set(entries.map((entry) => entry.project.workspaceName?.trim()).filter(Boolean)),
+        ...new Set(entries.map((entry) => entry.project?.workspaceName?.trim()).filter(Boolean)),
       ].sort() as string[],
     [entries],
   );
@@ -150,8 +151,8 @@ export function AgentGraph({
       entries.filter(
         (entry) =>
           (!hostFilter || hostOf(entry)?.serverId === hostFilter) &&
-          (!projectFilter || baseProjectName(entry.project.projectName) === projectFilter) &&
-          (!workspaceFilter || entry.project.workspaceName === workspaceFilter) &&
+          (!projectFilter || baseProjectName(projectName(entry)) === projectFilter) &&
+          (!workspaceFilter || entry.project?.workspaceName === workspaceFilter) &&
           (!providerFilter || entry.agent.provider === providerFilter),
       ),
     [entries, hostFilter, projectFilter, workspaceFilter, providerFilter],

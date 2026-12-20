@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { AgentEntry } from "../client/agents";
+import { type AgentEntry, placement } from "../client/agents";
 import {
   formatTellInstruction,
   messageTargets,
@@ -103,6 +103,15 @@ describe("cross-session target search", () => {
     );
     const ambiguous = resolveMessageTarget([source, payments, second], source.agent.id, "payments");
     expect(ambiguous.kind).toBe("ambiguous");
+  });
+
+  test("finds and places an agent whose workspace belongs to no project", () => {
+    const scratch: AgentEntry = {
+      ...entry({ id: "agent-scratch", workspaceId: "workspace-scratch", title: "Scratch helper" }),
+      project: null,
+    };
+    expect(messageTargets([source, scratch], source.agent.id, "scratch")).toEqual([scratch]);
+    expect(placement(scratch)).toBe("No project");
   });
 });
 

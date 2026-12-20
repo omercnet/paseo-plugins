@@ -23,6 +23,15 @@ export type WorkspaceSummary = {
   deletions: number;
 };
 
+/** Group id and label for agents and workspaces that belong to no project (Paseo 0.22+). */
+export const NO_PROJECT_ID = "no-project";
+export const NO_PROJECT_NAME = "No project";
+
+/** The agent's project name; Paseo 0.22+ lists an agent in a projectless workspace with no project. */
+export function projectName(entry: AgentEntry): string {
+  return entry.project?.projectName ?? NO_PROJECT_NAME;
+}
+
 /** A project registered on the daemon, named by its owner rather than by a workspace row. */
 export type ProjectSummary = {
   id: string;
@@ -308,6 +317,7 @@ export function age(since: number, now: number): string {
 
 export function placement(entry: AgentEntry): string {
   const { project } = entry;
+  if (!project) return NO_PROJECT_NAME;
   const workspace = project.workspaceName?.trim();
   const scope =
     workspace && workspace !== project.projectName
@@ -331,8 +341,8 @@ export function matches(entry: AgentEntry, needle: string): boolean {
     entry.agent.provider,
     entry.agent.model ?? "",
     entry.agent.cwd,
-    entry.project.projectName,
-    entry.project.workspaceName ?? "",
+    entry.project?.projectName ?? "",
+    entry.project?.workspaceName ?? "",
   ]
     .join(" ")
     .toLowerCase()
@@ -404,7 +414,7 @@ function siblingsByProjectKey(
 ): ReadonlyMap<string, WorkspaceSummary> {
   const siblings = new Map<string, WorkspaceSummary>();
   for (const entry of entries) {
-    const key = projectIndexKey(hostOf(entry), entry.project.projectKey);
+    const key = projectIndexKey(hostOf(entry), entry.project?.projectKey ?? NO_PROJECT_ID);
     if (siblings.has(key)) continue;
     const workspace = entry.agent.workspaceId ? workspaces.get(entry.agent.workspaceId) : undefined;
     if (workspace) siblings.set(key, workspace);
@@ -421,15 +431,15 @@ function resolveWorkspace(
   const workspaceId = navigationId ?? `agent:${entry.agent.id}`;
   const known = directory.workspaces.get(workspaceId);
   if (known) return known;
-  const key = projectIndexKey(hostOf(entry), entry.project.projectKey);
+  const key = projectIndexKey(hostOf(entry), entry.project?.projectKey ?? NO_PROJECT_ID);
   const project = directory.projects.get(key);
   const sibling = siblings.get(key);
   return {
     id: workspaceId,
     navigationId,
-    name: entry.project.workspaceName?.trim() || entry.project.projectName,
-    projectId: project?.id ?? sibling?.projectId ?? entry.project.projectKey,
-    projectName: project?.name ?? sibling?.projectName ?? entry.project.projectName,
+    name: entry.project?.workspaceName?.trim() || projectName(entry),
+    projectId: project?.id ?? sibling?.projectId ?? entry.project?.projectKey ?? NO_PROJECT_ID,
+    projectName: project?.name ?? sibling?.projectName ?? projectName(entry),
     pinned: false,
     labels: [],
     additions: 0,
@@ -655,9 +665,10 @@ export function baseProjectName(name: string): string {
 
 /** The graph panel key: like `placement` but on the base project name, so one project reads as one panel however many hosts list it. */
 export function panelKey(entry: AgentEntry): string {
-  const base = baseProjectName(entry.project.projectName);
-  const workspace = entry.project.workspaceName?.trim();
-  return workspace && workspace !== entry.project.projectName ? `${base} / ${workspace}` : base;
+  const name = projectName(entry);
+  const base = baseProjectName(name);
+  const workspace = entry.project?.workspaceName?.trim();
+  return workspace && workspace !== name ? `${base} / ${workspace}` : base;
 }
 
 export type HostedProjectGroups = {

@@ -84,10 +84,10 @@ export const GRAPH_PADDING = 48;
 
 /** The project, workspace, branch and last cwd segment: enough to read the repo at a glance. */
 export function repoLabel(entry: AgentEntry): string {
-  const project = entry.project.projectName?.trim() || "Agent";
-  const workspace = entry.project.workspaceName?.trim();
+  const project = entry.project?.projectName?.trim() || "Agent";
+  const workspace = entry.project?.workspaceName?.trim();
   const scope = workspace && workspace !== project ? `${project} / ${workspace}` : project;
-  const branch = entry.project.checkout.isGit ? entry.project.checkout.currentBranch : null;
+  const branch = entry.project?.checkout.isGit ? entry.project.checkout.currentBranch : null;
   const cwd = entry.agent.cwd.split("/").filter(Boolean).pop() ?? "";
   const repo = branch ? `${scope} · ${branch}` : scope;
   return cwd && !scope.toLowerCase().includes(cwd.toLowerCase()) ? `${repo} · ${cwd}` : repo;
