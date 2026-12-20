@@ -393,6 +393,11 @@ function ModelsSection({
   const current = status.data;
   return (
     <SectionCard styles={styles} title="Models">
+      <Text style={styles.muted}>
+        From OMP 19.8.5, use * in models.yml override keys to cover a whole model family. For
+        example, providers.openai.modelOverrides["gpt-*"] applies to all OpenAI models starting with
+        gpt-.
+      </Text>
       {status.isLoading ? <Text style={styles.muted}>Checking models.yml…</Text> : null}
       {current?.state === "ok" ? (
         <KeyValueRow styles={styles} label="models.yml" value="No errors reported" />

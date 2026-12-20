@@ -283,6 +283,12 @@ function RecordRoutingEditor({
 
   return (
     <View style={styles.recordList}>
+      {agentModels ? (
+        <Text style={styles.muted}>
+          From OMP 19.8.5, the parent's effective effort can lower a configured subagent level. An
+          explicit ^model:level tag bypasses this cap; a model-only tag does not.
+        </Text>
+      ) : null}
       {entries.map(([key, rawValue], index) => {
         const textValue = Array.isArray(rawValue)
           ? rawValue.filter((item): item is string => typeof item === "string").join(", ")
