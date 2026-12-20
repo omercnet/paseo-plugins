@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.2.0](https://github.com/omercnet/paseo-plugins/compare/paseo-context-mode-v5.1.0...paseo-context-mode-v5.2.0) (2026-12-20)
+
+
+### Features
+
+* **context-mode:** add internationalization support and Korean translations ([#843](https://github.com/omercnet/paseo-plugins/issues/843)) ([@wnsdud412](https://github.com/wnsdud412)) ([979df04](https://github.com/omercnet/paseo-plugins/commit/979df0438f43d5ac480f388818e57b39fbc67329))
+
 ## [5.1.0](https://github.com/omercnet/paseo-plugins/compare/paseo-context-mode-v5.0.3...paseo-context-mode-v5.1.0) (2026-12-19)
 
 
