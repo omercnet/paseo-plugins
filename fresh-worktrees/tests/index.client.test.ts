@@ -938,6 +938,63 @@ describe("freshness scheduling", () => {
     }
   });
 
+  test("a slow sweep pushes the next one out to four times its length", async () => {
+    vi.useFakeTimers();
+    try {
+      let slowMs = 0;
+      const rpc = vi.fn(async () => {
+        if (slowMs) await new Promise((resolve) => setTimeout(resolve, slowMs));
+        return { kind: "current", remoteRef: "origin/main" };
+      });
+      const client = {
+        paseo: {
+          projects: {
+            list: vi.fn(async () => ({
+              projects: [{ projectId: "project-1", projectRootPath: "/repo" }],
+            })),
+          },
+          workspaces: {
+            list: vi.fn(async () => ({
+              entries: [
+                { id: "workspace-1", projectId: "project-1", workspaceDirectory: "/repo/wt-1" },
+              ],
+              subscription: { release: vi.fn().mockResolvedValue(undefined) },
+            })),
+            subscribe: vi.fn(() => () => {}),
+          },
+        },
+        rpc,
+        addHeaderButton: vi.fn(),
+        addSidebarFooterItem: vi.fn(() => () => {}),
+      } as unknown as PluginClientContext;
+
+      const cleanup = contribute(client);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rpc).toHaveBeenCalledTimes(1);
+
+      // A sweep that takes two minutes is followed by an eight-minute wait, not five.
+      slowMs = 2 * 60_000;
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(rpc).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(slowMs);
+      slowMs = 0;
+      await vi.advanceTimersByTimeAsync(8 * 60_000 - 1);
+      expect(rpc).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rpc).toHaveBeenCalledTimes(3);
+
+      // A fast sweep returns to the five-minute floor.
+      await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+      expect(rpc).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rpc).toHaveBeenCalledTimes(4);
+
+      await cleanup();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a second timer tick while a round is still running does not duplicate queued or in-flight checks", async () => {
     vi.useFakeTimers();
     try {
