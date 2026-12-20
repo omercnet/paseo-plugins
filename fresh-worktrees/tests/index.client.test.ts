@@ -96,6 +96,43 @@ describe("freshness scheduling", () => {
     await cleanup();
   });
 
+  test("skips a workspace that belongs to no project", async () => {
+    const rpc = vi.fn().mockResolvedValue({ kind: "current", remoteRef: "origin/main" });
+    const projects = vi.fn(async () => ({
+      projects: [{ projectId: "project-1", projectRootPath: "/repo" }],
+    }));
+    const client = {
+      paseo: {
+        projects: { list: projects },
+        workspaces: {
+          list: vi.fn(async () => ({
+            entries: [
+              { id: "scratch", projectId: null, workspaceDirectory: "/scratch" },
+              { id: "workspace-1", projectId: "project-1", workspaceDirectory: "/repo/worktree" },
+            ],
+            subscription: { release: vi.fn().mockResolvedValue(undefined) },
+          })),
+          subscribe: vi.fn(() => () => {}),
+        },
+      },
+      rpc,
+      addHeaderButton: vi.fn(),
+      addSidebarFooterItem: vi.fn(() => () => {}),
+    } as unknown as PluginClientContext;
+
+    const cleanup = contribute(client);
+
+    // Checks start in list order, so the projectless one would have looked up projects by now.
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+    expect(rpc).toHaveBeenCalledWith(workspaceFreshness, {
+      projectRootPath: "/repo",
+      workspaceDirectory: "/repo/worktree",
+    });
+    expect(projects).toHaveBeenCalledTimes(1);
+
+    await cleanup();
+  });
+
   test("checks against the workspace's recorded base when Paseo reports one", async () => {
     const rpc = vi.fn().mockResolvedValue({ kind: "current", remoteRef: "origin/main" });
     const client = {

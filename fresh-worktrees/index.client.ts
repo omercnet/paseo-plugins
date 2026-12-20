@@ -13,7 +13,8 @@ const MAX_CONCURRENT_CHECKS = 4;
 
 interface WorkspaceEntry {
   id: string;
-  projectId: string;
+  /** Null on Paseo 0.22+ for a workspace that belongs to no project. */
+  projectId: string | null;
   workspaceDirectory: string | null;
   /** The ref Paseo cut the worktree from and compares it against. */
   baseBranch?: string | null;
@@ -245,7 +246,7 @@ export default function contribute(client: PluginClientContext) {
   }
 
   function trackWorkspace(workspace: WorkspaceEntry) {
-    if (!workspace.workspaceDirectory) return;
+    if (!workspace.workspaceDirectory || !workspace.projectId) return;
     const previous = workspaceLocations.get(workspace.id);
     const baseRef = workspace.baseBranch || undefined;
     if (

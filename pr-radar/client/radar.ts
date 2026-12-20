@@ -396,7 +396,10 @@ export function buildRadarSnapshot(
       ? parseRemoteRepository(workspace.gitRuntime.remoteUrl)
       : null;
     if (remoteRepository) {
-      repositoryRoots[remoteRepository.toLowerCase()] ??= workspace.projectRootPath;
+      // Null on Paseo 0.22+ for a workspace that belongs to no project.
+      if (workspace.projectRootPath) {
+        repositoryRoots[remoteRepository.toLowerCase()] ??= workspace.projectRootPath;
+      }
       const issueBranchMatch =
         workspace.gitRuntime?.currentBranch?.match(/^pr-radar\/issue-(\d+)$/);
       if (issueBranchMatch) {

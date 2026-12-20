@@ -514,6 +514,22 @@ describe("project grouping", () => {
       navigationId: null,
     });
   });
+
+  test("groups agents whose workspace belongs to no project under one No project group", () => {
+    const scratch = {
+      ...entry({ id: "scratch", workspaceId: "workspace-scratch" }),
+      project: null,
+    };
+    const other = { ...entry({ id: "other", workspaceId: "workspace-other" }), project: null };
+    const projects = groupByProject([scratch, other], directory(), TRIAGE);
+
+    expect(projects.map(({ id, name }) => ({ id, name }))).toEqual([
+      { id: "no-project", name: "No project" },
+    ]);
+    expect(projects[0]?.workspaces).toHaveLength(2);
+    expect(placement(scratch)).toBe("No project");
+    expect(matches(scratch, "codex")).toBe(true);
+  });
 });
 
 describe("buildRoster", () => {

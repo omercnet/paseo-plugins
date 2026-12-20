@@ -60,7 +60,8 @@ export interface NewAgent {
 
 export interface WorkspaceRef {
   id: string;
-  projectId: string;
+  /** Null on Paseo 0.22+ for a workspace that belongs to no project. */
+  projectId: string | null;
   workspaceDirectory?: string | undefined;
 }
 
@@ -140,7 +141,8 @@ export async function agentGetsBrowser(
   try {
     return workspacesForDirectory(agent.cwd, await listWorkspaces()).some(
       (workspace) =>
-        access.workspaces.includes(workspace.id) || access.projects.includes(workspace.projectId),
+        access.workspaces.includes(workspace.id) ||
+        (workspace.projectId !== null && access.projects.includes(workspace.projectId)),
     );
   } catch {
     return false;
@@ -195,7 +197,7 @@ export interface OpenedAgent {
 export async function agentGetsBrowserAtOpen(
   access: AgentAccess,
   agent: OpenedAgent,
-  projectOf: (workspaceId: string) => Promise<string | undefined>,
+  projectOf: (workspaceId: string) => Promise<string | null | undefined>,
 ): Promise<boolean> {
   if (access.mode !== "listed") return false;
   if (agent.background !== false) return false;
@@ -205,7 +207,7 @@ export async function agentGetsBrowserAtOpen(
   if (access.projects.length === 0) return false;
   try {
     const projectId = await projectOf(agent.workspaceId);
-    return projectId !== undefined && access.projects.includes(projectId);
+    return projectId != null && access.projects.includes(projectId);
   } catch {
     return false;
   }

@@ -227,7 +227,8 @@ export function beadsSnapshotQueryKey(hostId: string, workspaceId: string) {
 
 export interface ReadyBeadsWorkspace {
   id: string;
-  projectDisplayName: string;
+  /** Null on Paseo 0.22+ for a workspace that belongs to no project. */
+  projectDisplayName: string | null;
   name: string;
 }
 

@@ -122,9 +122,11 @@ function ReadyBeadsPopover({ theme, layout, host, openScreen }: PluginPopoverPro
               <Text accessibilityRole="header" style={styles.workspace} numberOfLines={1}>
                 {workspace.name}
               </Text>
-              <Text style={styles.project} numberOfLines={1}>
-                {workspace.projectDisplayName}
-              </Text>
+              {workspace.projectDisplayName ? (
+                <Text style={styles.project} numberOfLines={1}>
+                  {workspace.projectDisplayName}
+                </Text>
+              ) : null}
             </View>
             {beads.map((bead) => (
               <Pressable

@@ -5,11 +5,12 @@ type PaseoAgentUpdate = Parameters<Parameters<PaseoApi["agents"]["subscribe"]>[0
 type AgentSnapshot = Extract<PaseoAgentUpdate, { kind: "upsert" }>["agent"];
 export type AgentEntry = {
   agent: AgentSnapshot;
+  /** Null on Paseo 0.22+ when the agent's workspace belongs to no project. */
   project: {
     projectName: string;
     workspaceName?: string | null;
     checkout: { isGit: boolean; currentBranch: string | null };
-  };
+  } | null;
 };
 
 export const AGENT_PAGE_LIMIT = 200;
@@ -42,6 +43,7 @@ export function title(entry: AgentEntry): string {
 
 export function placement(entry: AgentEntry): string {
   const { project } = entry;
+  if (!project) return "No project";
   const workspace = project.workspaceName?.trim();
   const scope =
     workspace && workspace !== project.projectName
@@ -69,8 +71,8 @@ export function matches(entry: AgentEntry, needle: string): boolean {
     entry.agent.provider,
     entry.agent.model ?? "",
     entry.agent.cwd,
-    entry.project.projectName,
-    entry.project.workspaceName ?? "",
+    entry.project?.projectName ?? "",
+    entry.project?.workspaceName ?? "",
   ]
     .join(" ")
     .toLowerCase()
