@@ -42,6 +42,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "release-please": "17.12.1"
+    "release-please": "17.13.1"
   }
 }
