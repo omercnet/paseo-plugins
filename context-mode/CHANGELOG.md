@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.2.1](https://github.com/omercnet/paseo-plugins/compare/paseo-context-mode-v5.2.0...paseo-context-mode-v5.2.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** update dependency context-mode to v2.2.22 ([#849](https://github.com/omercnet/paseo-plugins/issues/849)) ([a9b3a10](https://github.com/omercnet/paseo-plugins/commit/a9b3a102f31de3b596ac499e27d4e551d3b5b638))
+
 ## [5.2.0](https://github.com/omercnet/paseo-plugins/compare/paseo-context-mode-v5.1.0...paseo-context-mode-v5.2.0) (2026-12-20)
 
 
