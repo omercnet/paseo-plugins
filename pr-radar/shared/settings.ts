@@ -4,6 +4,9 @@ import { z } from "zod";
 export const CWD_MODES = ["CWD-WORKTREE", "CWD-BASE"] as const;
 export type CwdMode = (typeof CWD_MODES)[number];
 
+export const CHECKOUT_BACKENDS = ["legacy", "paseo"] as const;
+export type CheckoutBackend = (typeof CHECKOUT_BACKENDS)[number];
+
 export const AUTO_LAUNCH_MODES = ["prompt", "existing_only", "existing_or_clone"] as const;
 export type AutoLaunchMode = (typeof AUTO_LAUNCH_MODES)[number];
 
@@ -66,6 +69,7 @@ export const DEFAULT_PR_RADAR_SETTINGS = {
   routingLabelFallbacks: [] as LabelFallbackRule[],
   notifyNeedsYou: false,
   githubHost: "",
+  checkoutBackend: "legacy",
 } as const;
 
 // Drops any stored fallback rule that fails `LabelFallbackRuleSchema` (unsafe note, edge
@@ -138,6 +142,11 @@ export const PrRadarSettingsSchema = z
         "Use a host name such as github.example.com.",
       )
       .default(DEFAULT_PR_RADAR_SETTINGS.githubHost),
+    /**
+     * Opt-in: `paseo` lets Paseo create CWD-WORKTREE worktrees (`workspaces.create`); `legacy`
+     * (default) keeps PR Radar's own git worktrees.
+     */
+    checkoutBackend: z.enum(CHECKOUT_BACKENDS).default(DEFAULT_PR_RADAR_SETTINGS.checkoutBackend),
   })
   .strict();
 
