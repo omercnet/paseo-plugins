@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.1](https://github.com/omercnet/paseo-plugins/compare/top-v3.0.0...top-v3.0.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **top:** list archived agents every ten minutes, not on every refresh ([#845](https://github.com/omercnet/paseo-plugins/issues/845)) ([@hteo1337](https://github.com/hteo1337)) ([0761d5d](https://github.com/omercnet/paseo-plugins/commit/0761d5d04bcc0bea7f270dd7e4d50907dc35349e))
+
 ## [3.0.0](https://github.com/omercnet/paseo-plugins/compare/top-v2.0.2...top-v3.0.0) (2026-12-11)
 
 

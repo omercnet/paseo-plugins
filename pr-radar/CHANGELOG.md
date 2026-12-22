@@ -6,6 +6,13 @@
 
 * Migrate PR Radar to Paseo 0.8 runtime entries.
 
+## [4.1.0](https://github.com/omercnet/paseo-plugins/compare/pr-radar-v4.0.1...pr-radar-v4.1.0) (2026-12-22)
+
+
+### Features
+
+* **pr-radar:** add opt-in Paseo checkout backend ([#853](https://github.com/omercnet/paseo-plugins/issues/853)) ([@djbclark](https://github.com/djbclark)) ([c2180e6](https://github.com/omercnet/paseo-plugins/commit/c2180e68c84dfd73d9bcb5185d4052db391ae3ee))
+
 ## [4.0.1](https://github.com/omercnet/paseo-plugins/compare/pr-radar-v4.0.0...pr-radar-v4.0.1) (2026-12-20)
 
 
