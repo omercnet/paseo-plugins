@@ -270,6 +270,35 @@ describe("createOwnership: how often it reads", () => {
     expect(archivedReads()).toBe(2);
   });
 
+  it("still names an agent it first saw between full reads, archived while idle, then resumed", async () => {
+    const { paseo, state } = fakeDaemon();
+    let time = 0;
+    const ownership = createOwnership(() => time);
+    await ownership(paseo, [session("a1")], NONE);
+
+    state.agents = [mine("a1", "a2")];
+    time = 30_000;
+    await ownership(paseo, [session("a1"), session("a2")], NONE);
+    await settle();
+
+    state.agents = [mine("a1")];
+    time = 60_000;
+    await ownership(paseo, [session("a1")], NONE);
+    await settle();
+
+    time = 90_000;
+    await ownership(paseo, [session("a1"), session("a2")], NONE);
+    await settle();
+    const resumed = await ownership(paseo, [session("a1"), session("a2")], NONE);
+    expect(resumed.sessions.map((s) => s.title)).toEqual(["Title a1", "Title a2"]);
+
+    time = 600_000;
+    await ownership(paseo, [session("a1"), session("a2")], NONE);
+    await settle();
+    const gone = await ownership(paseo, [session("a1"), session("a2")], NONE);
+    expect(gone.sessions.map((s) => s.agentId)).toEqual(["a1"]);
+  });
+
   it("retries after a failed first read within seconds, not after thirty", async () => {
     let clock = 0;
     const { paseo, state, agents } = fakeDaemon();

@@ -86,8 +86,7 @@ export function createOwnership(now = Date.now, firstFetchTimeoutMs = FIRST_FETC
   /** Agents one unarchived-only read missed; one may have been restored mid-read, so look once more. */
   let doubted = new Set<string>();
   let fetchedAt = Number.NEGATIVE_INFINITY;
-  /** Every agent, archived included, as of the last read that listed them all. */
-  let everyAgent = new Map<string, Entry>();
+  /** When the last read that listed every agent, archived included, started. */
   let everyAgentAt = Number.NEGATIVE_INFINITY;
   let inflight: { done: Promise<void>; startedAt: number; abort: AbortController } | null = null;
 
@@ -137,20 +136,12 @@ export function createOwnership(now = Date.now, firstFetchTimeoutMs = FIRST_FETC
             },
           ]),
         );
-        if (withArchived) {
-          everyAgent = listed;
-          everyAgentAt = run.startedAt;
-        }
-        // An agent archived since the last full list has left the unarchived one; keep its name
-        // while its sessions run, until the next full list says whether it still exists.
-        const carried = withArchived
-          ? []
-          : candidates.flatMap((id) => {
-              const entry = known?.agents.get(id);
-              return entry && !listed.has(id) ? [[id, entry] as const] : [];
-            });
+        if (withArchived) everyAgentAt = run.startedAt;
+        // An agent archived since the last full list has left the unarchived one; keep its name,
+        // running or not, until the next full list says whether it still exists.
+        const carried = withArchived ? [] : (known?.agents ?? []);
         const next: Known = {
-          agents: new Map([...everyAgent, ...carried, ...listed]),
+          agents: new Map([...carried, ...listed]),
           workspaces: new Map(
             workspaces.map((workspace) => [workspace.id, workspace.title ?? workspace.name]),
           ),
