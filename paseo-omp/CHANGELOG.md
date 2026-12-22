@@ -1,5 +1,14 @@
 # Changelog
 
+## [6.3.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.2.1...paseo-omp-v6.3.0) (2026-12-22)
+
+
+### Features
+
+* **paseo-omp:** show Neuralwatt energy, credit and debt from OMP 19.8.9 ([#856](https://github.com/omercnet/paseo-plugins/issues/856)) ([a885b5f](https://github.com/omercnet/paseo-plugins/commit/a885b5f4fa27629f84647a91447fd4625ce04e64))
+* **paseo-omp:** show OMP goal status and pause, resume and drop controls ([#858](https://github.com/omercnet/paseo-plugins/issues/858)) ([559ae0e](https://github.com/omercnet/paseo-plugins/commit/559ae0ec46ee6b763c7951dff3b8a525fd80cb52))
+* **paseo-omp:** show OMP loop status and bounded loop controls ([#855](https://github.com/omercnet/paseo-plugins/issues/855)) ([705d402](https://github.com/omercnet/paseo-plugins/commit/705d40225d2bef9dd232e631022cf0f4dd207a0f))
+
 ## [6.2.1](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.2.0...paseo-omp-v6.2.1) (2026-12-20)
 
 
