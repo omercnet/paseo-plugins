@@ -1,6 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { OmpStoreSchema } from "./omp-store";
+import { OmpUsageAmountSchema, OmpUsageNotesSchema } from "./usage-details";
 
 // omp's usage_history stores recorded_at/resets_at as epoch milliseconds (confirmed against
 // live rows: 13-digit values), not seconds. Any "time remaining" math must diff against
@@ -26,6 +27,9 @@ export const OmpQuotaSchema = z.object({
   status: z.string().nullable(),
   resetsAt: z.number().int().nullable(),
   recordedAt: z.number().int(),
+  amount: OmpUsageAmountSchema.optional(),
+  notes: OmpUsageNotesSchema.optional(),
+  reportNotes: OmpUsageNotesSchema.optional(),
 });
 export type OmpQuota = z.infer<typeof OmpQuotaSchema>;
 

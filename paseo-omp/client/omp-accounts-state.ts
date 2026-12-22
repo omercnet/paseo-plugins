@@ -67,6 +67,12 @@ export function usedPercent(usedFraction: number): number {
   return Math.min(100, Math.round(usedFraction * 100));
 }
 
+/** The value shown for a limit: its amount, else the percentage, else "Unknown" when none is known. */
+export function usageValueLabel(usedFraction: number | null, amountLabel: string | null): string {
+  if (amountLabel) return amountLabel;
+  return usedFraction === null ? "Unknown" : `${usedPercent(usedFraction)}%`;
+}
+
 export function balanceLine(preview: OmpBalancePreview): string {
   const shares = preview.shares.map((share) => `${share.label} ${share.percent}%`);
   return `New agents on ${preview.model} go to ${shares.length > 0 ? shares.join(", ") : "no login"}`;

@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { RpcInput } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { listOmpQuotas, OmpQuota } from "../shared/quota";
+import { usageAmount, usageNotes } from "../shared/usage-details";
 import { ompDataDir } from "./paths";
 
 const QuotaRowSchema = z.object({
@@ -50,6 +51,17 @@ const CachedReportSchema = z.object({
   value: z.object({
     provider: z.string(),
     fetchedAt: z.number(),
+    limits: z
+      .array(
+        z.object({
+          id: z.string(),
+          amount: z.unknown().optional(),
+          notes: z.unknown().optional(),
+        }),
+      )
+      .optional()
+      .catch(undefined),
+    notes: z.unknown().optional(),
     metadata: z
       .object({
         plan: z.string().nullish(),
@@ -62,7 +74,7 @@ const CachedReportSchema = z.object({
 });
 
 type AccountTags = Pick<OmpQuota, "plan" | "organization">;
-type CachedReport = AccountTags & { key: string; provider: string; fetchedAt: number };
+type CachedReport = AccountTags & z.infer<typeof CachedReportSchema>["value"] & { key: string };
 
 /** OMP's usage cache; missing on older OMP versions, so any failure yields no tags. */
 function readCachedReports(database: DatabaseSync): CachedReport[] {
@@ -98,6 +110,7 @@ function readCachedReports(database: DatabaseSync): CachedReport[] {
     const organization = metadata?.orgName?.trim() || null;
     return [
       {
+        ...parsed.data.value,
         key,
         provider,
         fetchedAt,
@@ -123,6 +136,19 @@ function accountTags(
     .sort((a, b) => b.fetchedAt - a.fetchedAt)
     .find((report) => report.plan || report.organization);
   return { plan: best?.plan ?? null, organization: best?.organization ?? null };
+}
+
+/**
+ * OMP's reportKey for Neuralwatt (no cacheVersion, no refresh guard) is
+ * `usage_cache:report:neuralwatt:<baseUrl or "default">:<account_key>`. usage_history does not record
+ * the base URL, so it is matched as any non-empty segment; every other segment must be exact.
+ */
+function isNeuralwattReportKey(key: string, accountKey: string): boolean {
+  const prefix = "usage_cache:report:neuralwatt:";
+  const suffix = `:${accountKey}`;
+  return (
+    key.startsWith(prefix) && key.endsWith(suffix) && key.length > prefix.length + suffix.length
+  );
 }
 
 // Only live windows are returned: a series whose newest row already reset (or never resets and was
@@ -164,9 +190,28 @@ export function listOmpQuotasFrom(path: string, now = Date.now()): OmpQuota[] {
         if (!parsed.success) return [];
         const quota = parsed.data;
         const copilot = quota.provider === "github-copilot";
+        // Join only the exact snapshot and account, never a newer balance onto an older window.
+        const report =
+          quota.provider === "neuralwatt"
+            ? reports.find(
+                (report) =>
+                  report.provider === quota.provider &&
+                  isNeuralwattReportKey(report.key, quota.accountKey) &&
+                  report.fetchedAt === quota.recordedAt,
+              )
+            : undefined;
+        const limit = report?.limits?.find((limit) => limit.id === quota.limitId);
+        const details = limit
+          ? {
+              amount: usageAmount(limit.amount),
+              notes: usageNotes(limit.notes),
+              reportNotes: usageNotes(report?.notes),
+            }
+          : {};
         return [
           {
             ...quota,
+            ...details,
             accountKey: createHash("sha256").update(quota.accountKey).digest("hex"),
             // account_id is only known to be a username for Copilot; other providers keep it private.
             accountId: copilot ? quota.accountId : null,

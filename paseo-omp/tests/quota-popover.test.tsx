@@ -6,7 +6,20 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { QuotaPopover } from "../client/quota-popover";
 import type { OmpQuota } from "../shared/quota";
 
-const recorded = vi.hoisted(() => ({ quotas: [] as OmpQuota[] }));
+const recorded = vi.hoisted(() => ({
+  quotas: [] as OmpQuota[],
+  version: { major: 19, minor: 8, patch: 8, prerelease: null } as {
+    major: number;
+    minor: number;
+    patch: number;
+    prerelease: string | null;
+  },
+}));
+
+vi.mock("../client/omp-store-state", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../client/omp-store-state")>()),
+  useOmpBinaryVersion: () => recorded.version,
+}));
 
 vi.mock("@getpaseo/plugin/client", () => ({
   useAgent: () => ({ provider: "omp", model: "anthropic/example" }),
@@ -86,6 +99,7 @@ let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   recorded.quotas = [];
+  recorded.version = { major: 19, minor: 8, patch: 8, prerelease: null };
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -166,5 +180,30 @@ describe("quota popover reconciliation", () => {
     expect(name.getAttribute("data-accessibility-label")).toBe(
       "same@example.invalid · Business · Example Team",
     );
+  });
+
+  const neuralwatt: OmpQuota = {
+    ...quota("n", "neuralwatt:credits", 0),
+    provider: "neuralwatt",
+    usedFraction: null,
+    amount: { unit: "usd", used: 12, limit: 10, remaining: -2 },
+    notes: ["row note"],
+    reportNotes: ["Metered this month: $1.25"],
+  };
+
+  test("shows dollar debt and notes from OMP 19.8.9 on", async () => {
+    recorded.version = { major: 19, minor: 8, patch: 9, prerelease: null };
+    await render([neuralwatt]);
+    expect(text("$2.00 debt")).toBeTruthy();
+    expect(text("row note")).toBeTruthy();
+    expect(text("Metered this month: $1.25")).toBeTruthy();
+  });
+
+  test("older OMP shows the same row as before", async () => {
+    await render([neuralwatt]);
+    expect(text("Unknown")).toBeTruthy();
+    expect(container.textContent).not.toContain("debt");
+    expect(container.textContent).not.toContain("row note");
+    expect(container.textContent).not.toContain("Metered");
   });
 });

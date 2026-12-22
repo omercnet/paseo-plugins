@@ -5,8 +5,9 @@ import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { storeLabel } from "../shared/omp-store";
 import { listOmpQuotas } from "../shared/quota";
-import { ompStoreKey, useOmpProvider } from "./omp-store-state";
+import { ompStoreKey, useOmpBinaryVersion, useOmpProvider } from "./omp-store-state";
 import { PopoverFrame } from "./popover-frame";
+import { ompSupportsUsageDetails } from "./provider-diagnostics-state";
 import {
   type QuotaProviderGroup,
   quotaDetailLabel,
@@ -16,6 +17,7 @@ import {
   quotaProviderLabel,
   quotaSeverityFromFraction,
 } from "./quota-state";
+import { usageAmountLabel } from "./usage-details";
 
 export const QUOTA_POLL_MS = 30_000;
 
@@ -44,7 +46,9 @@ export function QuotaPopover(props: PluginComposerPillPopoverProps) {
 }
 
 function QuotaBody({ theme, layout, agentId }: PluginComposerPillPopoverProps) {
-  const { session, currentProvider, store, quotas } = useAgentQuotas(agentId);
+  const { session, omp, currentProvider, store, quotas } = useAgentQuotas(agentId);
+  const version = useOmpBinaryVersion(omp, undefined);
+  const showDetails = ompSupportsUsageDetails(version);
 
   function severityColor(severity: ReturnType<typeof quotaSeverityFromFraction>): string {
     if (severity === "danger") return theme.colors.statusDanger;
@@ -222,7 +226,17 @@ function QuotaBody({ theme, layout, agentId }: PluginComposerPillPopoverProps) {
                       : `GHE · ${account.accountHost}`}
                   </Text>
                 ) : null}
+                {showDetails
+                  ? [...new Set(account.quotas.flatMap((quota) => quota.reportNotes ?? []))].map(
+                      (note) => (
+                        <Text key={note} style={styles.detail}>
+                          {note}
+                        </Text>
+                      ),
+                    )
+                  : null}
                 {account.quotas.map((quota) => {
+                  const amountLabel = showDetails ? usageAmountLabel(quota.amount) : null;
                   const severity = quotaSeverityFromFraction(quota.usedFraction);
                   const color = severityColor(severity);
                   const pct =
@@ -236,14 +250,23 @@ function QuotaBody({ theme, layout, agentId }: PluginComposerPillPopoverProps) {
                           {quota.label}
                         </Text>
                         <Text style={[styles.rowValue, { color }]}>
-                          {quota.usedFraction === null ? "Unknown" : `${pct}%`}
+                          {amountLabel ?? (quota.usedFraction === null ? "Unknown" : `${pct}%`)}
                         </Text>
                       </View>
-                      <View style={styles.track}>
-                        <View
-                          style={{ height: "100%", width: `${pct}%`, backgroundColor: color }}
-                        />
-                      </View>
+                      {amountLabel && quota.usedFraction === null ? null : (
+                        <View style={styles.track}>
+                          <View
+                            style={{ height: "100%", width: `${pct}%`, backgroundColor: color }}
+                          />
+                        </View>
+                      )}
+                      {showDetails
+                        ? quota.notes?.map((note) => (
+                            <Text key={note} style={styles.detail}>
+                              {note}
+                            </Text>
+                          ))
+                        : null}
                       <Text style={styles.detail}>{quotaDetailLabel(quota)}</Text>
                     </View>
                   );

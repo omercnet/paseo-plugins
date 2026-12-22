@@ -37,11 +37,14 @@ import {
   loginIdToCancelOnClose,
   resetsLabel,
   signInProviders,
+  usageValueLabel,
   usedPercent,
 } from "./omp-accounts-state";
 import type { OmpConfigStyles } from "./omp-config-styles";
-import { ompStoreKey } from "./omp-store-state";
+import { ompStoreKey, useOmpBinaryVersion } from "./omp-store-state";
+import { ompSupportsUsageDetails } from "./provider-diagnostics-state";
 import { quotaResetLabel, quotaSeverityFromFraction } from "./quota-state";
+import { usageAmountLabel } from "./usage-details";
 
 type Theme = PluginSurfaceProps["theme"];
 
@@ -103,10 +106,11 @@ export function ActionButton({ styles, theme, label, onPress, tone, disabled }: 
   );
 }
 
-function severityColor(theme: Theme, usedFraction: number): string {
+function severityColor(theme: Theme, usedFraction: number | null): string {
   const severity = quotaSeverityFromFraction(usedFraction);
   if (severity === "danger") return theme.colors.statusDanger;
   if (severity === "warning") return theme.colors.statusWarning;
+  if (severity === "unknown") return theme.colors.foregroundMuted;
   return theme.colors.statusSuccess;
 }
 
@@ -114,13 +118,17 @@ function UsageBar({
   theme,
   styles,
   limit,
+  showDetails,
 }: {
   theme: Theme;
   styles: OmpConfigStyles;
   limit: OmpAccount["limits"][number];
+  showDetails: boolean;
 }) {
   const color = severityColor(theme, limit.usedFraction);
-  const percent = usedPercent(limit.usedFraction);
+  const percent = usedPercent(limit.usedFraction ?? 0);
+  const amountLabel = showDetails ? usageAmountLabel(limit.amount) : null;
+  const value = usageValueLabel(limit.usedFraction, amountLabel);
   const resets = quotaResetLabel(limit.resetsAt);
   return (
     <View style={{ gap: 3 }}>
@@ -128,18 +136,27 @@ function UsageBar({
         <Text numberOfLines={1} style={[styles.rowLabel, { flexShrink: 1 }]}>
           {limit.label}
         </Text>
-        <Text style={[styles.rowValue, { color }]}>{`${percent}%`}</Text>
+        <Text style={[styles.rowValue, { color }]}>{value}</Text>
       </View>
-      <View
-        style={{
-          height: 6,
-          borderRadius: 3,
-          overflow: "hidden",
-          backgroundColor: theme.colors.surface2,
-        }}
-      >
-        <View style={{ height: "100%", width: `${percent}%`, backgroundColor: color }} />
-      </View>
+      {limit.usedFraction === null ? null : (
+        <View
+          style={{
+            height: 6,
+            borderRadius: 3,
+            overflow: "hidden",
+            backgroundColor: theme.colors.surface2,
+          }}
+        >
+          <View style={{ height: "100%", width: `${percent}%`, backgroundColor: color }} />
+        </View>
+      )}
+      {showDetails
+        ? limit.notes?.map((note) => (
+            <Text key={note} style={styles.collectionSummary}>
+              {note}
+            </Text>
+          ))
+        : null}
       {resets ? <Text style={styles.collectionSummary}>{resets}</Text> : null}
     </View>
   );
@@ -171,6 +188,7 @@ function AccountCard({
   theme,
   styles,
   defaultReservePct,
+  showDetails,
   saving,
   onRemove,
   onRedeem,
@@ -180,6 +198,7 @@ function AccountCard({
   theme: Theme;
   styles: OmpConfigStyles;
   defaultReservePct: number;
+  showDetails: boolean;
   /** A steering change is saving; the controls wait for it without unmounting. */
   saving: boolean;
   onRemove(): void;
@@ -187,7 +206,10 @@ function AccountCard({
   onSteer(change: { preferred?: boolean; reservePct?: number | null }): void;
 }) {
   const reserveShown = reserveOptions(account, defaultReservePct);
-  const age = usageAgeLabel(account);
+  const age = account.oauth || showDetails ? usageAgeLabel(account) : null;
+  const limits = account.limits.filter(
+    (limit) => showDetails || (account.oauth && limit.usedFraction !== null),
+  );
   return (
     <View style={styles.card}>
       <View style={styles.cardHeader}>
@@ -218,8 +240,21 @@ function AccountCard({
         ) : null}
       </View>
       {account.oauth ? null : <Text style={styles.muted}>API key</Text>}
-      {account.limits.map((limit) => (
-        <UsageBar key={limit.id} theme={theme} styles={styles} limit={limit} />
+      {showDetails
+        ? account.notes?.map((note) => (
+            <Text key={note} style={styles.collectionSummary}>
+              {note}
+            </Text>
+          ))
+        : null}
+      {limits.map((limit) => (
+        <UsageBar
+          key={limit.id}
+          theme={theme}
+          styles={styles}
+          limit={limit}
+          showDetails={showDetails}
+        />
       ))}
       {account.oauth && account.limits.length === 0 ? (
         <Text style={styles.muted}>OMP has no usage reading for this login yet</Text>
@@ -746,6 +781,8 @@ export function OmpAccountsSection({
   const toast = useToast();
   const queryClient = useQueryClient();
   const load = useRpc(listOmpAccounts);
+  const version = useOmpBinaryVersion({ id: "omp", store }, undefined);
+  const showDetails = ompSupportsUsageDetails(version);
   const remove = useRpc(removeOmpAccount);
   const redeem = useRpc(redeemOmpAccountReset);
   const [adding, setAdding] = useState(false);
@@ -871,6 +908,7 @@ export function OmpAccountsSection({
               theme={theme}
               styles={styles}
               defaultReservePct={defaultReserve}
+              showDetails={showDetails}
               saving={steer.isPending}
               onRemove={() => setPending({ kind: "remove", account })}
               onRedeem={() => setPending({ kind: "reset", account })}
