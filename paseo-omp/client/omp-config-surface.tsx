@@ -76,6 +76,7 @@ import {
   loadReadyProviderSnapshot,
   lspTone,
   mcpTone,
+  ompSupportsModelInstructions,
   type PathStateSummary,
   processTone,
   promptFileNotices,
@@ -328,22 +329,36 @@ function PromptFilesSection({
   styles,
   cwd,
   store,
+  health,
 }: {
   theme: PluginSurfaceProps["theme"];
   styles: OmpConfigStyles;
   cwd?: string;
   store?: OmpStore;
+  health?: OmpProviderHealth;
 }) {
   const loadPromptFiles = useRpc(getOmpPromptFiles);
+  const includeModelInstructions = ompSupportsModelInstructions(health?.binary.version);
   const files = useQuery({
-    queryKey: [...PROMPT_FILES_QUERY_KEY, ompStoreKey(store), cwd ?? "global"],
-    queryFn: () => loadPromptFiles({ store, ...(cwd ? { cwd } : {}) }),
+    queryKey: [
+      ...PROMPT_FILES_QUERY_KEY,
+      ompStoreKey(store),
+      cwd ?? "global",
+      includeModelInstructions,
+    ],
+    queryFn: () =>
+      loadPromptFiles({
+        store,
+        ...(cwd ? { cwd } : {}),
+        ...(includeModelInstructions ? { includeModelInstructions } : {}),
+      }),
   });
   if (files.error) {
     return <Text style={styles.error}>Could not read the OMP prompt files. Try refreshing.</Text>;
   }
   const notices = files.data ? promptFileNotices(files.data) : [];
-  if (notices.length === 0) return null;
+  const instructions = includeModelInstructions ? (files.data?.modelInstructions ?? []) : [];
+  if (notices.length === 0 && instructions.length === 0) return null;
   return (
     <SectionCard styles={styles} title="Prompt files">
       {notices.map((notice) => (
@@ -353,6 +368,21 @@ function PromptFilesSection({
           label={notice.file}
           value={notice.text}
           valueColor={theme.colors.statusWarning}
+        />
+      ))}
+      {instructions.length > 0 ? (
+        <Text style={styles.muted}>
+          Read-only model selectors, matched case-insensitively against provider/model-id or the
+          bare model id. Any include match applies unless an exclude matches. Project files replace
+          user files of the same name.
+        </Text>
+      ) : null}
+      {instructions.map((file) => (
+        <KeyValueRow
+          key={`${file.scope}/${file.name}`}
+          styles={styles}
+          label={`model-instructions/${file.name} (${file.scope})`}
+          value={`Models: ${file.models.join(", ")}\nExclude: ${file.exclude.join(", ") || "none"}\nAt: ${file.at}`}
         />
       ))}
     </SectionCard>
@@ -526,7 +556,13 @@ function ProviderHealthSection({
       ) : null}
       {health.data ? <StorageSection theme={theme} styles={styles} health={health.data} /> : null}
       {health.data ? <ProcessSection theme={theme} styles={styles} health={health.data} /> : null}
-      <PromptFilesSection theme={theme} styles={styles} cwd={cwd} store={store} />
+      <PromptFilesSection
+        theme={theme}
+        styles={styles}
+        cwd={cwd}
+        store={store}
+        health={health.data}
+      />
       <ModelsSection
         theme={theme}
         styles={styles}

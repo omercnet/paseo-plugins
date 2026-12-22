@@ -231,10 +231,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(listOmpLocalModels, scoped(resolveListOmpLocalModels));
   server.handle(downloadOmpLocalModel, scoped(resolveDownloadOmpLocalModel));
   server.handle(getOmpProviderHealth, scoped(resolveGetOmpProviderHealth));
-  server.handle(
-    getOmpPromptFiles,
-    scoped(({ cwd }) => readOmpPromptFiles(cwd)),
-  );
+  server.handle(getOmpPromptFiles, scoped(readOmpPromptFiles));
   server.handle(getOmpModelsFileStatus, scoped(resolveGetOmpModelsFileStatus));
   server.handle(
     refreshOmpModels,

@@ -26,21 +26,32 @@ afterEach(async () => {
 });
 
 function read(cwd: string | undefined) {
-  return withOmpStore({ agentDir }, () => readOmpPromptFiles(cwd));
+  return withOmpStore({ agentDir }, () => readOmpPromptFiles({ cwd }));
+}
+
+function readInstructions(cwd: string | undefined) {
+  return withOmpStore({ agentDir }, () =>
+    readOmpPromptFiles({ cwd, includeModelInstructions: true }),
+  );
+}
+
+async function instruction(directory: string, name: string, text: string) {
+  await mkdir(join(directory, "model-instructions"), { recursive: true });
+  await writeFile(join(directory, "model-instructions", name), text);
 }
 
 describe("readOmpPromptFiles", () => {
   test("finds SYSTEM.md in the agent directory", async () => {
     await writeFile(join(agentDir, "SYSTEM.md"), "you are a pirate");
-    await expect(read(undefined)).resolves.toEqual({ systemFile: true });
+    await expect(read(undefined)).resolves.toEqual({ systemFile: true, modelInstructions: [] });
   });
 
   test("counts an empty file, as OMP does, but not a directory of the same name", async () => {
     await writeFile(join(agentDir, "SYSTEM.md"), "");
-    await expect(read(undefined)).resolves.toEqual({ systemFile: true });
+    await expect(read(undefined)).resolves.toEqual({ systemFile: true, modelInstructions: [] });
     await rm(join(agentDir, "SYSTEM.md"));
     await mkdir(join(agentDir, "SYSTEM.md"));
-    await expect(read(undefined)).resolves.toEqual({ systemFile: false });
+    await expect(read(undefined)).resolves.toEqual({ systemFile: false, modelInstructions: [] });
   });
 
   test("reads a workspace's .omp/ only for a workspace view", async () => {
@@ -53,15 +64,49 @@ describe("readOmpPromptFiles", () => {
     const odd = join(root, "odd");
     await mkdir(odd);
     await writeFile(join(odd, ".omp"), "not a directory");
-    await expect(read(odd)).resolves.toEqual({ systemFile: false });
+    await expect(read(odd)).resolves.toEqual({ systemFile: false, modelInstructions: [] });
+  });
+
+  test("lists model instructions as metadata only, project files shadowing user files", async () => {
+    await instruction(agentDir, "a.md", '---\nmodels: "**/a-*"\nat: general\n---\nSECRET BODY');
+    await instruction(agentDir, "shadowed.md", "---\nmodels: [x/*]\nexclude: y\n---\nuser text");
+    await instruction(
+      join(project, ".omp"),
+      "shadowed.md",
+      "---\nmodels: p/*\nat: critical\n---\nproject text",
+    );
+    const files = await readInstructions(project);
+    expect(files.modelInstructions).toEqual([
+      { name: "a.md", scope: "user", models: ["**/a-*"], exclude: [], at: "general" },
+      { name: "shadowed.md", scope: "project", models: ["p/*"], exclude: [], at: "critical" },
+    ]);
+    expect(JSON.stringify(files)).not.toContain("BODY");
+    expect((await readInstructions(undefined)).modelInstructions.map((file) => file.scope)).toEqual(
+      ["user", "user"],
+    );
+  });
+
+  test("skips files OMP would skip and never reads them without the version gate", async () => {
+    await instruction(agentDir, "no-models.md", "---\nat: general\n---\nbody");
+    await instruction(agentDir, "bad-anchor.md", "---\nmodels: a\nat: nope\n---\nbody");
+    await instruction(agentDir, "unknown-key.md", "---\nmodels: a\nextra: 1\n---\nbody");
+    await instruction(agentDir, "empty-body.md", "---\nmodels: a\n---\n");
+    await instruction(agentDir, "broken.md", "---\nmodels: [\n---\nbody");
+    await instruction(agentDir, "ok.md", "---\nmodels: a\n---\nbody");
+    await instruction(agentDir, "notes.txt", "---\nmodels: a\n---\nbody");
+    expect((await readInstructions(undefined)).modelInstructions).toEqual([
+      { name: "ok.md", scope: "user", models: ["a"], exclude: [], at: "append" },
+    ]);
+    expect((await read(undefined)).modelInstructions).toEqual([]);
   });
 });
 
 describe("promptFileNotices", () => {
   test("flags SYSTEM.md, and nothing when it is absent", () => {
-    expect(promptFileNotices({ systemFile: true }).map((notice) => notice.file)).toEqual([
+    const files = { modelInstructions: [] };
+    expect(promptFileNotices({ ...files, systemFile: true }).map((notice) => notice.file)).toEqual([
       "SYSTEM.md",
     ]);
-    expect(promptFileNotices({ systemFile: false })).toEqual([]);
+    expect(promptFileNotices({ ...files, systemFile: false })).toEqual([]);
   });
 });

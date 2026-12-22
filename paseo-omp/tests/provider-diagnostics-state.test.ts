@@ -6,6 +6,7 @@ import {
   lspTone,
   mcpTone,
   ompSupportsLocalHandoff,
+  ompSupportsModelInstructions,
   ompSupportsRefresh,
   ompSupportsReloadModes,
   processTone,
@@ -346,6 +347,21 @@ test("provider refresh asks for exactly the OMP providers it is given", async ()
     cacheProviders() {},
   });
   expect(requested).toEqual(["omp", "omp-work"]);
+});
+
+describe("ompSupportsModelInstructions", () => {
+  test("starts at 19.8.7 and never claims unknown versions", () => {
+    const v = (major: number, minor: number, patch: number, prerelease: string | null = null) => ({
+      major,
+      minor,
+      patch,
+      prerelease,
+    });
+    expect(ompSupportsModelInstructions(v(19, 8, 7))).toBe(true);
+    expect(ompSupportsModelInstructions(v(19, 8, 6))).toBe(false);
+    expect(ompSupportsModelInstructions(v(19, 8, 7, "beta.1"))).toBe(false);
+    expect(ompSupportsModelInstructions(null)).toBe(false);
+  });
 });
 
 describe("ompSupportsRefresh", () => {
