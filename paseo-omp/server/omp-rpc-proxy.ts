@@ -257,6 +257,13 @@ function answer(message) {
   if (pending.state && message.success === true) {
     const state = data !== null && typeof data === "object" ? data : {};
     data = Object.fromEntries(STATE_FIELDS.filter((field) => field in state).map((field) => [field, state[field]]));
+    // The loop's nested objects can carry more than the UI shows, such as the loop's prompt.
+    if (data.loop !== null && typeof data.loop === "object") {
+      const pick = (value, keys) => value !== null && typeof value === "object" ? Object.fromEntries(keys.filter((key) => key in value).map((key) => [key, value[key]])) : value;
+      data.loop = pick(data.loop, ["state", "limit", "condition"]);
+      if ("limit" in data.loop) data.loop.limit = pick(data.loop.limit, ["kind", "initial", "remaining", "durationMs", "deadlineMs"]);
+      if ("condition" in data.loop) data.loop.condition = pick(data.loop.condition, ["command", "until"]);
+    }
   }
   send({ type: "response", id: pending.id, success: message.success === true, data, error: message.error });
 }

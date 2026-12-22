@@ -23,6 +23,7 @@ import {
   steerOmpSubagent,
   subagentControlSettings,
 } from "../shared/subagents";
+import { SerialMutationQueue } from "./mutation-queue";
 import { isOmpProviderId } from "./omp-providers";
 import {
   OMP_GET_STATE,
@@ -269,7 +270,7 @@ const OPERATION_FAILURES: Record<SubagentOperation, string> = {
   brief: "OMP could not save the brief. This agent may need to be reopened after a plugin update",
   state: "OMP could not report the session state",
   plan: "OMP could not change plan mode",
-  loop: "OMP could not change loop mode. It requires prompt or compact mode",
+  loop: "OMP could not change loop mode",
 };
 
 // A timed-out request is not withdrawn from OMP, so its outcome is unknown rather than failed.
@@ -378,6 +379,19 @@ export async function resolveSetOmpPlanMode(
   return { planMode: state.planModeEnabled };
 }
 
+// OMP has no compare-and-set for loop mode, so one agent's state read and command are one step.
+const loopQueues = new Map<string, { queue: SerialMutationQueue; pending: number }>();
+
+function serializeLoop<T>(agentId: string, operation: () => Promise<T>): Promise<T> {
+  const entry = loopQueues.get(agentId) ?? { queue: new SerialMutationQueue(), pending: 0 };
+  loopQueues.set(agentId, entry);
+  entry.pending += 1;
+  return entry.queue.run(operation).finally(() => {
+    entry.pending -= 1;
+    if (entry.pending === 0) loopQueues.delete(agentId);
+  });
+}
+
 export async function resolveControlOmpLoop(
   input: RpcInput<typeof controlOmpLoop>,
   channel: OmpSubagentChannel,
@@ -385,19 +399,21 @@ export async function resolveControlOmpLoop(
   const command = controlOmpLoop.input.parse(input);
   if (channel.controls(command.agentId) !== "attached")
     throw new OmpPublicError("Subagent controls are not attached to this agent");
-  const before = await readSessionState(channel, command.agentId);
-  if (before.loop === undefined)
-    throw new OmpPublicError("Loop controls require OMP 19.8.7 or newer");
-  // OMP treats a count on an enabled loop as off, not a budget update.
-  if (command.action === "start" && before.loop !== null)
-    throw new OmpPublicError("Stop the current loop before setting a new limit");
-  await sendToOmp(channel, command.agentId, "loop", {
-    type: "prompt",
-    message: command.action === "stop" ? "/loop off" : `/loop ${command.iterations}`,
+  return serializeLoop(command.agentId, async () => {
+    const before = await readSessionState(channel, command.agentId);
+    if (before.loop === undefined)
+      throw new OmpPublicError("Loop controls require OMP 19.8.7 or newer");
+    // OMP treats a count on an enabled loop as off, not a budget update.
+    if (command.action === "start" && before.loop !== null)
+      throw new OmpPublicError("Stop the current loop before setting a new limit");
+    await sendToOmp(channel, command.agentId, "loop", {
+      type: "prompt",
+      message: command.action === "stop" ? "/loop off" : `/loop ${command.iterations}`,
+    });
+    const after = await readSessionState(channel, command.agentId);
+    if (after.loop === undefined) throw new OmpPublicError(OPERATION_FAILURES.loop);
+    return { loop: after.loop };
   });
-  const after = await readSessionState(channel, command.agentId);
-  if (after.loop === undefined) throw new OmpPublicError(OPERATION_FAILURES.loop);
-  return { loop: after.loop };
 }
 
 export function resolveGetOmpSubagentControls(

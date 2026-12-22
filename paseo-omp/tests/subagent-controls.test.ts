@@ -70,7 +70,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (command.type === "get_state" && process.env.FAKE_BIG_STATE) {
     reply({ success: true, data: { planModeEnabled: true, systemPrompt: "secret prompt ".repeat(200000) } });
   } else if (command.type === "get_state") {
-    reply({ success: true, data: { planModeEnabled: true, extendedContextEnabled: false, advisorEnabled: true, advisors: [{ name: "review", status: "ready", model: "m" }], systemPrompt: "secret prompt", dumpTools: [{ name: "bash" }] } });
+    reply({ success: true, data: { planModeEnabled: true, extendedContextEnabled: false, advisorEnabled: true, advisors: [{ name: "review", status: "ready", model: "m" }], loop: { state: "running", prompt: "secret loop prompt", limit: { kind: "iterations", initial: 3, remaining: 2, extra: 1 }, condition: { command: "make test", until: true, token: "t" } }, systemPrompt: "secret prompt", dumpTools: [{ name: "bash" }] } });
   } else if (command.type === "prompt") {
     write({ type: "prompt_seen", message: command.message, keys: Object.keys(command).sort() });
     reply({ success: true, data: { agentInvoked: false } });
@@ -260,8 +260,14 @@ describe("OMP RPC proxy", () => {
         extendedContextEnabled: false,
         advisorEnabled: true,
         advisors: [{ name: "review", status: "ready", model: "m" }],
+        loop: {
+          state: "running",
+          limit: { kind: "iterations", initial: 3, remaining: 2 },
+          condition: { command: "make test", until: true },
+        },
       });
       expect(omp.raw()).not.toContain("secret prompt");
+      expect(omp.raw()).not.toContain("secret loop prompt");
 
       for (const command of [
         { type: "get_state", extra: true },
@@ -347,6 +353,13 @@ describe("OMP RPC proxy", () => {
         { type: "prompt", message: "/loop OFF" },
         { type: "prompt", message: "/loop off now" },
         { type: "prompt", message: "/loop 5", streamingBehavior: "steer" },
+        { type: "prompt", message: "/loop 5\n" },
+        { type: "prompt", message: "/loop off " },
+        { type: "prompt", message: "/loop \uff15" },
+        { type: "prompt", message: "x /loop 5" },
+        { type: "prompt", message: 5 },
+        { type: "prompt", message: ["/loop off"] },
+        JSON.parse('{"type":"prompt","message":"/loop 5","__proto__":{"a":1}}'),
       ]) {
         await expect(control.request("agent-1", command as never)).rejects.toBeInstanceOf(
           OmpProxyCommandError,
@@ -751,15 +764,51 @@ describe("OMP subagent commands", () => {
     ]);
   });
 
+  test("two concurrent starts on an off loop send exactly one /loop N", async () => {
+    let loop: unknown = null;
+    const request = vi.fn(async (_agentId: string, command: { type: string; message?: string }) => {
+      await Promise.resolve();
+      if (command.type === "prompt") {
+        loop = { state: "waiting" };
+        return { agentInvoked: false };
+      }
+      return state({ loop });
+    });
+    const attached: OmpSubagentChannel = { controls: () => "attached", request: request as never };
+    const results = await Promise.allSettled([
+      resolveControlOmpLoop({ agentId: "a", action: "start", iterations: 3 }, attached),
+      resolveControlOmpLoop({ agentId: "a", action: "start", iterations: 4 }, attached),
+    ]);
+    expect(results.map((result) => result.status)).toEqual(["fulfilled", "rejected"]);
+    expect(
+      request.mock.calls.filter(([, command]) => command.type === "prompt").map(([, c]) => c),
+    ).toEqual([{ type: "prompt", message: "/loop 3" }]);
+  });
+
+  test("caps a loop condition command before it reaches the client", async () => {
+    const request = vi.fn().mockResolvedValue(
+      state({
+        loop: { state: "running", condition: { command: "x".repeat(500), until: false } },
+      }),
+    );
+    const { loop } = await resolveControlOmpLoop(
+      { agentId: "a", action: "stop" },
+      { controls: () => "attached", request },
+    );
+    expect(loop?.condition?.command).toHaveLength(200);
+  });
+
   test("refuses a new limit while a loop is on, an old OMP, and invalid limits", async () => {
-    const enabled = vi.fn().mockResolvedValue(state({ loop: { state: "running" } }));
-    await expect(
-      resolveControlOmpLoop(
-        { agentId: "a", action: "start", iterations: 3 },
-        { controls: () => "attached", request: enabled },
-      ),
-    ).rejects.toThrow("Stop the current loop");
-    expect(enabled).toHaveBeenCalledTimes(1);
+    for (const loopState of ["running", "paused", "waiting"]) {
+      const enabled = vi.fn().mockResolvedValue(state({ loop: { state: loopState } }));
+      await expect(
+        resolveControlOmpLoop(
+          { agentId: "a", action: "start", iterations: 3 },
+          { controls: () => "attached", request: enabled },
+        ),
+      ).rejects.toThrow("Stop the current loop");
+      expect(enabled).toHaveBeenCalledTimes(1);
+    }
     const old = vi.fn().mockResolvedValue(state());
     await expect(
       resolveControlOmpLoop(

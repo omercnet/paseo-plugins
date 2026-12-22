@@ -2,6 +2,8 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
 export const OMP_LOOP_MAX_ITERATIONS = 1_000;
+/** A `--while`/`--until` shell command is the user's own text; the client sees only its head. */
+export const OMP_LOOP_CONDITION_MAX_LENGTH = 200;
 
 /** Serialized into the relay too. Keep this predicate independent of module state. */
 export function isOmpLoopMessage(message: unknown, maximum: number): boolean {
@@ -27,7 +29,12 @@ export const OmpLoopStateSchema = z.object({
       }),
     ])
     .optional(),
-  condition: z.object({ command: z.string(), until: z.boolean() }).optional(),
+  condition: z
+    .object({
+      command: z.string().transform((command) => command.slice(0, OMP_LOOP_CONDITION_MAX_LENGTH)),
+      until: z.boolean(),
+    })
+    .optional(),
 });
 export type OmpLoopState = z.infer<typeof OmpLoopStateSchema>;
 

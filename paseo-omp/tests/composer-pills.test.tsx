@@ -25,13 +25,21 @@ const state = vi.hoisted(() => ({
   control: vi.fn(),
   open: vi.fn(),
   limit: undefined as string | undefined,
+  // Refs of one loop view, kept by call order across renders like useState; null elsewhere.
+  refs: null as { current: unknown }[] | null,
+  refCalls: 0,
+  mutations: [] as Promise<unknown>[],
   toast: { show: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useMemo: (factory: () => unknown) => factory(),
-  useRef: (current: unknown) => ({ current }),
+  useRef: (current: unknown) => {
+    if (!state.refs) return { current };
+    state.refs[state.refCalls] ??= { current };
+    return state.refs[state.refCalls++];
+  },
   // The loop view's iteration limit is the only state; keep it across renders of one test.
   useState: (initial: string) => [
     state.limit ?? initial,
@@ -82,17 +90,22 @@ vi.mock("@tanstack/react-query", () => ({
     onSettled(): Promise<void>;
   }) => ({
     isPending: false,
-    mutateAsync: async (input: unknown) => {
-      try {
-        const result = await options.mutationFn(input);
-        options.onSuccess(result, input);
-        return result;
-      } catch (cause) {
-        options.onError(cause);
-        throw cause;
-      } finally {
-        await options.onSettled();
-      }
+    mutateAsync: (input: unknown) => {
+      const run = async () => {
+        try {
+          const result = await options.mutationFn(input);
+          options.onSuccess(result, input);
+          return result;
+        } catch (cause) {
+          options.onError(cause);
+          throw cause;
+        } finally {
+          await options.onSettled();
+        }
+      };
+      const mutation = run();
+      state.mutations.push(mutation);
+      return mutation;
     },
   }),
   // Mirrors the shared cache: rows recorded by an OMP agent are visible to every caller.
@@ -192,6 +205,7 @@ describe("session capability pills", () => {
   };
 
   beforeEach(() => {
+    state.refs = null;
     state.version = { major: 19, minor: 8, patch: 3, prerelease: null };
     state.controls = "attached";
     state.capabilities = {
@@ -295,12 +309,14 @@ describe("session capability pills", () => {
       const element = node as Node;
       return [element, ...walk(element.props?.children)];
     };
-    const view = () =>
-      LoopPopover({
+    const view = () => {
+      state.refCalls = 0;
+      return LoopPopover({
         agentId: "agent",
         theme: { colors: {} },
         layout: { compact: false },
       } as never);
+    };
     const strings = (node: unknown): string[] => {
       if (typeof node === "string") return [node];
       if (Array.isArray(node)) return node.flatMap(strings);
@@ -320,9 +336,12 @@ describe("session capability pills", () => {
     const start = () => field("SettingsAction", "Arm bounded loop");
     const stop = () => field("SettingsAction", "End loop mode");
     const base = { planMode: false, extendedContext: true, advisorsEnabled: true, advisors: 2 };
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    // Every mutation the view started, including its refetch, has finished.
+    const settle = () => Promise.allSettled(state.mutations);
 
     beforeEach(() => {
+      state.refs = [];
+      state.mutations = [];
       state.version = { major: 19, minor: 8, patch: 7, prerelease: null };
       state.limit = undefined;
       state.control.mockReset();
@@ -415,8 +434,11 @@ describe("session capability pills", () => {
       expect(state.toast.error).toHaveBeenCalledWith("Not attached");
       expect(state.refetch).toHaveBeenCalled();
       state.capabilities = { ...base, loop: { state: "running" } };
+      state.control.mockClear();
       stop().onPress();
       await settle();
+      // The failed Start released its guard, so the Stop was sent.
+      expect(state.control).toHaveBeenCalledWith({ agentId: "agent", action: "stop" });
       expect(state.toast.error).toHaveBeenCalledTimes(2);
     });
 
