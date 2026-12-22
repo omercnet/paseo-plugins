@@ -237,6 +237,68 @@ describe("createOwnership: how often it reads", () => {
     expect(fresh.sessions.map((s) => s.agentId)).toEqual(["a1", "a2"]);
   });
 
+  it("includes archived agents in the very first read, so their sessions are named from the start", async () => {
+    const { paseo, agents } = fakeDaemon({ agents: [mine("a1"), mine("archived-before-start")] });
+    const own = createOwnership(() => 0);
+    await own(paseo, [session("archived-before-start")], NONE);
+    await settle();
+    expect(agents.mock.calls[0]?.[0].filter?.includeArchived).toBe(true);
+    const result = await own(paseo, [session("archived-before-start")], NONE);
+    expect(result.sessions.map((s) => s.agentId)).toEqual(["archived-before-start"]);
+  });
+
+  it("lists archived agents only every ten minutes, still naming their sessions in between", async () => {
+    let clock = 0;
+    const { paseo, state, agents } = fakeDaemon({ agents: [mine("a1", "old")] });
+    const own = createOwnership(() => clock);
+    const archivedReads = () =>
+      agents.mock.calls.filter(([options]) => options.filter?.includeArchived).length;
+    const sessions = [session("a1"), session("old"), session("gone")];
+    await own(paseo, sessions, NONE);
+    state.agents = [mine("a1")]; // the daemon now lists only unarchived agents
+    for (const at of [30_000, 60_000, 590_000]) {
+      clock = at;
+      await own(paseo, sessions, NONE);
+      await settle();
+      const result = await own(paseo, sessions, NONE);
+      expect(result.sessions.map((s) => s.agentId)).toEqual(["a1", "old"]);
+    }
+    expect(archivedReads()).toBe(1);
+    clock = 620_000;
+    await own(paseo, sessions, NONE);
+    await settle();
+    expect(archivedReads()).toBe(2);
+  });
+
+  it("still names an agent it first saw between full reads, archived while idle, then resumed", async () => {
+    const { paseo, state } = fakeDaemon();
+    let time = 0;
+    const ownership = createOwnership(() => time);
+    await ownership(paseo, [session("a1")], NONE);
+
+    state.agents = [mine("a1", "a2")];
+    time = 30_000;
+    await ownership(paseo, [session("a1"), session("a2")], NONE);
+    await settle();
+
+    state.agents = [mine("a1")];
+    time = 60_000;
+    await ownership(paseo, [session("a1")], NONE);
+    await settle();
+
+    time = 90_000;
+    await ownership(paseo, [session("a1"), session("a2")], NONE);
+    await settle();
+    const resumed = await ownership(paseo, [session("a1"), session("a2")], NONE);
+    expect(resumed.sessions.map((s) => s.title)).toEqual(["Title a1", "Title a2"]);
+
+    time = 600_000;
+    await ownership(paseo, [session("a1"), session("a2")], NONE);
+    await settle();
+    const gone = await ownership(paseo, [session("a1"), session("a2")], NONE);
+    expect(gone.sessions.map((s) => s.agentId)).toEqual(["a1"]);
+  });
+
   it("retries after a failed first read within seconds, not after thirty", async () => {
     let clock = 0;
     const { paseo, state, agents } = fakeDaemon();
