@@ -1,6 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { OmpStoreSchema } from "./omp-store";
+import { OmpUsageAmountSchema, OmpUsageNotesSchema } from "./usage-details";
 
 /** OMP provider ids such as `anthropic` or `openai-codex`; never a leading `-`, they end up in argv. */
 export const OmpAccountProviderIdSchema = z.string().regex(/^[a-z0-9][a-z0-9.-]*$/u);
@@ -16,8 +17,10 @@ export type OmpAccountRef = z.infer<typeof OmpAccountRefSchema>;
 export const OmpAccountLimitSchema = z.object({
   id: z.string(),
   label: z.string(),
-  usedFraction: z.number().min(0),
+  usedFraction: z.number().min(0).nullable(),
   resetsAt: z.number().int().nullable(),
+  amount: OmpUsageAmountSchema.optional(),
+  notes: OmpUsageNotesSchema.optional(),
 });
 export type OmpAccountLimit = z.infer<typeof OmpAccountLimitSchema>;
 
@@ -43,12 +46,13 @@ export type OmpAccountSteering = z.infer<typeof OmpAccountSteeringSchema>;
 export const OmpAccountSchema = z.object({
   provider: OmpAccountProviderIdSchema,
   credentialId: z.number().int(),
-  /** OAuth logins have usage and resets; API keys have neither. */
+  /** Login kind; API-key usage is read-only and has no reset or steering controls. */
   oauth: z.boolean(),
   label: z.string(),
   /** Plan and organization badges from OMP's usage report, e.g. "Business" or "Personal". */
   tags: z.array(z.string()).default([]),
   limits: z.array(OmpAccountLimitSchema),
+  notes: OmpUsageNotesSchema.optional(),
   /** When OMP read the limits shown (epoch ms); null when it has no reading for this login. */
   usageAt: z.number().int().nullable(),
   /** The reading is OMP's last recorded one, not live: the provider gave none in the latest fetch. */

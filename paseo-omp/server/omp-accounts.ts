@@ -21,6 +21,7 @@ import {
   type OmpLoginStep,
 } from "../shared/omp-accounts";
 import type { OmpStore } from "../shared/omp-store";
+import { usageAmount, usageNotes } from "../shared/usage-details";
 import { SerialMutationQueue } from "./mutation-queue";
 import { buildOmpEnvironment } from "./omp-environment";
 import { resolveOmpExecutable } from "./omp-settings";
@@ -146,11 +147,22 @@ const UsageReportSchema = z.object({
       id: z.string(),
       label: z.string(),
       window: z.object({ resetsAt: EpochMs.nullish() }).nullish(),
-      amount: z.object({ usedFraction: UsedFraction.nullish() }).nullish(),
+      amount: z
+        .object({
+          usedFraction: UsedFraction.nullish(),
+          unit: z.unknown().optional(),
+          used: z.unknown().optional(),
+          limit: z.unknown().optional(),
+          remaining: z.unknown().optional(),
+        })
+        .nullish(),
+      notes: z.unknown().optional(),
     }),
   ).nullish(),
+  notes: z.unknown().optional(),
   metadata: z
     .object({
+      credentialId: z.number().int().nonnegative().optional().catch(undefined),
       accountId: z.string().nullish(),
       orgId: z.string().nullish(),
       email: z.string().nullish(),
@@ -540,10 +552,19 @@ async function listStoredLogins(command: OmpCommand): Promise<Listing> {
 
 function toLimits(report: UsageReport | undefined): OmpAccountLimit[] {
   return (report?.limits ?? []).flatMap((limit) => {
-    const usedFraction = limit.amount?.usedFraction;
-    if (typeof usedFraction !== "number") return [];
+    const usedFraction = limit.amount?.usedFraction ?? null;
+    const amount = report?.provider === "neuralwatt" ? usageAmount(limit.amount) : undefined;
+    if (usedFraction === null && !amount) return [];
+    const details =
+      report?.provider === "neuralwatt" ? { amount, notes: usageNotes(limit.notes) } : {};
     return [
-      { id: limit.id, label: limit.label, usedFraction, resetsAt: limit.window?.resetsAt ?? null },
+      {
+        id: limit.id,
+        label: limit.label,
+        usedFraction,
+        resetsAt: limit.window?.resetsAt ?? null,
+        ...details,
+      },
     ];
   });
 }
@@ -721,14 +742,24 @@ export function joinAccounts(
 ): OmpAccount[] {
   const accounts = stored.map((login): OmpAccount => {
     if (login.type !== "oauth") {
+      // API keys have no OAuth identity. Only OMP's explicit credential id can attribute usage.
+      const report =
+        login.provider === "neuralwatt"
+          ? reports.find(
+              (report) =>
+                report.provider === login.provider &&
+                report.metadata?.credentialId === login.credentialId,
+            )
+          : undefined;
       return {
         provider: login.provider,
         credentialId: login.credentialId,
         oauth: false,
         label: login.label,
         tags: [],
-        limits: [],
-        usageAt: null,
+        limits: toLimits(report),
+        usageAt: report?.fetchedAt ?? null,
+        ...(report ? { notes: usageNotes(report.notes) } : {}),
         usageIsRecorded: false,
         resets: null,
         steering: null,
