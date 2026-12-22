@@ -1,5 +1,6 @@
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isOmpLoopMessage, OMP_LOOP_MAX_ITERATIONS } from "../shared/loop";
 
 /** The JSONL request ids the proxy gives OMP; Paseo's own are `req_<n>`. */
 export const OMP_PROXY_REQUEST_ID_PREFIX = "paseo-omp-proxy:";
@@ -13,6 +14,7 @@ export const OMP_STATE_FIELDS = [
   "extendedContextEnabled",
   "advisorEnabled",
   "advisors",
+  "loop",
 ] as const;
 
 /**
@@ -32,6 +34,8 @@ const ENDPOINT = ${JSON.stringify(endpointPath)};
 const ID_PREFIX = ${JSON.stringify(OMP_PROXY_REQUEST_ID_PREFIX)};
 const COMMANDS = new Set(${JSON.stringify(OMP_PROXY_COMMANDS)});
 const PLAN_MESSAGES = new Set(${JSON.stringify(OMP_PLAN_MESSAGES)});
+const isLoopMessage = ${isOmpLoopMessage.toString()};
+const LOOP_MAX = ${OMP_LOOP_MAX_ITERATIONS};
 const STATE_FIELDS = ${JSON.stringify(OMP_STATE_FIELDS)};
 const OWN_RESPONSE = Buffer.from('"' + ID_PREFIX);
 const READY = Buffer.from('"ready"');
@@ -230,13 +234,13 @@ function request(line) {
   }
   if (message?.type !== "request" || !Number.isSafeInteger(message.id)) return;
   const commandType = message.command?.type;
-  // A model handoff replaces the session, so only the exact local form crosses. The same holds for
-  // the two other commands that are not plain subagent controls: a state read and the plan switch.
+  // Only exact local commands cross, never a general prompt or a model handoff.
   const fields = Object.keys(message.command ?? {}).length;
   const handoff = commandType === "handoff" && message.command.local === true && fields === 2;
   const state = commandType === "get_state" && fields === 1;
   const plan = commandType === "prompt" && fields === 2 && PLAN_MESSAGES.has(message.command.message);
-  if (!(COMMANDS.has(commandType) || handoff || state || plan) || inputEnded) {
+  const loop = commandType === "prompt" && fields === 2 && isLoopMessage(message.command.message, LOOP_MAX);
+  if (!(COMMANDS.has(commandType) || handoff || state || plan || loop) || inputEnded) {
     send({ type: "response", id: message.id, success: false, error: "refused" });
     return;
   }

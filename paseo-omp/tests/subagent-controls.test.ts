@@ -19,6 +19,7 @@ import {
   OmpSubagentStrips,
   registerOmpSubagents,
   resolveCancelOmpSubagent,
+  resolveControlOmpLoop,
   resolveGetOmpSessionCapabilities,
   resolveGetOmpSubagentControls,
   resolveSaveOmpBrief,
@@ -323,6 +324,8 @@ describe("OMP RPC proxy", () => {
         agentInvoked: false,
       });
       await control.request("agent-1", ompPlanCommand(false));
+      await control.request("agent-1", { type: "prompt", message: "/loop off" });
+      await control.request("agent-1", { type: "prompt", message: "/loop 1000" });
 
       for (const command of [
         { type: "prompt", message: "/plan" },
@@ -333,6 +336,17 @@ describe("OMP RPC proxy", () => {
         { type: "prompt", message: "/plan on", streamingBehavior: "steer" },
         { type: "prompt", message: "/plan on", images: [] },
         { type: "prompt" },
+        { type: "prompt", message: "/loop" },
+        { type: "prompt", message: "/loop 0" },
+        { type: "prompt", message: "/loop 01" },
+        { type: "prompt", message: "/loop 1001" },
+        { type: "prompt", message: "/loop 10m" },
+        { type: "prompt", message: "/loop 5 fix tests" },
+        { type: "prompt", message: "/loop 5 --until true" },
+        { type: "prompt", message: "/loop  5" },
+        { type: "prompt", message: "/loop OFF" },
+        { type: "prompt", message: "/loop off now" },
+        { type: "prompt", message: "/loop 5", streamingBehavior: "steer" },
       ]) {
         await expect(control.request("agent-1", command as never)).rejects.toBeInstanceOf(
           OmpProxyCommandError,
@@ -342,6 +356,8 @@ describe("OMP RPC proxy", () => {
       expect(seen).toEqual([
         { type: "prompt_seen", message: "/plan on", keys: ["id", "message", "type"] },
         { type: "prompt_seen", message: "/plan off", keys: ["id", "message", "type"] },
+        { type: "prompt_seen", message: "/loop off", keys: ["id", "message", "type"] },
+        { type: "prompt_seen", message: "/loop 1000", keys: ["id", "message", "type"] },
       ]);
       omp.child.stdin.end();
     } finally {
@@ -701,6 +717,70 @@ describe("OMP subagent commands", () => {
         channel(Promise.reject(new OmpProxyCommandError("secret"))),
       ),
     ).rejects.toThrow("OMP could not change plan mode");
+  });
+
+  test("starts a bounded loop only from off and stops with /loop off", async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(state({ loop: null }))
+      .mockResolvedValueOnce({ agentInvoked: false })
+      .mockResolvedValueOnce(
+        state({
+          loop: { state: "waiting", limit: { kind: "iterations", initial: 3, remaining: 3 } },
+        }),
+      )
+      .mockResolvedValueOnce(state({ loop: { state: "waiting" } }))
+      .mockResolvedValueOnce({ agentInvoked: false })
+      .mockResolvedValueOnce(state({ loop: null }));
+    const attached: OmpSubagentChannel = { controls: () => "attached", request };
+    await expect(
+      resolveControlOmpLoop({ agentId: "a", action: "start", iterations: 3 }, attached),
+    ).resolves.toMatchObject({ loop: { state: "waiting" } });
+    await expect(
+      resolveControlOmpLoop({ agentId: "a", action: "stop" }, attached),
+    ).resolves.toEqual({
+      loop: null,
+    });
+    expect(request.mock.calls.map(([, command]) => command)).toEqual([
+      { type: "get_state" },
+      { type: "prompt", message: "/loop 3" },
+      { type: "get_state" },
+      { type: "get_state" },
+      { type: "prompt", message: "/loop off" },
+      { type: "get_state" },
+    ]);
+  });
+
+  test("refuses a new limit while a loop is on, an old OMP, and invalid limits", async () => {
+    const enabled = vi.fn().mockResolvedValue(state({ loop: { state: "running" } }));
+    await expect(
+      resolveControlOmpLoop(
+        { agentId: "a", action: "start", iterations: 3 },
+        { controls: () => "attached", request: enabled },
+      ),
+    ).rejects.toThrow("Stop the current loop");
+    expect(enabled).toHaveBeenCalledTimes(1);
+    const old = vi.fn().mockResolvedValue(state());
+    await expect(
+      resolveControlOmpLoop(
+        { agentId: "a", action: "stop" },
+        { controls: () => "attached", request: old },
+      ),
+    ).rejects.toThrow("OMP 19.8.7");
+    expect(old).toHaveBeenCalledTimes(1);
+    const request = vi.fn();
+    for (const input of [
+      { agentId: "a", action: "start", iterations: 0 },
+      { agentId: "a", action: "start", iterations: 1001 },
+      { agentId: "a", action: "start", iterations: 1.5 },
+      { agentId: "a", action: "start", iterations: 2, prompt: "x" },
+      { agentId: "a", action: "stop", iterations: 2 },
+    ]) {
+      await expect(
+        resolveControlOmpLoop(input as never, { controls: () => "attached", request }),
+      ).rejects.toThrow();
+    }
+    expect(request).not.toHaveBeenCalled();
   });
 
   test("reports the agent's controls status", () => {

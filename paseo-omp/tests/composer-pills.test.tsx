@@ -11,7 +11,13 @@ const state = vi.hoisted(() => ({
   } | null,
   controls: "attached" as string | undefined,
   capabilities: undefined as
-    | { planMode: boolean; extendedContext: boolean; advisorsEnabled: boolean; advisors: number }
+    | {
+        planMode: boolean;
+        extendedContext: boolean;
+        advisorsEnabled: boolean;
+        advisors: number;
+        loop?: { state: "waiting" | "running" | "paused" } | null;
+      }
     | undefined,
   save: vi.fn(),
   setPlan: vi.fn(),
@@ -23,6 +29,7 @@ vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useMemo: (factory: () => unknown) => factory(),
   useRef: (current: unknown) => ({ current }),
+  useState: (initial: unknown) => [initial, vi.fn()],
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
   useAgent: (_agentId: string, select: (agent: object) => unknown) =>
@@ -50,9 +57,13 @@ vi.mock("@getpaseo/plugin/client", () => ({
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   ComposerPill: "ComposerPill",
+  SettingsAction: "SettingsAction",
+  SettingsCard: "SettingsCard",
+  SettingsInput: "SettingsInput",
   useToast: () => state.toast,
 }));
 vi.mock("@tanstack/react-query", () => ({
+  useMutation: () => ({ isPending: false, mutateAsync: vi.fn() }),
   // Mirrors the shared cache: rows recorded by an OMP agent are visible to every caller.
   useQuery: (options: { queryKey: unknown[]; enabled?: boolean }) =>
     options.queryKey[1] === "provider-health"
@@ -95,12 +106,13 @@ vi.mock("@tanstack/react-query", () => ({
               : { data: undefined },
 }));
 vi.mock("react-native", () => ({ Text: "Text", View: "View" }));
+vi.mock("../client/popover-frame", () => ({ PopoverFrame: "PopoverFrame" }));
 vi.mock("../client/provider-icon", () => ({ quotaProviderIcon: () => "Gauge" }));
 vi.mock("../client/hub-popover", () => ({ HubPopover: () => null }));
 vi.mock("../client/mcp-popover", () => ({ McpPopover: () => null }));
 vi.mock("../client/memory-popover", () => ({ MemoryPopover: () => null }));
 
-import { registerComposerPills } from "../client/composer-pills";
+import { LoopPopover, registerComposerPills } from "../client/composer-pills";
 
 type Item = { id: string; Component: (props: PluginComposerPillItemProps) => unknown };
 
@@ -205,6 +217,43 @@ describe("session capability pills", () => {
     expect(state.setPlan).toHaveBeenCalledWith({ agentId: "agent", enabled: true });
     expect(state.toast.show).not.toHaveBeenCalled();
     expect(state.refetch).toHaveBeenCalled();
+  });
+
+  test("the status pill shows loop state only on OMP 19.8.7+ with controls attached", () => {
+    const base = { planMode: false, extendedContext: true, advisorsEnabled: true, advisors: 2 };
+    state.capabilities = { ...base, loop: { state: "paused" } };
+    expect(props("session")?.label).toBe("Advisors 2, Extended context");
+    state.version = { major: 19, minor: 8, patch: 7, prerelease: null };
+    expect(props("session")?.label).toBe("Advisors 2, Extended context, Loop: paused");
+    state.controls = "off";
+    expect(pill("session", "omp")).toBeNull();
+  });
+
+  test("the loop view offers Start only while the loop is off", () => {
+    state.version = { major: 19, minor: 8, patch: 7, prerelease: null };
+    const labels = (node: unknown): string[] => {
+      const element = node as { props?: { label?: string; children?: unknown } } | null;
+      const children = element?.props?.children;
+      return [
+        ...(element?.props?.label ? [element.props.label] : []),
+        ...(Array.isArray(children) ? children.flatMap(labels) : children ? labels(children) : []),
+      ];
+    };
+    const view = () =>
+      LoopPopover({
+        agentId: "agent",
+        theme: { colors: {} },
+        layout: { compact: false },
+      } as never);
+    const base = { planMode: false, extendedContext: true, advisorsEnabled: true, advisors: 2 };
+    state.capabilities = { ...base, loop: null };
+    expect(labels(view())).toContain("Arm bounded loop");
+    expect(labels(view())).not.toContain("End loop mode");
+    for (const loop of ["waiting", "running", "paused"] as const) {
+      state.capabilities = { ...base, loop: { state: loop } };
+      expect(labels(view())).not.toContain("Arm bounded loop");
+      expect(labels(view())).toContain("End loop mode");
+    }
   });
 
   test("both pills drop their cached state once the attachment is lost", () => {

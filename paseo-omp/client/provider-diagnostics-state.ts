@@ -128,6 +128,11 @@ export function ompSupportsSessionState(version: OmpVersion | null | undefined):
   return ompAtLeast(version, 19, 8, 3);
 }
 
+/** OMP 19.8.7 added loop state and bounded /loop commands over RPC. */
+export function ompSupportsLoop(version: OmpVersion | null | undefined): boolean {
+  return ompAtLeast(version, 19, 8, 7);
+}
+
 export interface BinaryHealthSummary {
   label: string;
   tone: ProviderHealthTone;

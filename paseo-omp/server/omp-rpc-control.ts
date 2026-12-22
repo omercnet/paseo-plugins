@@ -19,7 +19,10 @@ export type OmpProxyCommand =
   | ({ type: (typeof OMP_PROXY_COMMANDS)[number] } & Record<string, string>)
   | typeof OMP_LOCAL_HANDOFF
   | typeof OMP_GET_STATE
-  | { type: "prompt"; message: (typeof OMP_PLAN_MESSAGES)[number] };
+  | {
+      type: "prompt";
+      message: (typeof OMP_PLAN_MESSAGES)[number] | "/loop off" | `/loop ${number}`;
+    };
 
 /** OMP answered the command with `success: false`; `message` is OMP's own text. */
 export class OmpProxyCommandError extends Error {}
