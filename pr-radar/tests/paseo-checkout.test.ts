@@ -91,6 +91,7 @@ function stubGh(root: string, ghResolved: string, headSha: string): void {
   const binDir = mkdtempSync(join(root, "gh-stub-"));
   const script = [
     "#!/bin/sh",
+    `echo "$GH_HOST" >> '` + join(root, "gh-hosts.log") + `'`,
     'if [ "$1" = "repo" ] && [ "$2" = "view" ]; then',
     `  echo '{"owner":{"login":"${owner}"},"name":"${name}"}'`,
     "  exit 0",
@@ -132,15 +133,31 @@ function fakePaseo(options: {
   checkedOutSha?: string;
   failAfterHook?: boolean;
   dropMetadata?: boolean;
+  failSetMetadata?: boolean;
+  failArchive?: boolean;
+  breakHead?: boolean;
+  concurrentBranch?: string;
+  listPages?: "no-cursor" | "endless";
   existing?: FakeWorkspace[];
 }) {
+  const listCalls: { cursor?: string }[] = [];
   const workspaces: FakeWorkspace[] = [...(options.existing ?? [])];
   const creates: CreateCall[] = [];
   const archived: string[] = [];
   let counter = 0;
   const host: PaseoCheckoutHost = {
     workspaces: {
-      async list() {
+      async list(opts) {
+        listCalls.push({ ...(opts?.page?.cursor ? { cursor: opts.page.cursor } : {}) });
+        if (options.listPages === "no-cursor") {
+          return { entries: [], pageInfo: { hasMore: true, nextCursor: null } };
+        }
+        if (options.listPages === "endless") {
+          return {
+            entries: [],
+            pageInfo: { hasMore: true, nextCursor: "page-" + listCalls.length },
+          };
+        }
         return {
           entries: workspaces.map((ws) => ({ ...ws })),
           pageInfo: { hasMore: false, nextCursor: null },
@@ -182,20 +199,38 @@ function fakePaseo(options: {
           branch = source.branchName ?? "branch";
           gitIn(options.repoDir, ["branch", branch, "main"]);
         }
+        if (options.concurrentBranch) {
+          // Someone else creates an unrelated branch while the launch is running.
+          gitIn(options.repoDir, ["branch", options.concurrentBranch, "main"]);
+        }
         const path = join(options.worktreeRoot, `wt-${counter}`);
         gitIn(options.repoDir, ["worktree", "add", "-q", path, branch]);
         if (options.failAfterHook) {
           gitIn(options.repoDir, ["worktree", "remove", "--force", path]);
           throw new Error("Plugin other-plugin worktree.create.after failed: boom");
         }
+        if (options.breakHead) rmSync(join(path, ".git"));
         const id = `wks_${counter}`;
-        const metadata = options.dropMetadata ? {} : { ...(opts.metadata ?? {}) };
-        workspaces.push({ id, workspaceDirectory: path, metadata, branch });
+        const entry: FakeWorkspace = {
+          id,
+          workspaceDirectory: path,
+          metadata: { ...(opts.metadata ?? {}) },
+          branch,
+        };
+        workspaces.push(entry);
+        const metadata = entry.metadata ?? {};
         return {
           id,
           directory: path,
           metadata,
+          async setMetadata(patch) {
+            if (options.failSetMetadata || options.dropMetadata) {
+              throw new Error("workspace metadata is not supported by this host");
+            }
+            Object.assign(entry.metadata ?? {}, patch);
+          },
           async archive() {
+            if (options.failArchive) throw new Error("archive refused");
             archived.push(id);
             const index = workspaces.findIndex((ws) => ws.id === id);
             if (index >= 0) workspaces.splice(index, 1);
@@ -206,7 +241,7 @@ function fakePaseo(options: {
       },
     },
   };
-  return { host, workspaces, creates, archived };
+  return { host, workspaces, creates, archived, listCalls };
 }
 
 function branchExists(repoDir: string, branch: string): boolean {
@@ -290,7 +325,8 @@ describe("paseo backend", () => {
     const fake = fakePaseo({ repoDir, worktreeRoot: join(root, "paseo-wt"), prHead });
     const result = await prepareWorkspaceCwdHandler(request(), settings("paseo"), fake.host);
     expect(fake.creates).toHaveLength(1);
-    expect(fake.creates[0]?.metadata).toEqual({ [ITEM_METADATA_KEY]: "pr:owner/repo#7" });
+    expect(fake.creates[0]?.metadata).toBeUndefined();
+    expect(fake.workspaces[0]?.metadata).toEqual({ [ITEM_METADATA_KEY]: "pr:owner/repo#7" });
     expect(fake.creates[0]?.source).toMatchObject({
       kind: "worktree",
       cwd: repoDir,
@@ -340,7 +376,7 @@ describe("paseo backend", () => {
     expect(result.worktreeCreated).toBe(true);
   });
 
-  test("head SHA mismatch after create discards the workspace and its new branch", async () => {
+  test("head SHA mismatch after create discards the workspace and leaves branches alone", async () => {
     const root = makeRoot();
     const { repoDir, mainSha, prHead } = makeRepo(root);
     stubGh(root, "owner/repo", prHead);
@@ -354,7 +390,7 @@ describe("paseo backend", () => {
       prepareWorkspaceCwdHandler(request(), settings("paseo"), fake.host),
     ).rejects.toThrow(/but the PR head is/);
     expect(fake.archived).toEqual(["wks_1"]);
-    expect(localBranches(repoDir)).toEqual(["main"]);
+    expect(localBranches(repoDir)).toEqual(["feat/x", "main"]);
     expect(gitIn(repoDir, ["worktree", "list"]).split("\n")).toHaveLength(1);
   });
 
@@ -420,7 +456,7 @@ describe("paseo backend", () => {
     expect(gitIn(stale, ["rev-parse", "HEAD"])).toBe(mainSha);
   });
 
-  test("deletes the leftover local branch when worktree.create.after fails", async () => {
+  test("leaves the leftover local branch in place with a warning when worktree.create.after fails", async () => {
     const root = makeRoot();
     const { repoDir, prHead } = makeRepo(root);
     stubGh(root, "owner/repo", prHead);
@@ -433,9 +469,179 @@ describe("paseo backend", () => {
     await expect(
       prepareWorkspaceCwdHandler(request(), settings("paseo"), fake.host),
     ).rejects.toThrow(
-      /worktree\.create\.after failed: boom Deleted the leftover local branch feat\/x\./,
+      /worktree\.create\.after failed: boom Local branches new since the launch started were left in place: feat\/x\./,
     );
-    expect(localBranches(repoDir)).toEqual(["main"]);
+    expect(localBranches(repoDir)).toEqual(["feat/x", "main"]);
+  });
+
+  test("never deletes an unrelated branch created during a failed launch", async () => {
+    const root = makeRoot();
+    const { repoDir, mainSha, prHead } = makeRepo(root);
+    stubGh(root, "owner/repo", prHead);
+    const hookFailure = fakePaseo({
+      repoDir,
+      worktreeRoot: join(root, "paseo-wt"),
+      prHead,
+      failAfterHook: true,
+      concurrentBranch: "someone-elses",
+    });
+    await expect(
+      prepareWorkspaceCwdHandler(request(), settings("paseo"), hookFailure.host),
+    ).rejects.toThrow(/left in place: feat\/x, someone-elses/);
+    expect(localBranches(repoDir)).toEqual(["feat/x", "main", "someone-elses"]);
+
+    const root2 = makeRoot();
+    sourceDir = root2;
+    const repo2 = makeRepo(root2);
+    stubGh(root2, "owner/repo", repo2.prHead);
+    const mismatch = fakePaseo({
+      repoDir: repo2.repoDir,
+      worktreeRoot: join(root2, "paseo-wt"),
+      prHead: repo2.prHead,
+      checkedOutSha: mainSha,
+      concurrentBranch: "someone-elses",
+    });
+    await expect(
+      prepareWorkspaceCwdHandler(request(), settings("paseo"), mismatch.host),
+    ).rejects.toThrow(/but the PR head is .*left in place: feat\/x, someone-elses/);
+    expect(mismatch.archived).toEqual(["wks_1"]);
+    expect(localBranches(repo2.repoDir)).toEqual(["feat/x", "main", "someone-elses"]);
+  });
+
+  test("does not mark a workspace reusable when its head cannot be read, and a retry does not reuse it", async () => {
+    const root = makeRoot();
+    const { repoDir, prHead } = makeRepo(root);
+    stubGh(root, "owner/repo", prHead);
+    const failing = fakePaseo({
+      repoDir,
+      worktreeRoot: join(root, "paseo-wt"),
+      prHead,
+      breakHead: true,
+      failArchive: true,
+    });
+    await expect(
+      prepareWorkspaceCwdHandler(request(), settings("paseo"), failing.host),
+    ).rejects.toThrow(
+      /Could not read the checked-out commit [\s\S]*not marked for reuse.*Archiving the new workspace failed: archive refused/,
+    );
+    expect(failing.workspaces).toHaveLength(1);
+    expect(failing.workspaces[0]?.metadata).toEqual({});
+
+    // Retry against the same workspace list, now with a working host.
+    const retry = fakePaseo({
+      repoDir,
+      worktreeRoot: join(root, "paseo-wt-retry"),
+      prHead,
+      existing: failing.workspaces,
+    });
+    const result = await prepareWorkspaceCwdHandler(request(), settings("paseo"), retry.host);
+    expect(result.worktreeCreated).toBe(true);
+    expect(retry.creates).toHaveLength(1);
+    expect(gitIn(result.cwd, ["rev-parse", "HEAD"])).toBe(prHead);
+  });
+
+  test("does not leave a reusable marker when archiving a mismatched workspace fails", async () => {
+    const root = makeRoot();
+    const { repoDir, mainSha, prHead } = makeRepo(root);
+    stubGh(root, "owner/repo", prHead);
+    const failing = fakePaseo({
+      repoDir,
+      worktreeRoot: join(root, "paseo-wt"),
+      prHead,
+      checkedOutSha: mainSha,
+      failArchive: true,
+    });
+    await expect(
+      prepareWorkspaceCwdHandler(request(), settings("paseo"), failing.host),
+    ).rejects.toThrow(/but the PR head is .*Archiving the new workspace failed: archive refused/);
+    expect(failing.workspaces).toHaveLength(1);
+    expect(failing.workspaces[0]?.metadata).toEqual({});
+
+    const retry = fakePaseo({
+      repoDir,
+      worktreeRoot: join(root, "paseo-wt-retry"),
+      prHead,
+      existing: failing.workspaces,
+    });
+    const result = await prepareWorkspaceCwdHandler(request(), settings("paseo"), retry.host);
+    expect(result.worktreeCreated).toBe(true);
+    expect(retry.creates).toHaveLength(1);
+    expect(result.cwd).not.toBe(failing.workspaces[0]?.workspaceDirectory);
+    expect(gitIn(result.cwd, ["rev-parse", "HEAD"])).toBe(prHead);
+  });
+
+  test("looks up the resolved repository and PR head on github.com even when GH_HOST is set", async () => {
+    const root = makeRoot();
+    const { repoDir, prHead } = makeRepo(root);
+    stubGh(root, "owner/repo", prHead);
+    vi.stubEnv("GH_HOST", "ghe.example.com");
+    const fake = fakePaseo({ repoDir, worktreeRoot: join(root, "paseo-wt"), prHead });
+    await prepareWorkspaceCwdHandler(request(), settings("paseo"), fake.host);
+    const hosts = execFileSync("cat", [join(root, "gh-hosts.log")])
+      .toString()
+      .trim()
+      .split("\n");
+    expect(hosts.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(hosts)).toEqual(new Set(["github.com"]));
+  });
+
+  test("fails instead of creating a duplicate when the workspace list is cut off", async () => {
+    for (const listPages of ["no-cursor", "endless"] as const) {
+      const root = makeRoot();
+      const { repoDir, prHead } = makeRepo(root);
+      stubGh(root, "owner/repo", prHead);
+      const fake = fakePaseo({
+        repoDir,
+        worktreeRoot: join(root, "paseo-wt"),
+        prHead,
+        listPages,
+      });
+      await expect(
+        prepareWorkspaceCwdHandler(request(), settings("paseo"), fake.host),
+      ).rejects.toThrow(/Could not finish listing Paseo workspaces/);
+      expect(fake.creates).toHaveLength(0);
+      if (listPages === "endless") expect(fake.listCalls).toHaveLength(50);
+      else expect(fake.listCalls).toHaveLength(1);
+    }
+  });
+
+  test("stops listing at the first matching workspace", async () => {
+    const root = makeRoot();
+    const { repoDir, prHead } = makeRepo(root);
+    stubGh(root, "owner/repo", prHead);
+    const existingDir = join(root, "existing");
+    gitIn(repoDir, ["worktree", "add", "-q", "-b", "feat/x", existingDir, prHead]);
+    const fake = fakePaseo({
+      repoDir,
+      worktreeRoot: join(root, "paseo-wt"),
+      prHead,
+    });
+    const listCalls: number[] = [];
+    const paged: PaseoCheckoutHost = {
+      workspaces: {
+        async list(opts) {
+          listCalls.push(1);
+          if (!opts?.page?.cursor) {
+            return {
+              entries: [
+                {
+                  id: "wks_existing",
+                  workspaceDirectory: existingDir,
+                  metadata: { [ITEM_METADATA_KEY]: "pr:owner/repo#7" },
+                },
+              ],
+              pageInfo: { hasMore: true, nextCursor: "next" },
+            };
+          }
+          throw new Error("should not fetch the next page after a match");
+        },
+        create: fake.host.workspaces.create,
+      },
+    };
+    const result = await prepareWorkspaceCwdHandler(request(), settings("paseo"), paged);
+    expect(result.cwd).toBe(existingDir);
+    expect(listCalls).toHaveLength(1);
+    expect(fake.creates).toHaveLength(0);
   });
 
   test("keeps branches when creation fails for another reason", async () => {
@@ -471,7 +677,7 @@ describe("paseo backend", () => {
     });
     await expect(
       prepareWorkspaceCwdHandler(request(), settings("paseo"), fake.host),
-    ).rejects.toThrow(/did not store workspace metadata/);
+    ).rejects.toThrow(/could not store workspace metadata/);
     expect(fake.archived).toEqual(["wks_1"]);
   });
 
@@ -485,7 +691,8 @@ describe("paseo backend", () => {
     expect(gitIn(first.cwd, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe(
       "pr-radar/owner/repo/issue-8",
     );
-    expect(fake.creates[0]?.metadata).toEqual({ [ITEM_METADATA_KEY]: "issue:owner/repo#8" });
+    expect(fake.creates[0]?.metadata).toBeUndefined();
+    expect(fake.workspaces[0]?.metadata).toEqual({ [ITEM_METADATA_KEY]: "issue:owner/repo#8" });
     const second = await prepareWorkspaceCwdHandler(input, settings("paseo"), fake.host);
     expect(second.cwd).toBe(first.cwd);
     expect(fake.creates).toHaveLength(1);

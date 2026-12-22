@@ -41,6 +41,8 @@ interface WorkspaceHandleLike {
   readonly id: string;
   readonly directory: string | null;
   readonly metadata: Record<string, unknown> | null;
+  /** Top-level keys replace; needs a host with workspace metadata support. */
+  setMetadata(patch: Record<string, string>): Promise<void>;
   archive(): Promise<{ archivedAt: string | null; error: string | null }>;
 }
 
@@ -95,10 +97,7 @@ function firstLine(text: string): string {
   return text.trim().split(/\r?\n/)[0] ?? "";
 }
 
-/**
- * Git for reading the created worktree and branch state, and for deleting a branch a failed Paseo
- * creation left behind. PR checkout itself is Paseo's.
- */
+/** Git for reading the created worktree and branch state. PR checkout itself is Paseo's. */
 const GIT_SAFETY_ARGS = [
   "-c",
   "core.hooksPath=/dev/null",
@@ -119,12 +118,16 @@ async function runGit(cwd: string, args: string[], timeout = COMMAND_TIMEOUT_MS)
   return stdout.trim();
 }
 
+/**
+ * gh pinned to github.com: launches are github.com only, so a GH_HOST in the daemon environment
+ * (for example an Enterprise host) must not send the PR lookup to another host.
+ */
 async function runGh(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await execFileAsync("gh", args, {
     cwd,
     timeout: COMMAND_TIMEOUT_MS,
     maxBuffer: MAX_BUFFER_BYTES,
-    env: ghEnv(),
+    env: { ...ghEnv(), GH_HOST: `github.com` },
   });
   return stdout.trim();
 }
@@ -180,27 +183,6 @@ async function pullRequestHeadSha(baseRoot: string, repository: string, prNumber
   return sha;
 }
 
-async function localBranches(baseRoot: string): Promise<Set<string>> {
-  const out = await runGit(baseRoot, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]);
-  return new Set(
-    out
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean),
-  );
-}
-
-async function checkedOutBranches(baseRoot: string): Promise<Set<string>> {
-  const out = await runGit(baseRoot, ["worktree", "list", "--porcelain"]);
-  const branches = new Set<string>();
-  for (const line of out.split(/\r?\n/)) {
-    if (line.startsWith("branch refs/heads/")) {
-      branches.add(line.slice("branch refs/heads/".length).trim());
-    }
-  }
-  return branches;
-}
-
 async function branchTip(baseRoot: string, branch: string): Promise<string | null> {
   return runGit(
     baseRoot,
@@ -209,54 +191,80 @@ async function branchTip(baseRoot: string, branch: string): Promise<string | nul
   ).catch(() => null);
 }
 
-/**
- * Removes local branches that appeared while a failed `workspaces.create` ran and that no
- * worktree has checked out. Paseo removes the new worktree when a `worktree.create.after` hook
- * fails, but leaves the branch it created.
- */
-async function deleteLeftoverBranches(baseRoot: string, before: Set<string>): Promise<string[]> {
-  const after = await localBranches(baseRoot);
-  const inUse = await checkedOutBranches(baseRoot);
-  const deleted: string[] = [];
-  for (const branch of after) {
-    if (before.has(branch) || inUse.has(branch)) continue;
-    await runGit(baseRoot, ["branch", "-D", "--", branch], 5_000);
-    deleted.push(branch);
-  }
-  return deleted;
+async function localBranchNames(baseRoot: string): Promise<Set<string>> {
+  const out = await runGit(baseRoot, [`for-each-ref`, `--format=%(refname:short)`, `refs/heads`]);
+  return new Set(
+    out
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean),
+  );
 }
 
-async function listAllWorkspaces(paseo: PaseoCheckoutHost): Promise<WorkspaceEntryLike[]> {
-  const entries: WorkspaceEntryLike[] = [];
+/**
+ * Note about branches that appeared while a failed creation ran. They are reported, never
+ * deleted: another launch, an agent or the user can create a branch in the same repository
+ * meanwhile, and Paseo does not say which branch it created.
+ */
+async function leftoverBranchNote(baseRoot: string, before: Set<string>): Promise<string> {
+  try {
+    const after = await localBranchNames(baseRoot);
+    const branches = [...after].filter((branch) => !before.has(branch));
+    if (branches.length === 0) return ``;
+    return (
+      ` Local branches new since the launch started were left in place: ` +
+      branches.join(", ") +
+      `. A branch left by the failed creation may be among them; remove it with git branch -D only if it is unused.`
+    );
+  } catch (err) {
+    return (
+      ` A local branch left by the failed creation may remain; it was not deleted (` +
+      errorMessage(err) +
+      `).`
+    );
+  }
+}
+
+/**
+ * Finds the workspace recorded for this item. Stops at the first match. If the scan cannot reach
+ * the end of the list (page cap, or more pages without a cursor), it fails instead of reporting
+ * `none found`, which would create a duplicate workspace.
+ */
+async function findReusableWorkspace(
+  paseo: PaseoCheckoutHost,
+  itemValue: string,
+): Promise<WorkspaceEntryLike | null> {
   let cursor: string | undefined;
   for (let page = 0; page < LIST_MAX_PAGES; page += 1) {
     const result = await paseo.workspaces.list({
       includeBackground: true,
       page: { limit: LIST_PAGE_LIMIT, ...(cursor ? { cursor } : {}) },
     });
-    entries.push(...result.entries);
+    for (const entry of result.entries) {
+      if (entry.archivingAt) continue;
+      if (entry.metadata?.[ITEM_METADATA_KEY] !== itemValue) continue;
+      if (!entry.workspaceDirectory || !(await exists(entry.workspaceDirectory))) continue;
+      return entry;
+    }
+    if (!result.pageInfo.hasMore) return null;
     cursor = result.pageInfo.nextCursor ?? undefined;
-    if (!result.pageInfo.hasMore || !cursor) break;
+    if (!cursor) {
+      throw new Error(
+        `Could not finish listing Paseo workspaces (more pages but no cursor), so an existing workspace for this item cannot be ruled out; try again.`,
+      );
+    }
   }
-  return entries;
+  throw new Error(
+    `Could not finish listing Paseo workspaces within ` +
+      LIST_MAX_PAGES +
+      ` pages, so an existing workspace for this item cannot be ruled out; archive unused workspaces or try again.`,
+  );
 }
 
-async function findReusableWorkspace(
-  paseo: PaseoCheckoutHost,
-  itemValue: string,
-): Promise<WorkspaceEntryLike | null> {
-  const entries = await listAllWorkspaces(paseo);
-  for (const entry of entries) {
-    if (entry.archivingAt) continue;
-    if (entry.metadata?.[ITEM_METADATA_KEY] !== itemValue) continue;
-    if (!entry.workspaceDirectory || !(await exists(entry.workspaceDirectory))) continue;
-    return entry;
-  }
-  return null;
-}
-
-function archiveFailedNote(problem: string): string {
-  return ` Archiving the new workspace failed: ${problem}.`;
+function discardNote(problem: string | null): string {
+  return problem
+    ? ` Archiving the new workspace failed: ${problem}.`
+    : ` The new workspace was archived.`;
 }
 
 async function headOf(directory: string): Promise<string> {
@@ -371,65 +379,64 @@ export async function preparePaseoWorkspaceCwd(
         };
   }
 
-  const branchesBefore = await localBranches(baseRoot);
+  const branchesBefore = await localBranchNames(baseRoot);
   let created: WorkspaceHandleLike;
   try {
+    // No item metadata yet: the workspace becomes reusable only after every check below passes.
     created = await paseo.workspaces.create({
       title: `${repository}#${input.prNumber}`,
-      metadata: { [ITEM_METADATA_KEY]: itemValue },
       source,
     });
   } catch (err) {
     const message = errorMessage(err);
-    let cleanup = "";
-    if (message.includes("worktree.create.after failed")) {
-      try {
-        const deleted = await deleteLeftoverBranches(baseRoot, branchesBefore);
-        if (deleted.length > 0) {
-          cleanup = ` Deleted the leftover local branch ${deleted.join(", ")}.`;
-        }
-      } catch (cleanupError) {
-        cleanup = ` Could not delete the leftover local branch (${errorMessage(cleanupError)}).`;
-      }
-    }
+    const cleanup = message.includes(`worktree.create.after failed`)
+      ? await leftoverBranchNote(baseRoot, branchesBefore)
+      : ``;
     throw new Error(`${message}${cleanup}`);
   }
 
   const directory = created.directory;
   if (!directory) {
-    throw new Error(`Paseo created workspace ${created.id} for ${label} without a directory.`);
-  }
-
-  // Workspace metadata is what reuse looks up, so a host that did not store it cannot be used.
-  if (created.metadata?.[ITEM_METADATA_KEY] !== itemValue) {
     const problem = await discardWorkspace(created);
     throw new Error(
-      `Paseo did not store workspace metadata for ${label}; the Paseo checkout backend needs a host that supports workspace metadata.${problem ? archiveFailedNote(problem) : ""}`,
+      `Paseo created workspace ${created.id} for ${label} without a directory.${discardNote(problem)}`,
     );
   }
 
   // Backstop: the checked-out commit must be the pull request's head on the row's repository.
   if (expectedHead) {
-    const actual = await headOf(directory);
-    if (actual !== expectedHead) {
+    let actual: string;
+    try {
+      actual = await headOf(directory);
+    } catch (err) {
       const problem = await discardWorkspace(created);
-      let branchNote = "";
-      try {
-        const deleted = await deleteLeftoverBranches(baseRoot, branchesBefore);
-        if (deleted.length > 0) branchNote = ` Deleted the local branch ${deleted.join(", ")}.`;
-      } catch (cleanupError) {
-        branchNote = ` Could not delete the new local branch (${errorMessage(cleanupError)}).`;
-      }
       throw new Error(
-        `Paseo checked out ${actual.slice(0, 12)} for PR #${input.prNumber} of ${repository}, but the PR head is ${expectedHead.slice(0, 12)}; the new workspace was discarded.${problem ? archiveFailedNote(problem) : ""}${branchNote}`,
+        `Could not read the checked-out commit of the new workspace for PR #${input.prNumber} of ${repository} (${errorMessage(err)}); the workspace was not marked for reuse.${discardNote(problem)}${await leftoverBranchNote(baseRoot, branchesBefore)}`,
       );
     }
+    if (actual !== expectedHead) {
+      const problem = await discardWorkspace(created);
+      throw new Error(
+        `Paseo checked out ${actual.slice(0, 12)} for PR #${input.prNumber} of ${repository}, but the PR head is ${expectedHead.slice(0, 12)}; the workspace was not marked for reuse.${discardNote(problem)}${await leftoverBranchNote(baseRoot, branchesBefore)}`,
+      );
+    }
+  }
+
+  // Mark the workspace reusable only now that the directory, and for PRs the head, are verified.
+  // Workspace metadata is what reuse looks up, so a host that cannot store it cannot be used.
+  try {
+    await created.setMetadata({ [ITEM_METADATA_KEY]: itemValue });
+  } catch (err) {
+    const problem = await discardWorkspace(created);
+    throw new Error(
+      `Paseo could not store workspace metadata for ${label} (${errorMessage(err)}); the Paseo checkout backend needs a host that supports workspace metadata.${discardNote(problem)}`,
+    );
   }
 
   return {
     cwd: directory,
     baseRoot,
-    cwdTag: "CWD-WORKTREE",
+    cwdTag: `CWD-WORKTREE`,
     cloned,
     worktreeCreated: true,
   };
