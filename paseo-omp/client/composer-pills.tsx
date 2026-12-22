@@ -17,6 +17,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { type ComposerPillKey, composerPillSettings } from "../shared/composer-pill-settings";
+import { controlOmpGoal, type OmpGoalState } from "../shared/goal";
 import { listHubProcesses } from "../shared/hub";
 import { controlOmpLoop, isOmpLoopMessage, OMP_LOOP_MAX_ITERATIONS } from "../shared/loop";
 import type { OmpVersion } from "../shared/provider-diagnostics";
@@ -35,6 +36,7 @@ import { MemoryPopover } from "./memory-popover";
 import { useOmpBinaryVersion, useOmpProvider } from "./omp-store-state";
 import { PopoverFrame } from "./popover-frame";
 import {
+  ompSupportsGoal,
   ompSupportsLocalHandoff,
   ompSupportsLoop,
   ompSupportsSessionState,
@@ -140,35 +142,139 @@ function sessionCapabilityLabels(capabilities: OmpSessionCapabilities): string[]
   return labels;
 }
 
-/** Read-only status, with loop controls only where OMP and this agent support them. */
+/** Read-only status, with loop and goal controls only where OMP and this agent support them. */
 function SessionPill({ agentId, openPopover }: PluginComposerPillItemProps) {
   const enabled = usePillEnabled("session");
   const capabilities = useSessionCapabilities(agentId, enabled).data;
   const loopAttached = useAttachedOmp(agentId, enabled, ompSupportsLoop);
+  const goalAttached = useAttachedOmp(agentId, enabled, ompSupportsGoal);
   if (!enabled || !capabilities) return null;
   const labels = sessionCapabilityLabels(capabilities);
   const hasLoop = loopAttached && capabilities.loop !== undefined;
+  const goal = goalAttached ? capabilities.goal : null;
   if (hasLoop) labels.push(`Loop: ${capabilities.loop?.state ?? "off"}`);
+  if (goal) labels.push(`Goal: ${goal.goal.status}`);
   if (labels.length === 0) return null;
+  const controls = hasLoop || goal;
   return (
     <ComposerPill
       icon="Layers"
       label={labels.join(", ")}
       title={
-        hasLoop
-          ? "OMP session status and loop controls"
+        controls
+          ? "OMP session status, loop and goal controls"
           : "OMP session capabilities that are on. Change them in OMP."
       }
       onPress={() => {
-        if (hasLoop) openPopover(LoopPopover);
+        if (controls) openPopover(SessionPopover);
       }}
     />
   );
 }
 
-export function LoopPopover({ agentId, theme, layout }: PluginComposerPillPopoverProps) {
+const GOAL_DONE = { pause: "Goal paused", resume: "Goal resumed", drop: "Goal dropped" } as const;
+
+function formatGoalUsage(goal: OmpGoalState["goal"]): string {
+  const used = goal.tokensUsed.toLocaleString();
+  const tokens =
+    goal.tokenBudget === undefined
+      ? `${used} tokens`
+      : `${used} of ${goal.tokenBudget.toLocaleString()} tokens`;
+  return `${tokens}, ${Math.round(goal.timeUsedSeconds)}s`;
+}
+
+/**
+ * The session's goal and the controls OMP's `/goal` accepts without free text: pause, resume and
+ * drop. Starting or rewording a goal stays in the composer, where the user's text belongs.
+ */
+export function GoalControls({
+  agentId,
+  goal,
+  theme,
+  refetch,
+}: {
+  agentId: string;
+  goal: OmpGoalState;
+  theme: PluginComposerPillPopoverProps["theme"];
+  refetch: () => Promise<unknown>;
+}) {
+  const control = useRpc(controlOmpGoal);
+  const toast = useToast();
+  const pending = useRef(false);
+  const change = useMutation({
+    mutationFn: control,
+    onSuccess: (result, input) => {
+      const { goal: after } = result;
+      const confirmed =
+        input.action === "drop"
+          ? after === null
+          : after?.goal.status === (input.action === "pause" ? "paused" : "active");
+      if (confirmed) toast.show(GOAL_DONE[input.action], { variant: "success" });
+      else toast.error("OMP left the goal unchanged");
+    },
+    onError: (cause) => toast.error(subagentRequestError(cause)),
+    onSettled: async () => {
+      await refetch();
+    },
+  });
+  const run = async (action: "pause" | "resume" | "drop") => {
+    if (pending.current) return;
+    pending.current = true;
+    try {
+      await change.mutateAsync({ agentId, action });
+    } catch {
+      // The mutation's onError owns the user-visible error.
+    } finally {
+      pending.current = false;
+    }
+  };
+  const muted = { color: theme.colors.foregroundMuted };
+  const { status, objective } = goal.goal;
+  return (
+    <View style={{ gap: 12 }}>
+      <Text style={{ color: theme.colors.foreground }}>Goal: {status}</Text>
+      <Text selectable style={muted}>
+        {objective}
+      </Text>
+      <Text style={muted}>{formatGoalUsage(goal.goal)}</Text>
+      <SettingsCard>
+        {status === "active" && (
+          <SettingsAction
+            label="Pause goal"
+            actionLabel="Pause"
+            disabled={change.isPending}
+            onPress={() => {
+              void run("pause");
+            }}
+          />
+        )}
+        {status === "paused" && (
+          <SettingsAction
+            label="Resume goal"
+            actionLabel="Resume"
+            disabled={change.isPending}
+            onPress={() => {
+              void run("resume");
+            }}
+          />
+        )}
+        <SettingsAction
+          label="Drop goal"
+          actionLabel="Drop"
+          disabled={change.isPending}
+          onPress={() => {
+            void run("drop");
+          }}
+        />
+      </SettingsCard>
+    </View>
+  );
+}
+
+export function SessionPopover({ agentId, theme, layout }: PluginComposerPillPopoverProps) {
   const enabled = usePillEnabled("session");
   const attached = useAttachedOmp(agentId, enabled, ompSupportsLoop);
+  const goalAttached = useAttachedOmp(agentId, enabled, ompSupportsGoal);
   const capabilities = useSessionCapabilities(agentId, attached);
   const control = useRpc(controlOmpLoop);
   const toast = useToast();
@@ -190,6 +296,7 @@ export function LoopPopover({ agentId, theme, layout }: PluginComposerPillPopove
     },
   });
   const loop = attached ? capabilities.data?.loop : undefined;
+  const goal = goalAttached ? capabilities.data?.goal : undefined;
   const run = async (action: "start" | "stop") => {
     if (pending.current || loop === undefined) return;
     if (
@@ -266,6 +373,14 @@ export function LoopPopover({ agentId, theme, layout }: PluginComposerPillPopove
           Limits can only be set while off. Stop prevents repeats; it does not abort the current
           turn. Reset mode is unsupported.
         </Text>
+        {goal && (
+          <GoalControls
+            agentId={agentId}
+            goal={goal}
+            theme={theme}
+            refetch={capabilities.refetch}
+          />
+        )}
       </View>
     </PopoverFrame>
   );

@@ -69,6 +69,12 @@ On OMP 19.8.7 or newer, the Session pill shows loop status from OMP and opens it
 
 The view also shows limits and conditions set in OMP. Active limits cannot be edited: OMP treats `/loop N` on an enabled loop as a stop, so Start is hidden until the loop is off. Duration limits, shell conditions, inline prompts, reset mode, and pause/resume controls are not offered.
 
+## Goal status and controls
+
+On OMP 19.8.7 or newer, the Session pill shows `Goal: <status>` while the session has a goal, and its view shows the objective and token and time use. With Subagent controls attached it offers Pause, Resume and Drop, sent as `/goal pause`, `/goal resume` and `/goal drop`.
+
+Starting a goal, `/goal set`, `/goal budget` and `/guided-goal` take free text or an interview, so they stay in the composer. Before 19.8.7, OMP sends `/goal` text to the model, so the controls are not offered there.
+
 ## Named OMP profiles
 
 Each valid profile directory under `~/.omp/profiles/` (or `PI_CONFIG_DIR`) gets a provider `omp-<profile>`, labelled **OMP · <profile>**. It extends `omp` with `OMP_PROFILE` and `PI_CODING_AGENT_DIR` set for that profile. Select it when creating a profile-backed agent. The plugin adds a provider for a new profile, and removes the one it added for a deleted profile, the next time an app loads its OMP views. Paseo provider ids allow only lowercase letters, digits and `-`, so `.` and `_` in a profile name become `-`: `team.prod` gets `omp-team-prod`, labelled **OMP · team.prod**. `omp-plugin` and `omp-plugin-*` are the old provider's ids, so a profile named `plugin` or `plugin-<name>` gets `omp-profile-plugin` or `omp-profile-plugin-<name>` instead. When two profiles map to the same id, a profile already named like the id keeps it (`team-prod` over `team.prod`) and the others get no provider.

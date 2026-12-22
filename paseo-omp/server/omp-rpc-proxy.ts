@@ -1,5 +1,6 @@
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isOmpGoalMessage } from "../shared/goal";
 import { isOmpLoopMessage, OMP_LOOP_MAX_ITERATIONS } from "../shared/loop";
 
 /** The JSONL request ids the proxy gives OMP; Paseo's own are `req_<n>`. */
@@ -15,6 +16,7 @@ export const OMP_STATE_FIELDS = [
   "advisorEnabled",
   "advisors",
   "loop",
+  "goal",
 ] as const;
 
 /**
@@ -36,6 +38,7 @@ const COMMANDS = new Set(${JSON.stringify(OMP_PROXY_COMMANDS)});
 const PLAN_MESSAGES = new Set(${JSON.stringify(OMP_PLAN_MESSAGES)});
 const isLoopMessage = ${isOmpLoopMessage.toString()};
 const LOOP_MAX = ${OMP_LOOP_MAX_ITERATIONS};
+const isGoalMessage = ${isOmpGoalMessage.toString()};
 const STATE_FIELDS = ${JSON.stringify(OMP_STATE_FIELDS)};
 const OWN_RESPONSE = Buffer.from('"' + ID_PREFIX);
 const READY = Buffer.from('"ready"');
@@ -240,7 +243,8 @@ function request(line) {
   const state = commandType === "get_state" && fields === 1;
   const plan = commandType === "prompt" && fields === 2 && PLAN_MESSAGES.has(message.command.message);
   const loop = commandType === "prompt" && fields === 2 && isLoopMessage(message.command.message, LOOP_MAX);
-  if (!(COMMANDS.has(commandType) || handoff || state || plan || loop) || inputEnded) {
+  const goal = commandType === "prompt" && fields === 2 && isGoalMessage(message.command.message);
+  if (!(COMMANDS.has(commandType) || handoff || state || plan || loop || goal) || inputEnded) {
     send({ type: "response", id: message.id, success: false, error: "refused" });
     return;
   }
@@ -257,9 +261,14 @@ function answer(message) {
   if (pending.state && message.success === true) {
     const state = data !== null && typeof data === "object" ? data : {};
     data = Object.fromEntries(STATE_FIELDS.filter((field) => field in state).map((field) => [field, state[field]]));
+    const pick = (value, keys) => value !== null && typeof value === "object" ? Object.fromEntries(keys.filter((key) => key in value).map((key) => [key, value[key]])) : value;
+    // The goal carries its own id and timestamps; the UI shows only these.
+    if (data.goal !== null && typeof data.goal === "object") {
+      data.goal = pick(data.goal, ["enabled", "mode", "goal"]);
+      if ("goal" in data.goal) data.goal.goal = pick(data.goal.goal, ["status", "objective", "tokenBudget", "tokensUsed", "timeUsedSeconds"]);
+    }
     // The loop's nested objects can carry more than the UI shows, such as the loop's prompt.
     if (data.loop !== null && typeof data.loop === "object") {
-      const pick = (value, keys) => value !== null && typeof value === "object" ? Object.fromEntries(keys.filter((key) => key in value).map((key) => [key, value[key]])) : value;
       data.loop = pick(data.loop, ["state", "limit", "condition"]);
       if ("limit" in data.loop) data.loop.limit = pick(data.loop.limit, ["kind", "initial", "remaining", "durationMs", "deadlineMs"]);
       if ("condition" in data.loop) data.loop.condition = pick(data.loop.condition, ["command", "until"]);

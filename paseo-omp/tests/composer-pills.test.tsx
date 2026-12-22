@@ -17,12 +17,14 @@ const state = vi.hoisted(() => ({
         advisorsEnabled: boolean;
         advisors: number;
         loop?: { state: "waiting" | "running" | "paused" } | null;
+        goal?: { enabled: boolean; mode: string; goal: Record<string, unknown> } | null;
       }
     | undefined,
   save: vi.fn(),
   setPlan: vi.fn(),
   refetch: vi.fn(),
   control: vi.fn(),
+  goalControl: vi.fn(),
   open: vi.fn(),
   limit: undefined as string | undefined,
   // Refs of one loop view, kept by call order across renders like useState; null elsewhere.
@@ -60,7 +62,9 @@ vi.mock("@getpaseo/plugin/client", () => ({
         ? state.setPlan
         : contract.name === "paseo-omp.control-loop"
           ? state.control
-          : vi.fn(),
+          : contract.name === "paseo-omp.control-goal"
+            ? state.goalControl
+            : vi.fn(),
   useSettings: () => ({
     status: "ready",
     values: {
@@ -156,7 +160,7 @@ vi.mock("../client/hub-popover", () => ({ HubPopover: () => null }));
 vi.mock("../client/mcp-popover", () => ({ McpPopover: () => null }));
 vi.mock("../client/memory-popover", () => ({ MemoryPopover: () => null }));
 
-import { LoopPopover, registerComposerPills } from "../client/composer-pills";
+import { GoalControls, registerComposerPills, SessionPopover } from "../client/composer-pills";
 
 type Item = { id: string; Component: (props: PluginComposerPillItemProps) => unknown };
 
@@ -285,7 +289,7 @@ describe("session capability pills", () => {
       ];
     };
     const view = () =>
-      LoopPopover({
+      SessionPopover({
         agentId: "agent",
         theme: { colors: {} },
         layout: { compact: false },
@@ -311,7 +315,7 @@ describe("session capability pills", () => {
     };
     const view = () => {
       state.refCalls = 0;
-      return LoopPopover({
+      return SessionPopover({
         agentId: "agent",
         theme: { colors: {} },
         layout: { compact: false },
@@ -351,7 +355,7 @@ describe("session capability pills", () => {
 
     test("the status pill opens the loop view", () => {
       (props("session") as unknown as { onPress(): void }).onPress();
-      expect(state.open).toHaveBeenCalledWith(LoopPopover);
+      expect(state.open).toHaveBeenCalledWith(SessionPopover);
     });
 
     test("the status pill does not open it when the version has no loop controls", () => {
@@ -481,6 +485,148 @@ describe("session capability pills", () => {
     test("shows no data while the controls are detached", () => {
       state.controls = "off";
       expect(text()).toContain("unavailable");
+    });
+  });
+
+  describe("goal controls", () => {
+    type Node = { type?: unknown; props?: Record<string, unknown> };
+    const walk = (node: unknown): Node[] => {
+      if (Array.isArray(node)) return node.flatMap(walk);
+      if (!node || typeof node !== "object") return [];
+      const element = node as Node;
+      return [element, ...walk(element.props?.children)];
+    };
+    const strings = (node: unknown): string[] => {
+      if (typeof node === "string") return [node];
+      if (Array.isArray(node)) return node.flatMap(strings);
+      if (!node || typeof node !== "object") return [];
+      return strings((node as Node).props?.children);
+    };
+    const base = { planMode: false, extendedContext: true, advisorsEnabled: true, advisors: 2 };
+    const goal = (status: string) => ({
+      enabled: status === "active",
+      mode: "active",
+      goal: {
+        status,
+        objective: "ship it",
+        tokenBudget: 5000,
+        tokensUsed: 1200,
+        timeUsedSeconds: 41.6,
+      },
+    });
+    const theme = { colors: { foreground: "f", foregroundMuted: "m" } } as never;
+    const view = (status: string) => {
+      state.refs = [];
+      state.refCalls = 0;
+      return GoalControls({ agentId: "agent", goal: goal(status), theme, refetch: state.refetch });
+    };
+    const action = (status: string, label: string) => {
+      const found = walk(view(status)).find(
+        (node) => node.type === "SettingsAction" && node.props?.label === label,
+      );
+      if (!found) throw new Error(`Missing ${label}`);
+      return found.props as { onPress(): void };
+    };
+    const settle = () => Promise.allSettled(state.mutations);
+
+    beforeEach(() => {
+      state.refs = [];
+      state.mutations = [];
+      state.version = { major: 19, minor: 8, patch: 7, prerelease: null };
+      state.limit = undefined;
+      state.goalControl.mockReset();
+      state.open.mockReset();
+      state.capabilities = { ...base, loop: null, goal: goal("active") };
+    });
+
+    test("the status pill shows the goal only on OMP 19.8.7+ with controls attached", () => {
+      expect(props("session")?.label).toBe("Advisors 2, Extended context, Loop: off, Goal: active");
+      state.capabilities = { ...base, loop: null, goal: null };
+      expect(props("session")?.label).toBe("Advisors 2, Extended context, Loop: off");
+      state.capabilities = { ...base, loop: null, goal: goal("paused") };
+      state.version = { major: 19, minor: 8, patch: 6, prerelease: null };
+      expect(props("session")?.label).toBe("Advisors 2, Extended context");
+      state.version = { major: 19, minor: 8, patch: 7, prerelease: null };
+      state.controls = "off";
+      expect(pill("session", "omp")).toBeNull();
+    });
+
+    test("the session view shows the goal controls only while a goal exists", () => {
+      const render = () =>
+        walk(SessionPopover({ agentId: "agent", theme, layout: { compact: false } } as never));
+      expect(render().some((node) => node.type === GoalControls)).toBe(true);
+      state.capabilities = { ...base, loop: null, goal: null };
+      expect(render().some((node) => node.type === GoalControls)).toBe(false);
+    });
+
+    test("shows the objective and usage", () => {
+      const text = strings(view("active")).join(" ");
+      expect(text).toContain("active");
+      expect(text).toContain("ship it");
+      expect(text).toContain("1,200 of 5,000 tokens, 42s");
+    });
+
+    test("offers Pause on an active goal, Resume on a paused one, and Drop on both", () => {
+      expect(() => action("active", "Pause goal")).not.toThrow();
+      expect(() => action("active", "Resume goal")).toThrow("Missing");
+      expect(() => action("paused", "Resume goal")).not.toThrow();
+      expect(() => action("paused", "Pause goal")).toThrow("Missing");
+      expect(() => action("budget-limited", "Pause goal")).toThrow("Missing");
+      expect(() => action("budget-limited", "Resume goal")).toThrow("Missing");
+      expect(() => action("budget-limited", "Drop goal")).not.toThrow();
+    });
+
+    test.each([
+      ["active", "Pause goal", "pause", "paused", "Goal paused"],
+      ["paused", "Resume goal", "resume", "active", "Goal resumed"],
+    ])(
+      "%s: %s sends only the named action and confirms it",
+      async (status, label, name, after, message) => {
+        state.goalControl.mockResolvedValue({ goal: goal(after) });
+        action(status, label).onPress();
+        await settle();
+        expect(state.goalControl).toHaveBeenCalledWith({ agentId: "agent", action: name });
+        expect(state.toast.show).toHaveBeenCalledWith(message, { variant: "success" });
+        expect(state.refetch).toHaveBeenCalled();
+      },
+    );
+
+    test("Drop is confirmed only when the goal is gone", async () => {
+      state.goalControl.mockResolvedValue({ goal: null });
+      action("active", "Drop goal").onPress();
+      await settle();
+      expect(state.goalControl).toHaveBeenCalledWith({ agentId: "agent", action: "drop" });
+      expect(state.toast.show).toHaveBeenCalledWith("Goal dropped", { variant: "success" });
+      state.toast.show.mockClear();
+      state.goalControl.mockResolvedValue({ goal: goal("active") });
+      action("active", "Drop goal").onPress();
+      await settle();
+      expect(state.toast.show).not.toHaveBeenCalled();
+      expect(state.toast.error).toHaveBeenCalledWith("OMP left the goal unchanged");
+    });
+
+    test("says so when OMP leaves the status unchanged, and reports a failed request", async () => {
+      state.goalControl.mockResolvedValue({ goal: goal("active") });
+      action("active", "Pause goal").onPress();
+      await settle();
+      expect(state.toast.error).toHaveBeenCalledWith("OMP left the goal unchanged");
+      state.toast.error.mockClear();
+      state.goalControl.mockRejectedValue(new Error("boom"));
+      action("active", "Pause goal").onPress();
+      await settle();
+      expect(state.toast.error).toHaveBeenCalledTimes(1);
+      expect(state.refetch).toHaveBeenCalled();
+    });
+
+    test("one request at a time", async () => {
+      const { promise, resolve } = Promise.withResolvers<{ goal: unknown }>();
+      state.goalControl.mockReturnValue(promise);
+      const press = action("active", "Pause goal");
+      press.onPress();
+      press.onPress();
+      expect(state.goalControl).toHaveBeenCalledTimes(1);
+      resolve({ goal: goal("paused") });
+      await settle();
     });
   });
 

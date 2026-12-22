@@ -19,6 +19,7 @@ import {
   OmpSubagentStrips,
   registerOmpSubagents,
   resolveCancelOmpSubagent,
+  resolveControlOmpGoal,
   resolveControlOmpLoop,
   resolveGetOmpSessionCapabilities,
   resolveGetOmpSubagentControls,
@@ -70,7 +71,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (command.type === "get_state" && process.env.FAKE_BIG_STATE) {
     reply({ success: true, data: { planModeEnabled: true, systemPrompt: "secret prompt ".repeat(200000) } });
   } else if (command.type === "get_state") {
-    reply({ success: true, data: { planModeEnabled: true, extendedContextEnabled: false, advisorEnabled: true, advisors: [{ name: "review", status: "ready", model: "m" }], loop: { state: "running", prompt: "secret loop prompt", limit: { kind: "iterations", initial: 3, remaining: 2, extra: 1 }, condition: { command: "make test", until: true, token: "t" } }, systemPrompt: "secret prompt", dumpTools: [{ name: "bash" }] } });
+    reply({ success: true, data: { planModeEnabled: true, extendedContextEnabled: false, advisorEnabled: true, advisors: [{ name: "review", status: "ready", model: "m" }], loop: { state: "running", prompt: "secret loop prompt", limit: { kind: "iterations", initial: 3, remaining: 2, extra: 1 }, condition: { command: "make test", until: true, token: "t" } }, goal: { enabled: true, mode: "active", reason: "r", goal: { id: "goal-id-secret", objective: "ship it", status: "active", tokenBudget: 500, tokensUsed: 40, timeUsedSeconds: 3.5, createdAt: 1, updatedAt: 2, hidden: "secret goal field" } }, systemPrompt: "secret prompt", dumpTools: [{ name: "bash" }] } });
   } else if (command.type === "prompt") {
     write({ type: "prompt_seen", message: command.message, keys: Object.keys(command).sort() });
     reply({ success: true, data: { agentInvoked: false } });
@@ -265,9 +266,22 @@ describe("OMP RPC proxy", () => {
           limit: { kind: "iterations", initial: 3, remaining: 2 },
           condition: { command: "make test", until: true },
         },
+        goal: {
+          enabled: true,
+          mode: "active",
+          goal: {
+            status: "active",
+            objective: "ship it",
+            tokenBudget: 500,
+            tokensUsed: 40,
+            timeUsedSeconds: 3.5,
+          },
+        },
       });
       expect(omp.raw()).not.toContain("secret prompt");
       expect(omp.raw()).not.toContain("secret loop prompt");
+      expect(omp.raw()).not.toContain("secret goal field");
+      expect(omp.raw()).not.toContain("goal-id-secret");
 
       for (const command of [
         { type: "get_state", extra: true },
@@ -332,6 +346,8 @@ describe("OMP RPC proxy", () => {
       await control.request("agent-1", ompPlanCommand(false));
       await control.request("agent-1", { type: "prompt", message: "/loop off" });
       await control.request("agent-1", { type: "prompt", message: "/loop 1000" });
+      for (const action of ["pause", "resume", "drop"])
+        await control.request("agent-1", { type: "prompt", message: `/goal ${action}` } as never);
 
       for (const command of [
         { type: "prompt", message: "/plan" },
@@ -353,6 +369,25 @@ describe("OMP RPC proxy", () => {
         { type: "prompt", message: "/loop OFF" },
         { type: "prompt", message: "/loop off now" },
         { type: "prompt", message: "/loop 5", streamingBehavior: "steer" },
+        { type: "prompt", message: "/goal" },
+        { type: "prompt", message: "/goal show" },
+        { type: "prompt", message: "/goal ship the release" },
+        { type: "prompt", message: "/goal set ship the release" },
+        { type: "prompt", message: "/goal budget 100" },
+        { type: "prompt", message: "/goal budget off" },
+        { type: "prompt", message: "/goal pause now" },
+        { type: "prompt", message: "/goal pause\n" },
+        { type: "prompt", message: "/goal pause " },
+        { type: "prompt", message: "/goal  pause" },
+        { type: "prompt", message: "/goal PAUSE" },
+        { type: "prompt", message: "/goal pause\u200b" },
+        { type: "prompt", message: "x /goal drop" },
+        { type: "prompt", message: "/guided-goal" },
+        { type: "prompt", message: "/goal drop", streamingBehavior: "steer" },
+        { type: "prompt", message: "/goal resume", images: [] },
+        { type: "prompt", message: "/goal ".concat("x".repeat(20_000)) },
+        { type: "prompt", message: ["/goal drop"] },
+        JSON.parse('{"type":"prompt","message":"/goal drop","__proto__":{"a":1}}'),
         { type: "prompt", message: "/loop 5\n" },
         { type: "prompt", message: "/loop off " },
         { type: "prompt", message: "/loop \uff15" },
@@ -371,6 +406,9 @@ describe("OMP RPC proxy", () => {
         { type: "prompt_seen", message: "/plan off", keys: ["id", "message", "type"] },
         { type: "prompt_seen", message: "/loop off", keys: ["id", "message", "type"] },
         { type: "prompt_seen", message: "/loop 1000", keys: ["id", "message", "type"] },
+        { type: "prompt_seen", message: "/goal pause", keys: ["id", "message", "type"] },
+        { type: "prompt_seen", message: "/goal resume", keys: ["id", "message", "type"] },
+        { type: "prompt_seen", message: "/goal drop", keys: ["id", "message", "type"] },
       ]);
       omp.child.stdin.end();
     } finally {
@@ -830,6 +868,130 @@ describe("OMP subagent commands", () => {
       ).rejects.toThrow();
     }
     expect(request).not.toHaveBeenCalled();
+  });
+
+  describe("goal controls", () => {
+    const goal = (status: string) => ({
+      enabled: status === "active",
+      mode: "active",
+      goal: { status, objective: "ship it", tokensUsed: 1, timeUsedSeconds: 2 },
+    });
+
+    test("sends the exact command and reports the goal OMP then has", async () => {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(state({ loop: null, goal: goal("active") }))
+        .mockResolvedValueOnce({ agentInvoked: false })
+        .mockResolvedValueOnce(state({ loop: null, goal: goal("paused") }))
+        .mockResolvedValueOnce(state({ loop: null, goal: goal("paused") }))
+        .mockResolvedValueOnce({ agentInvoked: false })
+        .mockResolvedValueOnce(state({ loop: null, goal: null }));
+      const attached: OmpSubagentChannel = { controls: () => "attached", request };
+      await expect(
+        resolveControlOmpGoal({ agentId: "a", action: "pause" }, attached),
+      ).resolves.toMatchObject({ goal: { goal: { status: "paused" } } });
+      await expect(
+        resolveControlOmpGoal({ agentId: "a", action: "drop" }, attached),
+      ).resolves.toEqual({ goal: null });
+      expect(request.mock.calls.map(([, command]) => command)).toEqual([
+        { type: "get_state" },
+        { type: "prompt", message: "/goal pause" },
+        { type: "get_state" },
+        { type: "get_state" },
+        { type: "prompt", message: "/goal drop" },
+        { type: "get_state" },
+      ]);
+    });
+
+    test("session capabilities carry the goal when OMP reports one and omit it otherwise", async () => {
+      const read = (overrides: Record<string, unknown>) =>
+        resolveGetOmpSessionCapabilities(
+          { agentId: "a" },
+          { controls: () => "attached", request: vi.fn().mockResolvedValue(state(overrides)) },
+        );
+      await expect(read({ goal: goal("paused") })).resolves.toMatchObject({ goal: goal("paused") });
+      await expect(read({ goal: null })).resolves.toMatchObject({ goal: null });
+      expect(await read({})).not.toHaveProperty("goal");
+    });
+
+    test("serializes controls on one agent and caps the objective", async () => {
+      let current: unknown = goal("active");
+      const request = vi.fn(
+        async (_agentId: string, command: { type: string; message?: string }) => {
+          await Promise.resolve();
+          if (command.type === "prompt") {
+            current = goal("paused");
+            return { agentInvoked: false };
+          }
+          return state({
+            loop: null,
+            goal: {
+              ...(current as object),
+              goal: { ...(current as { goal: object }).goal, objective: "x".repeat(500) },
+            },
+          });
+        },
+      );
+      const attached: OmpSubagentChannel = {
+        controls: () => "attached",
+        request: request as never,
+      };
+      const results = await Promise.allSettled([
+        resolveControlOmpGoal({ agentId: "a", action: "pause" }, attached),
+        resolveControlOmpGoal({ agentId: "a", action: "pause" }, attached),
+      ]);
+      expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+      const first = results[0];
+      if (first?.status === "fulfilled") expect(first.value.goal?.goal.objective).toHaveLength(200);
+      const calls = request.mock.calls.map(([, command]) => command.type);
+      // Each control reads, sends, reads; the second never starts before the first finishes.
+      expect(calls).toEqual([
+        "get_state",
+        "prompt",
+        "get_state",
+        "get_state",
+        "prompt",
+        "get_state",
+      ]);
+    });
+
+    test("refuses an old OMP, a session without a goal, and invalid input before any command", async () => {
+      const old = vi.fn().mockResolvedValue(state({ goal: goal("active") }));
+      await expect(
+        resolveControlOmpGoal(
+          { agentId: "a", action: "pause" },
+          { controls: () => "attached", request: old },
+        ),
+      ).rejects.toThrow("OMP 19.8.7");
+      const noGoal = vi.fn().mockResolvedValue(state({ loop: null, goal: null }));
+      await expect(
+        resolveControlOmpGoal(
+          { agentId: "a", action: "drop" },
+          { controls: () => "attached", request: noGoal },
+        ),
+      ).rejects.toThrow("no goal");
+      expect(old).toHaveBeenCalledTimes(1);
+      expect(noGoal).toHaveBeenCalledTimes(1);
+      const request = vi.fn();
+      for (const input of [
+        { agentId: "a", action: "set" },
+        { agentId: "a", action: "budget", tokens: 5 },
+        { agentId: "a", action: "pause", objective: "x" },
+        { agentId: "", action: "pause" },
+        { action: "pause" },
+      ]) {
+        await expect(
+          resolveControlOmpGoal(input as never, { controls: () => "attached", request }),
+        ).rejects.toThrow();
+      }
+      await expect(
+        resolveControlOmpGoal(
+          { agentId: "a", action: "pause" },
+          { controls: () => "off", request },
+        ),
+      ).rejects.toThrow("not attached");
+      expect(request).not.toHaveBeenCalled();
+    });
   });
 
   test("reports the agent's controls status", () => {
