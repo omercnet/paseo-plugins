@@ -143,6 +143,11 @@ export function ompSupportsGoal(version: OmpVersion | null | undefined): boolean
   return ompAtLeast(version, 19, 8, 7);
 }
 
+/** OMP 19.8.7 added model-instructions/*.md discovery (upstream #23546). */
+export function ompSupportsModelInstructions(version: OmpVersion | null | undefined): boolean {
+  return ompAtLeast(version, 19, 8, 7);
+}
+
 export interface BinaryHealthSummary {
   label: string;
   tone: ProviderHealthTone;
