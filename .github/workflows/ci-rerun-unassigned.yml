@@ -1,7 +1,7 @@
 # GitHub gives up on a hosted macOS job it cannot place on a runner after about 15 minutes and
 # cancels it with "The job was not acquired by Runner of type hosted even after multiple
-# attempts". No workflow setting prevents that, and a re-run always gets a runner. This re-runs
-# the failed jobs of a CI run once when a job ended that way, so nobody has to do it by hand.
+# attempts". No workflow setting prevents that, and a re-run can also exhaust runners. This
+# re-runs the failed jobs once; CI sentinel can then allow confirmed unassigned macOS jobs.
 name: CI re-run unassigned jobs
 
 # This workflow checks out nothing and runs no code from the CI run. It only reads job metadata by run id.

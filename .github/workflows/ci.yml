@@ -321,14 +321,54 @@ jobs:
       - shared-browser
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
     steps:
       - name: Require successful affected-plugin jobs
         env:
           NEEDS_CONTEXT: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           failures="$(jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key): \(.value.result)"' <<<"$NEEDS_CONTEXT")"
-          if [[ -n "$failures" ]]; then
-            printf 'Required jobs did not succeed:\n%s\n' "$failures" >&2
+          if [[ -z "$failures" ]]; then
+            echo "All affected plugin jobs succeeded."
+            exit 0
+          fi
+          printf 'Required jobs did not succeed:\n%s\n' "$failures" >&2
+          # Let the automatic re-run happen before considering runner exhaustion.
+          if (( RUN_ATTEMPT < 2 )); then
             exit 1
           fi
-          echo "All affected plugin jobs succeeded."
+          jobs="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/jobs?filter=latest&per_page=100" --paginate --slurp \
+            --jq '[.[].jobs[] | select(.name != "CI sentinel" and .conclusion != "success" and .conclusion != "skipped")]')"
+          if [[ "$(jq 'length > 0' <<<"$jobs")" != true ]]; then
+            echo "No jobs explain the non-success needs results." >&2
+            exit 1
+          fi
+          blocked=0
+          unassigned=""
+          while IFS= read -r job; do
+            name="$(jq -r '.name' <<<"$job")"
+            if ! jq -e 'any(.labels[]; startswith("macos-")) and .conclusion == "cancelled" and (.runner_name // "") == "" and .steps == []' <<<"$job" >/dev/null; then
+              printf 'Blocking job: %s (%s)\n' "$name" "$(jq -r '.conclusion // .status' <<<"$job")" >&2
+              blocked=1
+              continue
+            fi
+            check_url="$(jq -r '.check_run_url' <<<"$job")"
+            annotations="$(gh api "${check_url}/annotations?per_page=100" --paginate --slurp)"
+            if [[ "$(jq 'any(.[][]; .annotation_level == "failure" and .message == "The job was not acquired by Runner of type hosted even after multiple attempts")' <<<"$annotations")" != true ]]; then
+              printf 'Blocking job: %s (no runner-exhaustion annotation)\n' "$name" >&2
+              blocked=1
+              continue
+            fi
+            unassigned+="${name}"$'\n'
+          done <<<"$(jq -c '.[]' <<<"$jobs")"
+          if (( blocked )); then
+            exit 1
+          fi
+          printf 'Jobs that never got a macOS runner:\n%s' "$unassigned"
+          echo "::warning::macOS was not tested for the jobs listed above on this commit; passing after the re-run also exhausted runners."
