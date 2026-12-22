@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import type { z } from "zod";
 import type { PrRadarSettings } from "../shared/settings";
 import type { LocalDirEntry, listLocalDirs, prepareWorkspaceCwd } from "../shared/viewer-scope";
+import { type PaseoCheckoutHost, preparePaseoWorkspaceCwd } from "./paseo-checkout";
 
 const execFileAsync = promisify(execFile);
 export const COMMAND_TIMEOUT_MS = 30_000;
@@ -16,7 +17,8 @@ const MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 export type WorkspaceOpsSettings = Pick<
   PrRadarSettings,
   "sourceCodeDir" | "routingScriptPath" | "githubHost"
->;
+> &
+  Partial<Pick<PrRadarSettings, "checkoutBackend">>;
 export type ReadWorkspaceSettings = () => Promise<WorkspaceOpsSettings>;
 
 // Environment handed to child processes. Everything else in the daemon's environment (API keys,
@@ -996,60 +998,23 @@ async function populateNewWorktree(baseRoot: string, worktreePath: string): Prom
   }
 }
 
-/**
- * Launches whose workspace is being prepared right now, one entry per repository and item. Two
- * launches for the same item would race into the same clone, branch and worktree (a double click,
- * or two devices), so a second identical request gets the running launch's promise and both see one
- * result. A second request that differs (another directory or mode) is refused instead, since the
- * running launch's result would not answer it.
- */
-const launchesInFlight = new Map<
-  string,
-  { signature: string; result: Promise<z.output<typeof prepareWorkspaceCwd.output>> }
->();
-
-export function prepareWorkspaceCwdHandler(
-  input: z.output<typeof prepareWorkspaceCwd.input>,
-  readSettings: ReadWorkspaceSettings,
-): Promise<z.output<typeof prepareWorkspaceCwd.output>> {
-  const launchKey = `${input.repository.toLowerCase()}#${input.itemKind}-${input.prNumber}`;
-  const signature = JSON.stringify(input);
-  const running = launchesInFlight.get(launchKey);
-  if (running) {
-    if (running.signature === signature) return running.result;
-    return Promise.reject(
-      new Error(
-        `A launch for ${input.itemKind} #${input.prNumber} of ${input.repository} is already preparing its workspace with different settings; wait for it to finish, then try again.`,
-      ),
-    );
-  }
-  const result = prepareLockedWorkspaceCwd(input, readSettings).finally(() => {
-    launchesInFlight.delete(launchKey);
-  });
-  launchesInFlight.set(launchKey, { signature, result });
-  return result;
+export interface ResolvedLaunchBase {
+  baseRoot: string;
+  cloned: boolean;
+  matchingRemote: string;
 }
 
-async function prepareLockedWorkspaceCwd(
-  input: z.output<typeof prepareWorkspaceCwd.input>,
-  readSettings: ReadWorkspaceSettings,
-): Promise<z.output<typeof prepareWorkspaceCwd.output>> {
-  if (!isValidRepositorySlug(input.repository)) {
-    throw new Error(`Invalid repository name: ${input.repository}`);
-  }
-  if (input.targetDir && !isAbsoluteOrHomePath(input.targetDir)) {
-    throw new Error(`Target directory must be an absolute or ~/ path: ${input.targetDir}`);
-  }
-
-  const settings = await readSettings();
-  // Clone, remote matching and fetch are github.com only; a launch would check out the same-named
-  // github.com repository while the prompt cites the Enterprise pull request.
-  const host = settings.githubHost.toLowerCase();
-  if (host && host !== "github.com") {
-    throw new Error(
-      `Cannot launch from ${host}: PR Radar clones and fetches pull requests from github.com only. Clear the GitHub host setting to launch, or open the pull request on ${host} yourself.`,
-    );
-  }
+/**
+ * Resolves the base checkout for a launch (slug already validated, path confinement, remote
+ * matching and the optional clone). Shared by the legacy path and the opt-in Paseo backend.
+ */
+export async function resolveLaunchBase(
+  input: Pick<
+    z.output<typeof prepareWorkspaceCwd.input>,
+    "repository" | "targetDir" | "allowClone"
+  >,
+  settings: Pick<WorkspaceOpsSettings, "sourceCodeDir">,
+): Promise<ResolvedLaunchBase> {
   const sourceDir = await resolveSourceDir(settings.sourceCodeDir);
   let baseRoot = input.targetDir ? expandUserPath(input.targetDir) : "";
   if (input.targetDir) {
@@ -1103,6 +1068,79 @@ async function prepareLockedWorkspaceCwd(
     }
     matchingRemote = matched;
   }
+
+  return { baseRoot, cloned, matchingRemote };
+}
+
+/**
+ * Launches whose workspace is being prepared right now, one entry per repository and item. Two
+ * launches for the same item would race into the same clone, branch and worktree (a double click,
+ * or two devices), so a second identical request gets the running launch's promise and both see one
+ * result. A second request that differs (another directory or mode) is refused instead, since the
+ * running launch's result would not answer it.
+ */
+const launchesInFlight = new Map<
+  string,
+  { signature: string; result: Promise<z.output<typeof prepareWorkspaceCwd.output>> }
+>();
+
+export function prepareWorkspaceCwdHandler(
+  input: z.output<typeof prepareWorkspaceCwd.input>,
+  readSettings: ReadWorkspaceSettings,
+  paseo?: PaseoCheckoutHost,
+): Promise<z.output<typeof prepareWorkspaceCwd.output>> {
+  const launchKey = `${input.repository.toLowerCase()}#${input.itemKind}-${input.prNumber}`;
+  const signature = JSON.stringify(input);
+  const running = launchesInFlight.get(launchKey);
+  if (running) {
+    if (running.signature === signature) return running.result;
+    return Promise.reject(
+      new Error(
+        `A launch for ${input.itemKind} #${input.prNumber} of ${input.repository} is already preparing its workspace with different settings; wait for it to finish, then try again.`,
+      ),
+    );
+  }
+  const result = prepareLockedWorkspaceCwd(input, readSettings, paseo).finally(() => {
+    launchesInFlight.delete(launchKey);
+  });
+  launchesInFlight.set(launchKey, { signature, result });
+  return result;
+}
+
+async function prepareLockedWorkspaceCwd(
+  input: z.output<typeof prepareWorkspaceCwd.input>,
+  readSettings: ReadWorkspaceSettings,
+  paseo?: PaseoCheckoutHost,
+): Promise<z.output<typeof prepareWorkspaceCwd.output>> {
+  if (!isValidRepositorySlug(input.repository)) {
+    throw new Error(`Invalid repository name: ${input.repository}`);
+  }
+  if (input.targetDir && !isAbsoluteOrHomePath(input.targetDir)) {
+    throw new Error(`Target directory must be an absolute or ~/ path: ${input.targetDir}`);
+  }
+
+  const settings = await readSettings();
+  // Clone, remote matching and fetch are github.com only; a launch would check out the same-named
+  // github.com repository while the prompt cites the Enterprise pull request.
+  const host = settings.githubHost.toLowerCase();
+  if (host && host !== "github.com") {
+    throw new Error(
+      `Cannot launch from ${host}: PR Radar clones and fetches pull requests from github.com only. Clear the GitHub host setting to launch, or open the pull request on ${host} yourself.`,
+    );
+  }
+  // Opt-in Paseo checkout (`checkoutBackend: "paseo"`) for CWD-WORKTREE launches. CWD-BASE keeps
+  // the current behavior until its own change.
+  if (settings.checkoutBackend === "paseo" && input.cwdMode === "CWD-WORKTREE") {
+    if (!paseo) {
+      throw new Error(
+        "The Paseo checkout backend needs the Paseo host API; it is not available here.",
+      );
+    }
+    return preparePaseoWorkspaceCwd(input, settings, paseo);
+  }
+
+  const { baseRoot, cloned, matchingRemote } = await resolveLaunchBase(input, settings);
+  const sourceDir = await resolveSourceDir(settings.sourceCodeDir);
 
   const localBranchName =
     input.itemKind === "issue"

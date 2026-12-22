@@ -40,7 +40,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(viewerScope, resolveViewerScope);
   server.handle(acknowledgeViewerScope, acknowledgeViewerUpdates);
   server.handle(listLocalDirs, (input) => listLocalDirsHandler(input, readSettings));
-  server.handle(prepareWorkspaceCwd, (input) => prepareWorkspaceCwdHandler(input, readSettings));
+  server.handle(prepareWorkspaceCwd, (input, { paseo }) =>
+    prepareWorkspaceCwdHandler(input, readSettings, paseo),
+  );
   server.handle(runRoutingScript, (input) => runRoutingScriptHandler(input, readSettings));
 
   // The client's tap handler opens the PR's agent; the screen target is the fallback.

@@ -25,6 +25,7 @@ import {
 } from "../shared/routed-labels";
 import {
   type AutoLaunchMode,
+  type CheckoutBackend,
   type CwdMode,
   DEFAULT_PR_RADAR_SETTINGS,
   type PrRadarSettings,
@@ -58,6 +59,11 @@ type ReadySettings = Extract<SettingsState<typeof prRadarSettings.schema>, { sta
 const CWD_MODE_OPTIONS: readonly { label: string; value: CwdMode }[] = [
   { label: "Worktree (CWD-WORKTREE)", value: "CWD-WORKTREE" },
   { label: "Base checkout (CWD-BASE)", value: "CWD-BASE" },
+];
+
+const CHECKOUT_BACKEND_OPTIONS: readonly { label: string; value: CheckoutBackend }[] = [
+  { label: "Legacy (PR Radar worktrees)", value: "legacy" },
+  { label: "Paseo (opt-in)", value: "paseo" },
 ];
 
 const AUTO_LAUNCH_OPTIONS: readonly { label: string; value: AutoLaunchMode }[] = [
@@ -323,6 +329,13 @@ function ReadyPrRadarSettings({
             value={settings.values.defaultCwdMode}
             options={CWD_MODE_OPTIONS}
             onValueChange={(value) => void savePatch({ defaultCwdMode: value })}
+          />
+          <SettingsSelect
+            label="Checkout backend"
+            hint="Legacy (default) creates PR Radar's own worktrees. Paseo (opt-in) lets Paseo create CWD-WORKTREE workspaces; CWD-BASE is unchanged."
+            value={settings.values.checkoutBackend}
+            options={CHECKOUT_BACKEND_OPTIONS}
+            onValueChange={(value) => void savePatch({ checkoutBackend: value })}
           />
           <SettingsSelect
             label="Auto-launch behavior"
