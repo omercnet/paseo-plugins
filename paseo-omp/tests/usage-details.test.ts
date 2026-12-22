@@ -125,7 +125,7 @@ describe("Neuralwatt usage in the quota reader", () => {
       "INSERT INTO usage_history VALUES (1, ?, 'api_key|fp', ?, 'Daily free', NULL, 0.25, 'ok', NULL, 1000)",
     ).run(provider, daily.id);
     db.prepare("INSERT INTO cache VALUES (?, ?, NULL)").run(
-      `usage_cache:report:1:${provider}:default:api_key|fp`,
+      `usage_cache:report:${provider}:default:api_key|fp`,
       JSON.stringify({
         value: { provider, fetchedAt, limits: [daily], notes: [METER, "token=abc"] },
       }),
@@ -141,6 +141,20 @@ describe("Neuralwatt usage in the quota reader", () => {
       notes: [STRIP],
       reportNotes: [METER],
     });
+  });
+
+  test("ignores a report cached under another key segment", async () => {
+    for (const key of [
+      "usage_cache:report:1:neuralwatt:default:api_key|fp",
+      "usage_cache:guarded-report:neuralwatt:default:api_key|fp",
+      "usage_cache:report:neuralwatt::api_key|fp",
+    ]) {
+      const path = await database("neuralwatt", 1000);
+      const db = new DatabaseSync(path);
+      db.prepare("UPDATE cache SET key = ?").run(key);
+      db.close();
+      expect(listOmpQuotasFrom(path, 2000)[0]).not.toHaveProperty("amount");
+    }
   });
 
   test("leaves other providers and a newer unrelated snapshot exactly as recorded", async () => {

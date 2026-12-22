@@ -37,6 +37,7 @@ import {
   loginIdToCancelOnClose,
   resetsLabel,
   signInProviders,
+  usageValueLabel,
   usedPercent,
 } from "./omp-accounts-state";
 import type { OmpConfigStyles } from "./omp-config-styles";
@@ -127,6 +128,7 @@ function UsageBar({
   const color = severityColor(theme, limit.usedFraction);
   const percent = usedPercent(limit.usedFraction ?? 0);
   const amountLabel = showDetails ? usageAmountLabel(limit.amount) : null;
+  const value = usageValueLabel(limit.usedFraction, amountLabel);
   const resets = quotaResetLabel(limit.resetsAt);
   return (
     <View style={{ gap: 3 }}>
@@ -134,7 +136,7 @@ function UsageBar({
         <Text numberOfLines={1} style={[styles.rowLabel, { flexShrink: 1 }]}>
           {limit.label}
         </Text>
-        <Text style={[styles.rowValue, { color }]}>{amountLabel ?? `${percent}%`}</Text>
+        <Text style={[styles.rowValue, { color }]}>{value}</Text>
       </View>
       {limit.usedFraction === null ? null : (
         <View

@@ -5,6 +5,7 @@ import {
   balanceLine,
   loginIdToCancelOnClose,
   signInProviders,
+  usageValueLabel,
   usedPercent,
 } from "../client/omp-accounts-state";
 import type { OmpAccount, OmpAccountsView, OmpLogin } from "../shared/omp-accounts";
@@ -140,6 +141,9 @@ describe("labels", () => {
   test("a limit past its cap still draws as a full bar", () => {
     expect(usedPercent(0.256)).toBe(26);
     expect(usedPercent(1.4)).toBe(100);
+    expect(usageValueLabel(null, null)).toBe("Unknown");
+    expect(usageValueLabel(null, "$2.00 debt")).toBe("$2.00 debt");
+    expect(usageValueLabel(0.256, null)).toBe("26%");
   });
 
   test("the balance line names every login that gets agents, or says none does", () => {

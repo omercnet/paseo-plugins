@@ -138,6 +138,19 @@ function accountTags(
   return { plan: best?.plan ?? null, organization: best?.organization ?? null };
 }
 
+/**
+ * OMP's reportKey for Neuralwatt (no cacheVersion, no refresh guard) is
+ * `usage_cache:report:neuralwatt:<baseUrl or "default">:<account_key>`. usage_history does not record
+ * the base URL, so it is matched as any non-empty segment; every other segment must be exact.
+ */
+function isNeuralwattReportKey(key: string, accountKey: string): boolean {
+  const prefix = "usage_cache:report:neuralwatt:";
+  const suffix = `:${accountKey}`;
+  return (
+    key.startsWith(prefix) && key.endsWith(suffix) && key.length > prefix.length + suffix.length
+  );
+}
+
 // Only live windows are returned: a series whose newest row already reset (or never resets and was
 // abandoned) would otherwise pin the pill at its last exhausted value and bloat the popover.
 export function listOmpQuotasFrom(path: string, now = Date.now()): OmpQuota[] {
@@ -183,7 +196,7 @@ export function listOmpQuotasFrom(path: string, now = Date.now()): OmpQuota[] {
             ? reports.find(
                 (report) =>
                   report.provider === quota.provider &&
-                  report.key.endsWith(`:${quota.accountKey}`) &&
+                  isNeuralwattReportKey(report.key, quota.accountKey) &&
                   report.fetchedAt === quota.recordedAt,
               )
             : undefined;
