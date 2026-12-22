@@ -100,18 +100,22 @@ describe("readOmpPromptFiles", () => {
     expect((await read(undefined)).modelInstructions).toEqual([]);
   });
 
-  test("skips a model instruction file that cannot be read, keeping the rest", async () => {
-    await writeFile(join(agentDir, "SYSTEM.md"), "");
-    await instruction(agentDir, "locked.md", "---\nmodels: a\n---\nbody");
-    await instruction(agentDir, "ok.md", "---\nmodels: b\n---\nbody");
-    await chmod(join(agentDir, "model-instructions", "locked.md"), 0o000);
-    await expect(readInstructions(undefined)).resolves.toEqual({
-      systemFile: true,
-      modelInstructions: [
-        { name: "ok.md", scope: "user", models: ["b"], exclude: [], at: "append" },
-      ],
-    });
-  });
+  // chmod 000 does not block reads on Windows, or for root.
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "skips a model instruction file that cannot be read, keeping the rest",
+    async () => {
+      await writeFile(join(agentDir, "SYSTEM.md"), "");
+      await instruction(agentDir, "locked.md", "---\nmodels: a\n---\nbody");
+      await instruction(agentDir, "ok.md", "---\nmodels: b\n---\nbody");
+      await chmod(join(agentDir, "model-instructions", "locked.md"), 0o000);
+      await expect(readInstructions(undefined)).resolves.toEqual({
+        systemFile: true,
+        modelInstructions: [
+          { name: "ok.md", scope: "user", models: ["b"], exclude: [], at: "append" },
+        ],
+      });
+    },
+  );
 });
 
 describe("promptFileNotices", () => {
