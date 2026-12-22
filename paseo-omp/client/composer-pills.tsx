@@ -1,15 +1,24 @@
 import {
   type PluginClientContext,
   type PluginComposerPillItemProps,
+  type PluginComposerPillPopoverProps,
   useAgent,
   useRpc,
   useSettings,
 } from "@getpaseo/plugin/client";
-import { ComposerPill, useToast } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
-import { useMemo, useRef } from "react";
+import {
+  ComposerPill,
+  SettingsAction,
+  SettingsCard,
+  SettingsInput,
+  useToast,
+} from "@getpaseo/plugin/client/ui";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMemo, useRef, useState } from "react";
+import { Text, View } from "react-native";
 import { type ComposerPillKey, composerPillSettings } from "../shared/composer-pill-settings";
 import { listHubProcesses } from "../shared/hub";
+import { controlOmpLoop, isOmpLoopMessage, OMP_LOOP_MAX_ITERATIONS } from "../shared/loop";
 import type { OmpVersion } from "../shared/provider-diagnostics";
 import {
   getOmpSessionCapabilities,
@@ -24,7 +33,12 @@ import { summarizeHubProcesses } from "./hub-status";
 import { McpPopover } from "./mcp-popover";
 import { MemoryPopover } from "./memory-popover";
 import { useOmpBinaryVersion, useOmpProvider } from "./omp-store-state";
-import { ompSupportsLocalHandoff, ompSupportsSessionState } from "./provider-diagnostics-state";
+import { PopoverFrame } from "./popover-frame";
+import {
+  ompSupportsLocalHandoff,
+  ompSupportsLoop,
+  ompSupportsSessionState,
+} from "./provider-diagnostics-state";
 import { quotaProviderIcon } from "./provider-icon";
 import { QuotaPopover, useAgentQuotas } from "./quota-popover";
 import { quotaSeverityForProvider, quotaSummaryForProvider } from "./quota-state";
@@ -114,7 +128,7 @@ function useSessionCapabilities(agentId: string, enabled: boolean) {
     enabled: attached,
     refetchInterval: CONTROLS_POLL_MS,
   });
-  return { data: attached ? query.data : undefined, refetch: query.refetch };
+  return { data: attached && !query.isError ? query.data : undefined, refetch: query.refetch };
 }
 
 function sessionCapabilityLabels(capabilities: OmpSessionCapabilities): string[] {
@@ -126,20 +140,134 @@ function sessionCapabilityLabels(capabilities: OmpSessionCapabilities): string[]
   return labels;
 }
 
-/** Read-only: which session capabilities are on. Fast has Paseo's own toggle, so it is not repeated. */
-function SessionPill({ agentId }: PluginComposerPillItemProps) {
+/** Read-only status, with loop controls only where OMP and this agent support them. */
+function SessionPill({ agentId, openPopover }: PluginComposerPillItemProps) {
   const enabled = usePillEnabled("session");
   const capabilities = useSessionCapabilities(agentId, enabled).data;
+  const loopAttached = useAttachedOmp(agentId, enabled, ompSupportsLoop);
   if (!enabled || !capabilities) return null;
   const labels = sessionCapabilityLabels(capabilities);
+  const hasLoop = loopAttached && capabilities.loop !== undefined;
+  if (hasLoop) labels.push(`Loop: ${capabilities.loop?.state ?? "off"}`);
   if (labels.length === 0) return null;
   return (
     <ComposerPill
       icon="Layers"
       label={labels.join(", ")}
-      title="OMP session capabilities that are on. Change them in OMP."
-      onPress={() => {}}
+      title={
+        hasLoop
+          ? "OMP session status and loop controls"
+          : "OMP session capabilities that are on. Change them in OMP."
+      }
+      onPress={() => {
+        if (hasLoop) openPopover(LoopPopover);
+      }}
     />
+  );
+}
+
+export function LoopPopover({ agentId, theme, layout }: PluginComposerPillPopoverProps) {
+  const enabled = usePillEnabled("session");
+  const attached = useAttachedOmp(agentId, enabled, ompSupportsLoop);
+  const capabilities = useSessionCapabilities(agentId, attached);
+  const control = useRpc(controlOmpLoop);
+  const toast = useToast();
+  const [iterations, setIterations] = useState("10");
+  const pending = useRef(false);
+  const change = useMutation({
+    mutationFn: control,
+    onSuccess: (result, input) => {
+      const confirmed = input.action === "stop" ? result.loop === null : result.loop !== null;
+      if (confirmed)
+        toast.show(input.action === "stop" ? "Loop stopped" : "Loop armed for the next prompt", {
+          variant: "success",
+        });
+      else toast.error("OMP left loop mode unchanged");
+    },
+    onError: (cause) => toast.error(subagentRequestError(cause)),
+    onSettled: async () => {
+      await capabilities.refetch();
+    },
+  });
+  const loop = attached ? capabilities.data?.loop : undefined;
+  const run = async (action: "start" | "stop") => {
+    if (pending.current || loop === undefined) return;
+    if (
+      action === "start" &&
+      (loop !== null || !isOmpLoopMessage(`/loop ${iterations}`, OMP_LOOP_MAX_ITERATIONS))
+    )
+      return;
+    pending.current = true;
+    try {
+      await change.mutateAsync(
+        action === "stop"
+          ? { agentId, action }
+          : { agentId, action, iterations: Number(iterations) },
+      );
+    } catch {
+      // The mutation's onError owns the user-visible error.
+    } finally {
+      pending.current = false;
+    }
+  };
+  const muted = { color: theme.colors.foregroundMuted };
+  const limit = loop?.limit;
+  let budget = "No limit";
+  if (limit?.kind === "iterations")
+    budget = `${limit.remaining} of ${limit.initial} iterations remaining`;
+  if (limit?.kind === "duration")
+    budget = `${limit.durationMs / 1000}s limit; deadline ${new Date(limit.deadlineMs).toLocaleString()}`;
+  return (
+    <PopoverFrame compact={layout.compact}>
+      <View style={{ gap: 12 }}>
+        <Text style={{ color: theme.colors.foreground }}>
+          Loop: {loop?.state ?? (loop === null ? "off" : "unavailable")}
+        </Text>
+        {loop && <Text style={muted}>{budget}</Text>}
+        {loop?.condition && (
+          <Text selectable style={muted}>
+            {loop.condition.until ? "Until" : "While"}: {loop.condition.command}
+          </Text>
+        )}
+        {loop === null && (
+          <SettingsCard>
+            <SettingsInput
+              label="Iteration limit"
+              hint={`1-${OMP_LOOP_MAX_ITERATIONS}. Applies to the next prompt`}
+              initialValue={iterations}
+              onChangeText={setIterations}
+            />
+            <SettingsAction
+              label="Arm bounded loop"
+              actionLabel={change.isPending ? "Starting..." : "Start"}
+              disabled={
+                change.isPending ||
+                !isOmpLoopMessage(`/loop ${iterations}`, OMP_LOOP_MAX_ITERATIONS)
+              }
+              onPress={() => {
+                void run("start");
+              }}
+            />
+          </SettingsCard>
+        )}
+        {loop && (
+          <SettingsCard>
+            <SettingsAction
+              label="End loop mode"
+              actionLabel={change.isPending ? "Stopping..." : "Stop"}
+              disabled={change.isPending}
+              onPress={() => {
+                void run("stop");
+              }}
+            />
+          </SettingsCard>
+        )}
+        <Text style={muted}>
+          Limits can only be set while off. Stop prevents repeats; it does not abort the current
+          turn. Reset mode is unsupported.
+        </Text>
+      </View>
+    </PopoverFrame>
   );
 }
 

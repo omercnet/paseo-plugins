@@ -63,6 +63,12 @@ Some things are not migrated:
 - Schedules that name an `omp-plugin` provider fail until you edit their provider by hand.
 - The old provider's launch options `command`, `env`, `inheritEnv` and `outputRedaction` have no equivalent on `omp`. Set `command` or `env` on the provider entry in the Paseo config instead; nothing is redacted.
 
+## Loop status and controls
+
+On OMP 19.8.7 or newer, the Session pill shows loop status from OMP and opens its controls when Subagent controls are attached to the agent. Start arms a loop for the next prompt with an iteration limit from 1 to 1000. Stop sends `/loop off`; it prevents repeats without aborting the current turn.
+
+The view also shows limits and conditions set in OMP. Active limits cannot be edited: OMP treats `/loop N` on an enabled loop as a stop, so Start is hidden until the loop is off. Duration limits, shell conditions, inline prompts, reset mode, and pause/resume controls are not offered.
+
 ## Named OMP profiles
 
 Each valid profile directory under `~/.omp/profiles/` (or `PI_CONFIG_DIR`) gets a provider `omp-<profile>`, labelled **OMP · <profile>**. It extends `omp` with `OMP_PROFILE` and `PI_CODING_AGENT_DIR` set for that profile. Select it when creating a profile-backed agent. The plugin adds a provider for a new profile, and removes the one it added for a deleted profile, the next time an app loads its OMP views. Paseo provider ids allow only lowercase letters, digits and `-`, so `.` and `_` in a profile name become `-`: `team.prod` gets `omp-team-prod`, labelled **OMP · team.prod**. `omp-plugin` and `omp-plugin-*` are the old provider's ids, so a profile named `plugin` or `plugin-<name>` gets `omp-profile-plugin` or `omp-profile-plugin-<name>` instead. When two profiles map to the same id, a profile already named like the id keeps it (`team-prod` over `team.prod`) and the others get no provider.

@@ -1,5 +1,6 @@
 import { defineRpc, defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
+import { OmpLoopStateSchema } from "./loop";
 
 export const OMP_SUBAGENT_STEER_MAX_LENGTH = 16_384;
 export const OMP_SUBAGENT_DESCRIPTION_MAX_LENGTH = 512;
@@ -54,6 +55,8 @@ export const getOmpSessionCapabilities = defineRpc({
     advisorsEnabled: z.boolean(),
     /** Advisors with a live model; an enabled setting alone does not review anything. */
     advisors: z.number().int().min(0),
+    /** Absent on older OMP; null when loop mode is off. */
+    loop: OmpLoopStateSchema.nullable().optional(),
   }),
 });
 export type OmpSessionCapabilities = z.infer<typeof getOmpSessionCapabilities.output>;
