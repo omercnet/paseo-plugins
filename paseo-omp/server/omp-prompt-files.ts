@@ -62,7 +62,8 @@ async function readModelInstructions(
     const path = join(folder, name);
     const file = await stat(path).catch(() => null);
     if (!file?.isFile() || file.size > MODEL_INSTRUCTION_BYTES) continue;
-    const content = await readFile(path, "utf8");
+    const content = await readFile(path, "utf8").catch(() => null);
+    if (content === null) continue;
     const header = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(content);
     if (!header || !content.slice(header[0].length).trim()) continue;
     let fields: unknown;
