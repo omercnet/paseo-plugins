@@ -22,6 +22,9 @@ const state = vi.hoisted(() => ({
   save: vi.fn(),
   setPlan: vi.fn(),
   refetch: vi.fn(),
+  control: vi.fn(),
+  open: vi.fn(),
+  limit: undefined as string | undefined,
   toast: { show: vi.fn(), error: vi.fn() },
 }));
 
@@ -29,7 +32,13 @@ vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useMemo: (factory: () => unknown) => factory(),
   useRef: (current: unknown) => ({ current }),
-  useState: (initial: unknown) => [initial, vi.fn()],
+  // The loop view's iteration limit is the only state; keep it across renders of one test.
+  useState: (initial: string) => [
+    state.limit ?? initial,
+    (value: string) => {
+      state.limit = value;
+    },
+  ],
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
   useAgent: (_agentId: string, select: (agent: object) => unknown) =>
@@ -41,7 +50,9 @@ vi.mock("@getpaseo/plugin/client", () => ({
       ? state.save
       : contract.name === "paseo-omp.set-plan-mode"
         ? state.setPlan
-        : vi.fn(),
+        : contract.name === "paseo-omp.control-loop"
+          ? state.control
+          : vi.fn(),
   useSettings: () => ({
     status: "ready",
     values: {
@@ -63,7 +74,27 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   useToast: () => state.toast,
 }));
 vi.mock("@tanstack/react-query", () => ({
-  useMutation: () => ({ isPending: false, mutateAsync: vi.fn() }),
+  // Runs the callbacks the way react-query does around one mutation.
+  useMutation: (options: {
+    mutationFn(input: unknown): Promise<unknown>;
+    onSuccess(result: unknown, input: unknown): void;
+    onError(cause: unknown): void;
+    onSettled(): Promise<void>;
+  }) => ({
+    isPending: false,
+    mutateAsync: async (input: unknown) => {
+      try {
+        const result = await options.mutationFn(input);
+        options.onSuccess(result, input);
+        return result;
+      } catch (cause) {
+        options.onError(cause);
+        throw cause;
+      } finally {
+        await options.onSettled();
+      }
+    },
+  }),
   // Mirrors the shared cache: rows recorded by an OMP agent are visible to every caller.
   useQuery: (options: { queryKey: unknown[]; enabled?: boolean }) =>
     options.queryKey[1] === "provider-health"
@@ -131,7 +162,7 @@ function pill(id: string, provider: string | null) {
     agentId: "agent",
     workspaceId: "workspace",
     theme: { colors: {} },
-    openPopover: vi.fn(),
+    openPopover: state.open,
   } as unknown as PluginComposerPillItemProps);
 }
 
@@ -254,6 +285,181 @@ describe("session capability pills", () => {
       expect(labels(view())).not.toContain("Arm bounded loop");
       expect(labels(view())).toContain("End loop mode");
     }
+  });
+
+  describe("loop view", () => {
+    type Node = { type?: unknown; props?: { label?: string; children?: unknown } };
+    const walk = (node: unknown): Node[] => {
+      if (Array.isArray(node)) return node.flatMap(walk);
+      if (!node || typeof node !== "object") return [];
+      const element = node as Node;
+      return [element, ...walk(element.props?.children)];
+    };
+    const view = () =>
+      LoopPopover({
+        agentId: "agent",
+        theme: { colors: {} },
+        layout: { compact: false },
+      } as never);
+    const strings = (node: unknown): string[] => {
+      if (typeof node === "string") return [node];
+      if (Array.isArray(node)) return node.flatMap(strings);
+      if (!node || typeof node !== "object") return [];
+      return strings((node as Node).props?.children);
+    };
+    const text = () => strings(view()).join(" ");
+    const field = (type: string, label: string) => {
+      const found = walk(view()).find((node) => node.type === type && node.props?.label === label);
+      if (!found) throw new Error(`Missing ${type} ${label}`);
+      return found.props as {
+        onPress(): void;
+        onChangeText(value: string): void;
+        disabled?: boolean;
+      };
+    };
+    const start = () => field("SettingsAction", "Arm bounded loop");
+    const stop = () => field("SettingsAction", "End loop mode");
+    const base = { planMode: false, extendedContext: true, advisorsEnabled: true, advisors: 2 };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    beforeEach(() => {
+      state.version = { major: 19, minor: 8, patch: 7, prerelease: null };
+      state.limit = undefined;
+      state.control.mockReset();
+      state.open.mockReset();
+      state.capabilities = { ...base, loop: null };
+    });
+
+    test("the status pill opens the loop view", () => {
+      (props("session") as unknown as { onPress(): void }).onPress();
+      expect(state.open).toHaveBeenCalledWith(LoopPopover);
+    });
+
+    test("the status pill does not open it when the version has no loop controls", () => {
+      state.version = { major: 19, minor: 8, patch: 3, prerelease: null };
+      (props("session") as unknown as { onPress(): void }).onPress();
+      expect(state.open).not.toHaveBeenCalled();
+    });
+
+    test("Start sends the bounded start with the default limit and confirms it", async () => {
+      state.control.mockResolvedValue({ loop: { state: "waiting" } });
+      start().onPress();
+      await settle();
+      expect(state.control).toHaveBeenCalledWith({
+        agentId: "agent",
+        action: "start",
+        iterations: 10,
+      });
+      expect(state.toast.show).toHaveBeenCalledWith("Loop armed for the next prompt", {
+        variant: "success",
+      });
+      expect(state.refetch).toHaveBeenCalled();
+    });
+
+    test("Start sends the limit the user typed", async () => {
+      state.control.mockResolvedValue({ loop: { state: "waiting" } });
+      field("SettingsInput", "Iteration limit").onChangeText("3");
+      expect(start().disabled).toBe(false);
+      start().onPress();
+      await settle();
+      expect(state.control).toHaveBeenCalledWith({
+        agentId: "agent",
+        action: "start",
+        iterations: 3,
+      });
+    });
+
+    test.each(["0", "", "abc", "1001", "2.5"])(
+      "Start is refused for the limit %j",
+      async (value) => {
+        field("SettingsInput", "Iteration limit").onChangeText(value);
+        expect(start().disabled).toBe(true);
+        start().onPress();
+        await settle();
+        expect(state.control).not.toHaveBeenCalled();
+      },
+    );
+
+    test("Start says so when OMP leaves the loop off", async () => {
+      state.control.mockResolvedValue({ loop: null });
+      start().onPress();
+      await settle();
+      expect(state.toast.error).toHaveBeenCalledWith("OMP left loop mode unchanged");
+      expect(state.toast.show).not.toHaveBeenCalled();
+    });
+
+    test("Stop sends stop and confirms it", async () => {
+      state.capabilities = { ...base, loop: { state: "running" } };
+      state.control.mockResolvedValue({ loop: null });
+      stop().onPress();
+      await settle();
+      expect(state.control).toHaveBeenCalledWith({ agentId: "agent", action: "stop" });
+      expect(state.toast.show).toHaveBeenCalledWith("Loop stopped", { variant: "success" });
+      expect(state.refetch).toHaveBeenCalled();
+    });
+
+    test("Stop says so when OMP keeps the loop on", async () => {
+      state.capabilities = { ...base, loop: { state: "running" } };
+      state.control.mockResolvedValue({ loop: { state: "running" } });
+      stop().onPress();
+      await settle();
+      expect(state.toast.error).toHaveBeenCalledWith("OMP left loop mode unchanged");
+    });
+
+    test("request failures show the plugin's error text and refresh the state", async () => {
+      state.control.mockRejectedValue(
+        Object.assign(new Error("rpc"), { userMessage: "Not attached" }),
+      );
+      start().onPress();
+      await settle();
+      expect(state.toast.error).toHaveBeenCalledWith("Not attached");
+      expect(state.refetch).toHaveBeenCalled();
+      state.capabilities = { ...base, loop: { state: "running" } };
+      stop().onPress();
+      await settle();
+      expect(state.toast.error).toHaveBeenCalledTimes(2);
+    });
+
+    test("Start is not offered, and cannot be sent, while a loop is active", async () => {
+      state.capabilities = { ...base, loop: { state: "paused" } };
+      expect(() => start()).toThrow("Missing SettingsAction");
+      expect(() => field("SettingsInput", "Iteration limit")).toThrow("Missing SettingsInput");
+      expect(text()).toContain("paused");
+    });
+
+    test("one request at a time", async () => {
+      const { promise, resolve } = Promise.withResolvers<{ loop: object }>();
+      state.control.mockReturnValue(promise);
+      const action = start();
+      action.onPress();
+      action.onPress();
+      expect(state.control).toHaveBeenCalledTimes(1);
+      resolve({ loop: { state: "waiting" } });
+      await settle();
+    });
+
+    test("shows the remaining budget and the loop condition", () => {
+      state.capabilities = {
+        ...base,
+        loop: {
+          state: "running",
+          limit: { kind: "iterations", remaining: 4, initial: 10 },
+          condition: { until: true, command: "npm test" },
+        },
+      } as never;
+      expect(text()).toContain("4 of 10 iterations remaining");
+      expect(text()).toContain("npm test");
+      state.capabilities = {
+        ...base,
+        loop: { state: "running", limit: { kind: "duration", durationMs: 60_000, deadlineMs: 0 } },
+      } as never;
+      expect(text()).toContain("60s limit");
+    });
+
+    test("shows no data while the controls are detached", () => {
+      state.controls = "off";
+      expect(text()).toContain("unavailable");
+    });
   });
 
   test("both pills drop their cached state once the attachment is lost", () => {
