@@ -30,21 +30,18 @@ const annotations = (items) => ({ [`${checkUrl}/annotations?per_page=100`]: item
 // gh is the only substituted program. jq and bash execute the production script.
 const gh = `#!/usr/bin/env node
 const { appendFileSync, readFileSync } = require("node:fs");
-const { spawnSync } = require("node:child_process");
 const args = process.argv.slice(2);
 appendFileSync(process.env.API_CALLS, JSON.stringify(args) + "\\n");
+if (args.includes("--slurp") && (args.includes("--jq") || args.includes("--template"))) {
+  console.error("the --slurp option is not supported with --jq or --template");
+  process.exit(1);
+}
 const fixture = JSON.parse(readFileSync(process.env.API_FIXTURE, "utf8"));
 if (args[0] !== "api" || !args.includes("--paginate") || !args.includes("--slurp")) process.exit(90);
 const jobs = args[1] === "repos/example/plugins/actions/runs/123/jobs?filter=latest&per_page=100";
 const response = jobs ? fixture.jobs : fixture.annotations[args[1]];
 if (response === undefined || response === "error") process.exit(1);
 const input = typeof response === "string" ? response : JSON.stringify(response);
-if (args.includes("--jq")) {
-  const result = spawnSync("jq", [args[args.indexOf("--jq") + 1]], { input, encoding: "utf8" });
-  process.stdout.write(result.stdout);
-  process.stderr.write(result.stderr);
-  process.exit(result.status ?? 1);
-}
 process.stdout.write(input);
 `;
 
@@ -110,7 +107,7 @@ for (const scenario of cases) {
     writeFileSync(join(dir, "gh"), gh, { mode: 0o755 });
     writeFileSync(calls, "");
     writeFileSync(fixture, JSON.stringify({ jobs: scenario.jobs ?? pages(mac), annotations: scenario.annotations ?? annotations([[annotation]]) }));
-    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+    const result = spawnSync("bash", ["-e", "-c", script], {
       encoding: "utf8",
       timeout: 5000,
       env: {

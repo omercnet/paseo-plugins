@@ -343,8 +343,8 @@ jobs:
           if (( RUN_ATTEMPT < 2 )); then
             exit 1
           fi
-          jobs="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/jobs?filter=latest&per_page=100" --paginate --slurp \
-            --jq '[.[].jobs[] | select(.name != "CI sentinel" and .conclusion != "success" and .conclusion != "skipped")]')"
+          response="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/jobs?filter=latest&per_page=100" --paginate --slurp)"
+          jobs="$(jq '[.[].jobs[] | select(.name != "CI sentinel" and .conclusion != "success" and .conclusion != "skipped")]' <<<"$response")"
           if [[ "$(jq 'length > 0' <<<"$jobs")" != true ]]; then
             echo "No jobs explain the non-success needs results." >&2
             exit 1
