@@ -60,7 +60,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Install workflow dependencies
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Test workflow scripts
@@ -96,7 +96,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Install dependencies
         working-directory: .
         run: bun install --frozen-lockfile
@@ -149,7 +149,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
           # The arm64 Windows runner sometimes has its workspace on D:, and the cached Bun then
           # restores outside the path setup-bun checks ("Unable to locate ... bun.exe").
           no-cache: ${{ matrix.os == 'windows-11-arm' }}
@@ -184,7 +184,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Install dependencies
         working-directory: .
         run: bun install --frozen-lockfile
@@ -230,7 +230,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Install dependencies
         working-directory: .
         run: bun install --frozen-lockfile
@@ -276,7 +276,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Install dependencies
         working-directory: .
         run: bun install --frozen-lockfile
