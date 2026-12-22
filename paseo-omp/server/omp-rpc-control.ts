@@ -21,7 +21,13 @@ export type OmpProxyCommand =
   | typeof OMP_GET_STATE
   | {
       type: "prompt";
-      message: (typeof OMP_PLAN_MESSAGES)[number] | "/loop off" | `/loop ${number}`;
+      message:
+        | (typeof OMP_PLAN_MESSAGES)[number]
+        | "/loop off"
+        | `/loop ${number}`
+        | "/goal pause"
+        | "/goal resume"
+        | "/goal drop";
     };
 
 /** OMP answered the command with `success: false`; `message` is OMP's own text. */

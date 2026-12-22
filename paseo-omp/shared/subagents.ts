@@ -1,5 +1,6 @@
 import { defineRpc, defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
+import { OmpGoalStateSchema } from "./goal";
 import { OmpLoopStateSchema } from "./loop";
 
 export const OMP_SUBAGENT_STEER_MAX_LENGTH = 16_384;
@@ -57,6 +58,8 @@ export const getOmpSessionCapabilities = defineRpc({
     advisors: z.number().int().min(0),
     /** Absent on older OMP; null when loop mode is off. */
     loop: OmpLoopStateSchema.nullable().optional(),
+    /** Absent on older OMP; null when the session has no goal. */
+    goal: OmpGoalStateSchema.nullable().optional(),
   }),
 });
 export type OmpSessionCapabilities = z.infer<typeof getOmpSessionCapabilities.output>;

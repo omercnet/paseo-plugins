@@ -138,6 +138,11 @@ export function ompSupportsLoop(version: OmpVersion | null | undefined): boolean
   return ompAtLeast(version, 19, 8, 7);
 }
 
+/** OMP 19.8.7 added `/goal` and `/guided-goal` as prompts over RPC; earlier OMP sends them to the model. */
+export function ompSupportsGoal(version: OmpVersion | null | undefined): boolean {
+  return ompAtLeast(version, 19, 8, 7);
+}
+
 export interface BinaryHealthSummary {
   label: string;
   tone: ProviderHealthTone;

@@ -7,6 +7,7 @@ import type {
   PluginSettingsState,
 } from "@getpaseo/plugin/server";
 import { z } from "zod";
+import { controlOmpGoal, OmpGoalStateSchema } from "../shared/goal";
 import { controlOmpLoop, OmpLoopStateSchema } from "../shared/loop";
 import {
   cancelOmpSubagent,
@@ -262,7 +263,7 @@ export class OmpSubagentStrips {
   }
 }
 
-type SubagentOperation = "cancel" | "steer" | "brief" | "state" | "plan" | "loop";
+type SubagentOperation = "cancel" | "steer" | "brief" | "state" | "plan" | "loop" | "goal";
 
 const OPERATION_FAILURES: Record<SubagentOperation, string> = {
   cancel: "OMP could not cancel the subagent",
@@ -271,6 +272,7 @@ const OPERATION_FAILURES: Record<SubagentOperation, string> = {
   state: "OMP could not report the session state",
   plan: "OMP could not change plan mode",
   loop: "OMP could not change loop mode",
+  goal: "OMP could not change the goal",
 };
 
 // A timed-out request is not withdrawn from OMP, so its outcome is unknown rather than failed.
@@ -281,6 +283,7 @@ const OPERATION_TIMEOUTS: Record<SubagentOperation, string> = {
   state: "OMP did not report the session state in time",
   plan: "OMP did not confirm plan mode in time. It may still change",
   loop: "OMP did not confirm loop mode in time. Check its state before retrying",
+  goal: "OMP did not confirm the goal change in time. Check its state before retrying",
 };
 
 async function sendToOmp(
@@ -345,6 +348,7 @@ const SessionStateSchema = z.object({
   advisorEnabled: z.boolean(),
   advisors: z.array(z.object({ model: z.unknown().optional() })),
   loop: OmpLoopStateSchema.nullable().optional(),
+  goal: OmpGoalStateSchema.nullable().optional(),
 });
 
 async function readSessionState(channel: OmpSubagentChannel, agentId: string) {
@@ -366,6 +370,7 @@ export async function resolveGetOmpSessionCapabilities(
     advisorsEnabled: state.advisorEnabled,
     advisors: state.advisors.filter((advisor) => advisor.model).length,
     ...(state.loop !== undefined ? { loop: state.loop } : {}),
+    ...(state.goal !== undefined ? { goal: state.goal } : {}),
   };
 }
 
@@ -379,16 +384,16 @@ export async function resolveSetOmpPlanMode(
   return { planMode: state.planModeEnabled };
 }
 
-// OMP has no compare-and-set for loop mode, so one agent's state read and command are one step.
-const loopQueues = new Map<string, { queue: SerialMutationQueue; pending: number }>();
+// OMP has no compare-and-set for loop or goal mode, so one agent's state read and command are one step.
+const modeQueues = new Map<string, { queue: SerialMutationQueue; pending: number }>();
 
-function serializeLoop<T>(agentId: string, operation: () => Promise<T>): Promise<T> {
-  const entry = loopQueues.get(agentId) ?? { queue: new SerialMutationQueue(), pending: 0 };
-  loopQueues.set(agentId, entry);
+function serializeModeChange<T>(agentId: string, operation: () => Promise<T>): Promise<T> {
+  const entry = modeQueues.get(agentId) ?? { queue: new SerialMutationQueue(), pending: 0 };
+  modeQueues.set(agentId, entry);
   entry.pending += 1;
   return entry.queue.run(operation).finally(() => {
     entry.pending -= 1;
-    if (entry.pending === 0) loopQueues.delete(agentId);
+    if (entry.pending === 0) modeQueues.delete(agentId);
   });
 }
 
@@ -399,7 +404,7 @@ export async function resolveControlOmpLoop(
   const command = controlOmpLoop.input.parse(input);
   if (channel.controls(command.agentId) !== "attached")
     throw new OmpPublicError("Subagent controls are not attached to this agent");
-  return serializeLoop(command.agentId, async () => {
+  return serializeModeChange(command.agentId, async () => {
     const before = await readSessionState(channel, command.agentId);
     if (before.loop === undefined)
       throw new OmpPublicError("Loop controls require OMP 19.8.7 or newer");
@@ -413,6 +418,30 @@ export async function resolveControlOmpLoop(
     const after = await readSessionState(channel, command.agentId);
     if (after.loop === undefined) throw new OmpPublicError(OPERATION_FAILURES.loop);
     return { loop: after.loop };
+  });
+}
+
+export async function resolveControlOmpGoal(
+  input: RpcInput<typeof controlOmpGoal>,
+  channel: OmpSubagentChannel,
+): Promise<RpcOutput<typeof controlOmpGoal>> {
+  const command = controlOmpGoal.input.parse(input);
+  if (channel.controls(command.agentId) !== "attached")
+    throw new OmpPublicError("Subagent controls are not attached to this agent");
+  return serializeModeChange(command.agentId, async () => {
+    const before = await readSessionState(channel, command.agentId);
+    // Older OMP runs `/goal ...` as a prompt to the model. It reports `loop` only from 19.8.7, the
+    // release that added both loop and goal commands over RPC, so a missing `loop` means refuse.
+    if (before.loop === undefined || before.goal === undefined)
+      throw new OmpPublicError("Goal controls require OMP 19.8.7 or newer");
+    if (before.goal === null) throw new OmpPublicError("This session has no goal");
+    await sendToOmp(channel, command.agentId, "goal", {
+      type: "prompt",
+      message: `/goal ${command.action}`,
+    });
+    const after = await readSessionState(channel, command.agentId);
+    if (after.goal === undefined) throw new OmpPublicError(OPERATION_FAILURES.goal);
+    return { goal: after.goal };
   });
 }
 
@@ -520,6 +549,7 @@ export function registerOmpSubagents(
   );
   server.handle(setOmpPlanMode, (input) => resolveSetOmpPlanMode(input, channel));
   server.handle(controlOmpLoop, (input) => resolveControlOmpLoop(input, channel));
+  server.handle(controlOmpGoal, (input) => resolveControlOmpGoal(input, channel));
   return async () => {
     for (const remove of removers) remove();
     strips.clear();
