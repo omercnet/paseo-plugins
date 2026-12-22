@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.4.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.3.0...paseo-omp-v6.4.0) (2026-12-22)
+
+
+### Features
+
+* **paseo-omp:** list per-model instruction files in Prompt files ([#854](https://github.com/omercnet/paseo-plugins/issues/854)) ([da70e50](https://github.com/omercnet/paseo-plugins/commit/da70e50fb1e13a521209c8f76708bec396341215))
+
 ## [6.3.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.2.1...paseo-omp-v6.3.0) (2026-12-22)
 
 
