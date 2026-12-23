@@ -32,6 +32,20 @@ export const OmpVersionSchema = z.object({
 });
 export type OmpVersion = z.infer<typeof OmpVersionSchema>;
 
+/** True when `version` is at or above the stable release `major.minor.patch`. */
+export function ompAtLeast(
+  version: OmpVersion | null | undefined,
+  major: number,
+  minor: number,
+  patch: number,
+): boolean {
+  if (!version) return false;
+  if (version.major !== major) return version.major > major;
+  if (version.minor !== minor) return version.minor > minor;
+  if (version.patch !== patch) return version.patch > patch;
+  return version.prerelease === null;
+}
+
 /** Filesystem classification for a diagnostic root/file: distinguishes every failure mode. */
 export const PathStateSchema = z.enum([
   "available",

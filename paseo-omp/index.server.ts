@@ -163,7 +163,9 @@ export default function contribute(server: PluginServerContext) {
   );
   server.handle(
     redeemOmpAccountReset,
-    scoped(({ store, provider, credentialId }) => accounts.redeem(store, provider, credentialId)),
+    scoped(({ store, provider, credentialId, creditId }) =>
+      accounts.redeem(store, provider, credentialId, creditId),
+    ),
   );
   server.handle(
     setOmpAccountSteering,

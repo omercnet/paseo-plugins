@@ -30,6 +30,16 @@ export const OmpAccountResetsSchema = z.object({
   usableNow: z.boolean(),
   blockedReason: z.string().nullable(),
   soonestExpiry: z.string().nullable(),
+  /** The banked reset OMP would spend next, so the confirmation can name it. */
+  offered: z
+    .object({
+      id: z.string(),
+      title: z.string().nullable(),
+      /** OMP's ids of the limits it refills; empty when the provider does not say. */
+      clears: z.array(z.string()),
+      expiresAt: z.string().nullable(),
+    })
+    .optional(),
 });
 export type OmpAccountResets = z.infer<typeof OmpAccountResetsSchema>;
 
@@ -174,10 +184,11 @@ export const removeOmpAccount = defineRpc({
   output: z.object({ ok: z.literal(true) }),
 });
 
-/** Spends one banked reset (`omp usage reset <provider>/<credentialId>`). */
+/** Spends one banked reset (`omp usage reset <provider>/<credentialId>[:<creditId>]`). */
 export const redeemOmpAccountReset = defineRpc({
   name: "paseo-omp.redeem-account-reset",
-  input: OmpAccountRefSchema,
+  /** `creditId` is the reset the confirmation named; nothing is spent once OMP offers another. */
+  input: OmpAccountRefSchema.extend({ creditId: z.string().max(200).optional() }),
   output: z.object({ ok: z.boolean(), message: z.string() }),
 });
 

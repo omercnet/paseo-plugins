@@ -14,6 +14,28 @@ export interface OmpAccountGroup {
 const OPEN_LOGIN_POLL_MS = 1_000;
 const IDLE_POLL_MS = 30_000;
 
+/** OMP's limit ids as its own reset listing words them (`formatUsageResetWindow`). */
+const RESET_LIMITS: Readonly<Record<string, string>> = {
+  "anthropic:5h": "Claude 5h",
+  "anthropic:7d": "Claude weekly",
+  "anthropic:7d:opus": "Claude Opus weekly",
+  "anthropic:7d:sonnet": "Claude Sonnet weekly",
+  "anthropic:7d:fable": "Claude Fable weekly",
+};
+
+/** What "Use reset" asks to confirm: the reset OMP offers and what it refills, when OMP says. */
+export function resetConfirmBody(account: OmpAccount): string {
+  const offered = account.resets?.offered;
+  const undone = "A reset can't be undone.";
+  if (!offered) {
+    return `Spends one banked reset on ${account.label} to refill its limits now. ${undone}`;
+  }
+  const clears = offered.clears.map((limit) => RESET_LIMITS[limit] ?? limit).join(", ");
+  const covers = clears ? ` It clears: ${clears}.` : "";
+  const expires = offered.expiresAt ? ` It expires ${offered.expiresAt.slice(0, 10)}.` : "";
+  return `Spends the reset "${offered.title ?? offered.id}" on ${account.label} now.${covers}${expires} ${undone}`;
+}
+
 /** Providers that have at least one login, in OMP's provider order; a login's own id names an unlisted provider. */
 export function accountGroups(view: OmpAccountsView): OmpAccountGroup[] {
   const known = new Map(view.providers.map((provider) => [provider.id, provider]));

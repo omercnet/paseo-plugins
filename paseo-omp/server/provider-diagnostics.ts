@@ -536,7 +536,7 @@ const VERSION_LINE_PATTERN =
   /^omp\/(\d{1,4})\.(\d{1,4})\.(\d{1,4})(?:-([0-9A-Za-z][0-9A-Za-z.]{0,31}))?$/;
 
 /** Requires the whole trimmed probe output to be exactly one canonical version line. */
-function parseCanonicalVersionLine(stdout: string): OmpVersion | null {
+export function parseCanonicalVersionLine(stdout: string): OmpVersion | null {
   const line = stdout.trim();
   if (line.includes("\n") || line.includes("\r")) return null;
   const match = VERSION_LINE_PATTERN.exec(line);

@@ -8,6 +8,7 @@ import type {
   OmpVersionStatus,
   PathState,
 } from "../shared/provider-diagnostics";
+import { ompAtLeast } from "../shared/provider-diagnostics";
 import type { PaseoApi, PaseoProviderSnapshotResult } from "./paseo-types";
 
 export type ProviderHealthTone = "ok" | "warning" | "danger" | "muted";
@@ -92,20 +93,6 @@ const VERSION_STATUS_TONES: Record<OmpVersionStatus, ProviderHealthTone> = {
 export function formatOmpVersion(version: OmpVersion): string {
   const core = `${version.major}.${version.minor}.${version.patch}`;
   return version.prerelease ? `${core}-${version.prerelease}` : core;
-}
-
-/** True when `version` is at or above the stable release `major.minor.patch`. */
-function ompAtLeast(
-  version: OmpVersion | null | undefined,
-  major: number,
-  minor: number,
-  patch: number,
-): boolean {
-  if (!version) return false;
-  if (version.major !== major) return version.major > major;
-  if (version.minor !== minor) return version.minor > minor;
-  if (version.patch !== patch) return version.patch > patch;
-  return version.prerelease === null;
 }
 
 /** OMP 19.7.0 added `/refresh`, which applies tool and MCP changes held while the cache is warm. */
