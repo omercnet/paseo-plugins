@@ -121,8 +121,11 @@ function startAutoOpen(client: PluginClientContext): () => void {
     if (!closed && pending.size > 0) schedule(FLUSH_DELAY_MS);
   }
 
+  // A list that never got its snapshot has no handle to release; only the signal removes it.
+  const lifetime = new AbortController();
+  const observed = { subscribe: {}, signal: lifetime.signal };
   void client.paseo.workspaces
-    .list({ subscribe: {} })
+    .list(observed)
     .then(({ subscription }) => {
       if (closed) return subscription.release();
       releaseSubscription = () => subscription.release();
@@ -146,6 +149,7 @@ function startAutoOpen(client: PluginClientContext): () => void {
 
   return () => {
     closed = true;
+    lifetime.abort();
     pending.clear();
     buffered.clear();
     jobs.length = 0;

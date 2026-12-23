@@ -58,13 +58,20 @@ export async function loadCrewData(paseo: PaseoApi): Promise<CrewData> {
 
 export function listenToCrewDirectory(paseo: PaseoApi, invalidate: () => void): () => void {
   let closed = false;
+  // A list that never got its snapshot has no handle to release; only the signal removes it.
+  const lifetime = new AbortController();
+  const observed = {
+    filter: { includeBackground: true },
+    subscribe: {},
+    signal: lifetime.signal,
+  };
   let removeAgentObserver: (() => void) | undefined;
   let removeWorkspaceObserver: (() => void) | undefined;
   let releaseAgentSubscription: (() => Promise<void>) | undefined;
   let releaseWorkspaceSubscription: (() => Promise<void>) | undefined;
 
   void paseo.agents
-    .list({ filter: { includeBackground: true }, subscribe: {} })
+    .list(observed)
     .then(({ subscription }) => {
       if (closed) return subscription.release();
       releaseAgentSubscription = () => subscription.release();
@@ -78,7 +85,7 @@ export function listenToCrewDirectory(paseo: PaseoApi, invalidate: () => void): 
     });
 
   void paseo.workspaces
-    .list({ filter: { includeBackground: true }, subscribe: {} })
+    .list(observed)
     .then(({ subscription }) => {
       if (closed) return subscription.release();
       releaseWorkspaceSubscription = () => subscription.release();
@@ -97,6 +104,7 @@ export function listenToCrewDirectory(paseo: PaseoApi, invalidate: () => void): 
     removeWorkspaceObserver?.();
     void releaseAgentSubscription?.();
     void releaseWorkspaceSubscription?.();
+    lifetime.abort();
   };
 }
 
