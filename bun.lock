@@ -162,7 +162,7 @@
     },
     "paseo-omp": {
       "name": "@omercnet/paseo-omp",
-      "version": "6.4.0",
+      "version": "6.5.0",
       "dependencies": {
         "yaml": "^2.9.0",
       },
@@ -214,7 +214,7 @@
     },
     "pr-radar": {
       "name": "@omercnet/paseo-pr-radar",
-      "version": "4.0.1",
+      "version": "4.1.0",
       "devDependencies": {
         "@biomejs/biome": "catalog:",
         "@getpaseo/cli": "catalog:",
@@ -284,7 +284,7 @@
     },
     "top": {
       "name": "@omercnet/paseo-top",
-      "version": "3.0.0",
+      "version": "3.0.1",
       "devDependencies": {
         "@biomejs/biome": "catalog:",
         "@getpaseo/cli": "catalog:",
