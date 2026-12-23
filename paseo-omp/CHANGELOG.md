@@ -1,5 +1,17 @@
 # Changelog
 
+## [6.5.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.4.0...paseo-omp-v6.5.0) (2026-12-23)
+
+
+### Features
+
+* **paseo-omp:** list each banked usage reset with what it clears ([#864](https://github.com/omercnet/paseo-plugins/issues/864)) ([9994ec0](https://github.com/omercnet/paseo-plugins/commit/9994ec0108c7f671d3b05ffdfd0a85f570b29b53))
+
+
+### Bug Fixes
+
+* **paseo-omp:** name the banked reset when a login holds different kinds ([#862](https://github.com/omercnet/paseo-plugins/issues/862)) ([d278a9b](https://github.com/omercnet/paseo-plugins/commit/d278a9b13fcd437d9991aab0973256486df84134))
+
 ## [6.4.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.3.0...paseo-omp-v6.4.0) (2026-12-22)
 
 
