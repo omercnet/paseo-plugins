@@ -61,6 +61,9 @@ export function observeDirectoryInvalidation(paseo: PaseoApi, invalidate: () => 
     release: () => Promise<void>;
   }>();
   let stopped = false;
+  // A list that never got its snapshot has no handle to release; only the signal removes it.
+  const lifetime = new AbortController();
+  const observed = { subscribe: {}, includeBackground: true, signal: lifetime.signal };
   // Paseo fixes `background` at creation, so a helper's upserts and removal never change the roster.
   const helperIds = new Set<string>();
   const onAgentUpdate = (message: { type: string; payload?: unknown }) => {
@@ -76,7 +79,7 @@ export function observeDirectoryInvalidation(paseo: PaseoApi, invalidate: () => 
   };
 
   const attachAgents = async () => {
-    const { subscription } = await paseo.agents.list({ subscribe: {}, includeBackground: true });
+    const { subscription } = await paseo.agents.list(observed);
     if (stopped) {
       await subscription.release().catch((error: unknown) => {
         console.error("Agent Monitor agent observation cleanup failed", error);
@@ -91,10 +94,7 @@ export function observeDirectoryInvalidation(paseo: PaseoApi, invalidate: () => 
   };
 
   const attachWorkspaces = async () => {
-    const { subscription } = await paseo.workspaces.list({
-      subscribe: {},
-      includeBackground: true,
-    });
+    const { subscription } = await paseo.workspaces.list(observed);
     if (stopped) {
       await subscription.release().catch((error: unknown) => {
         console.error("Agent Monitor workspace observation cleanup failed", error);
@@ -125,6 +125,7 @@ export function observeDirectoryInvalidation(paseo: PaseoApi, invalidate: () => 
       });
     }
     subscriptions.clear();
+    lifetime.abort();
     unsubscribeProjects();
   };
 }
