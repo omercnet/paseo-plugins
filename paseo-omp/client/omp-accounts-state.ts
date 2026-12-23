@@ -23,6 +23,24 @@ const RESET_LIMITS: Readonly<Record<string, string>> = {
   "anthropic:7d:fable": "Claude Fable weekly",
 };
 
+function clearsLabel(clears: readonly string[]): string {
+  return clears.map((limit) => RESET_LIMITS[limit] ?? limit).join(", ");
+}
+
+/** The line under one listed reset; empty when OMP says nothing but its title. */
+export function bankedResetDetail(
+  reset: NonNullable<NonNullable<OmpAccount["resets"]>["banked"]>[number],
+): string {
+  const clears = clearsLabel(reset.clears);
+  return [
+    clears ? `Clears ${clears}.` : "",
+    reset.expiresAt ? `Expires ${reset.expiresAt.slice(0, 10)}.` : "",
+    reset.remaining ? `${reset.remaining} left.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** What "Use reset" asks to confirm: the reset OMP offers and what it refills, when OMP says. */
 export function resetConfirmBody(account: OmpAccount): string {
   const offered = account.resets?.offered;
@@ -30,7 +48,7 @@ export function resetConfirmBody(account: OmpAccount): string {
   if (!offered) {
     return `Spends one banked reset on ${account.label} to refill its limits now. ${undone}`;
   }
-  const clears = offered.clears.map((limit) => RESET_LIMITS[limit] ?? limit).join(", ");
+  const clears = clearsLabel(offered.clears);
   const covers = clears ? ` It clears: ${clears}.` : "";
   const expires = offered.expiresAt ? ` It expires ${offered.expiresAt.slice(0, 10)}.` : "";
   return `Spends the reset "${offered.title ?? offered.id}" on ${account.label} now.${covers}${expires} ${undone}`;

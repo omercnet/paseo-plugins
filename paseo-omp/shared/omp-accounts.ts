@@ -24,6 +24,14 @@ export const OmpAccountLimitSchema = z.object({
 });
 export type OmpAccountLimit = z.infer<typeof OmpAccountLimitSchema>;
 
+/** What OMP says about one banked reset. */
+const OmpResetDetailSchema = z.object({
+  title: z.string().nullable(),
+  /** OMP's ids of the limits it refills; empty when the provider does not say. */
+  clears: z.array(z.string()),
+  expiresAt: z.string().nullable(),
+});
+
 export const OmpAccountResetsSchema = z.object({
   available: z.number().int(),
   /** OMP can spend one right now; otherwise `blockedReason` says why not. */
@@ -31,14 +39,16 @@ export const OmpAccountResetsSchema = z.object({
   blockedReason: z.string().nullable(),
   soonestExpiry: z.string().nullable(),
   /** The banked reset OMP would spend next, so the confirmation can name it. */
-  offered: z
-    .object({
-      id: z.string(),
-      title: z.string().nullable(),
-      /** OMP's ids of the limits it refills; empty when the provider does not say. */
-      clears: z.array(z.string()),
-      expiresAt: z.string().nullable(),
-    })
+  offered: OmpResetDetailSchema.extend({ id: z.string() }).optional(),
+  /** The unspent resets, the next one first; absent when OMP lists none. */
+  banked: z
+    .array(
+      OmpResetDetailSchema.extend({
+        next: z.boolean(),
+        /** Uses left on this one, when more than one. */
+        remaining: z.number().int().optional(),
+      }),
+    )
     .optional(),
 });
 export type OmpAccountResets = z.infer<typeof OmpAccountResetsSchema>;

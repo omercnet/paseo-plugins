@@ -40,6 +40,8 @@ const SNAPSHOT_TTL_MS = 5 * 60_000;
 const COMMAND_TIMEOUT_MS = 60_000;
 const REDEEM_TIMEOUT_MS = 120_000;
 const RPC_REQUEST_TIMEOUT_MS = 30_000;
+/** Banked resets listed under one login; the count above the list still covers the rest. */
+const MAX_LISTED_RESETS = 20;
 const LOGIN_TIMEOUT_MS = 15 * 60_000;
 const FINISHED_LOGIN_TTL_MS = 10 * 60_000;
 const KILL_GRACE_MS = 1_000;
@@ -616,6 +618,27 @@ function lastRecorded(
   return limits.length > 0 ? { limits, at } : null;
 }
 
+type ResetCredit = z.infer<typeof ResetCreditSchema>;
+
+/** A reset's provider text, bounded for the client. */
+function resetDetail(credit: ResetCredit) {
+  return {
+    title: credit.title?.slice(0, 100) || null,
+    clears: (credit.clears ?? []).slice(0, 8).map((limit) => limit.slice(0, 100)),
+    expiresAt: credit.expiresAt?.slice(0, 40) || null,
+  };
+}
+
+/** Still banked, as OMP's `isSpendableResetCredit` decides it. */
+function isUnspent(credit: ResetCredit): boolean {
+  return (
+    credit.status !== "expired" &&
+    credit.status !== "redeemed" &&
+    credit.remainingCount !== 0 &&
+    !(Date.parse(credit.expiresAt ?? "") <= Date.now())
+  );
+}
+
 function toResets(reset: ResetAccount | undefined): OmpAccount["resets"] {
   if (!reset) return null;
   if (reset.error) {
@@ -629,6 +652,19 @@ function toResets(reset: ResetAccount | undefined): OmpAccount["resets"] {
   if (reset.availableCount <= 0) return null;
   const usableNow = reset.redeemableCount > 0;
   const offered = reset.credits?.find((credit) => credit.id === reset.nextCreditId);
+  const banked = (reset.credits ?? [])
+    .filter(isUnspent)
+    .map((credit) => {
+      const left = credit.remainingCount ?? 1;
+      return {
+        ...resetDetail(credit),
+        next: credit === offered,
+        ...(Number.isSafeInteger(left) && left > 1 ? { remaining: left } : {}),
+      };
+    })
+    // The next one first, so the cap never drops it.
+    .sort((a, b) => Number(b.next) - Number(a.next))
+    .slice(0, MAX_LISTED_RESETS);
   return {
     available: reset.availableCount,
     usableNow,
@@ -636,17 +672,9 @@ function toResets(reset: ResetAccount | undefined): OmpAccount["resets"] {
       ? null
       : `OMP can't use a reset on this login right now (${reset.unavailableReason ?? "not redeemable"})`,
     soonestExpiry: reset.soonestExpiry ?? null,
-    ...(offered
-      ? {
-          offered: {
-            // Sent back to be matched, so it is bounded by the schema, never cut.
-            id: offered.id,
-            title: offered.title?.slice(0, 100) || null,
-            clears: (offered.clears ?? []).slice(0, 8).map((limit) => limit.slice(0, 100)),
-            expiresAt: offered.expiresAt?.slice(0, 40) || null,
-          },
-        }
-      : {}),
+    // The id is sent back to be matched, so it is bounded by the schema, never cut.
+    ...(offered ? { offered: { id: offered.id, ...resetDetail(offered) } } : {}),
+    ...(banked.length > 0 ? { banked } : {}),
   };
 }
 
@@ -657,13 +685,7 @@ function toResets(reset: ResetAccount | undefined): OmpAccount["resets"] {
 function holdsDifferentKinds(reset: ResetAccount): boolean {
   const kinds = new Set(
     (reset.credits ?? [])
-      .filter(
-        (credit) =>
-          credit.status !== "expired" &&
-          credit.status !== "redeemed" &&
-          credit.remainingCount !== 0 &&
-          !(Date.parse(credit.expiresAt ?? "") <= Date.now()),
-      )
+      .filter(isUnspent)
       .map((credit) => [...new Set(credit.clears)].sort().join(",")),
   );
   return kinds.size > 1;

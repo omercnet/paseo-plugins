@@ -42,6 +42,7 @@ import {
   usedPercent,
 } from "./omp-accounts-state";
 import type { OmpConfigStyles } from "./omp-config-styles";
+import { ResetList } from "./omp-reset-list";
 import { ompStoreKey, useOmpBinaryVersion } from "./omp-store-state";
 import { ompSupportsUsageDetails } from "./provider-diagnostics-state";
 import { quotaResetLabel, quotaSeverityFromFraction } from "./quota-state";
@@ -261,6 +262,7 @@ function AccountCard({
         <Text style={styles.muted}>OMP has no usage reading for this login yet</Text>
       ) : null}
       {age ? <Text style={styles.collectionSummary}>{age}</Text> : null}
+      <ResetList resets={account.resets?.banked} styles={styles} />
       {account.resets?.blockedReason ? (
         <Text style={styles.collectionSummary}>{account.resets.blockedReason}</Text>
       ) : null}
