@@ -3,6 +3,7 @@ import {
   accountGroups,
   accountsPollInterval,
   balanceLine,
+  bankedResetDetail,
   loginIdToCancelOnClose,
   resetConfirmBody,
   signInProviders,
@@ -162,6 +163,22 @@ describe("use reset confirmation", () => {
     expect(confirm()).toBe(
       "Spends one banked reset on me to refill its limits now. A reset can't be undone.",
     );
+  });
+});
+
+describe("listed reset line", () => {
+  const reset = { title: "t", clears: [], expiresAt: null, next: false };
+
+  test("words the limits, expiry day and uses left, and leaves out what OMP does not say", () => {
+    expect(
+      bankedResetDetail({
+        ...reset,
+        clears: ["anthropic:5h", "anthropic:7d", "anthropic:reset:new"],
+        expiresAt: "2099-01-02T03:00:00Z",
+        remaining: 2,
+      }),
+    ).toBe("Clears Claude 5h, Claude weekly, anthropic:reset:new. Expires 2099-01-02. 2 left.");
+    expect(bankedResetDetail(reset)).toBe("");
   });
 });
 

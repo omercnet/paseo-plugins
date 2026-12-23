@@ -1236,6 +1236,74 @@ describe.skipIf(ON_WINDOWS)("banked reset kinds", () => {
     expect(await spent()).toEqual(["anthropic/3"]);
   });
 
+  test("lists the unspent resets of every kind, the offered one first and marked", async () => {
+    const { resets } = await setup("19.8.10", {
+      nextCreditId: "fable",
+      credits: [
+        { ...full, remainingCount: 2 },
+        { ...full, id: "used", status: "redeemed" },
+        { ...full, id: "gone", status: "expired" },
+        { ...full, id: "empty", remainingCount: 0 },
+        { ...full, id: "past", expiresAt: "2000-01-01T00:00:00Z" },
+        { ...fable, title: "Fable limit reset" },
+        { id: "bare" },
+      ],
+    });
+    expect(resets?.banked).toStrictEqual([
+      {
+        title: "Fable limit reset",
+        clears: ["anthropic:7d:fable"],
+        expiresAt: null,
+        next: true,
+      },
+      {
+        title: "Full limit reset",
+        clears: ["anthropic:5h", "anthropic:7d"],
+        expiresAt: "2099-01-01T00:00:00Z",
+        next: false,
+        remaining: 2,
+      },
+      { title: null, clears: [], expiresAt: null, next: false },
+    ]);
+  });
+
+  test("marks no reset next when OMP names none", async () => {
+    const { resets } = await setup("19.8.10", { nextCreditId: undefined });
+    expect(resets?.banked?.map((reset) => reset.next)).toEqual([false, false]);
+  });
+
+  test("drops a malformed reset and keeps the others", async () => {
+    const { resets } = await setup("19.8.10", {
+      credits: [null, "text", { id: 7 }, { id: "x".repeat(201) }, full],
+    });
+    expect(resets?.banked).toEqual([expect.objectContaining({ title: "Full limit reset" })]);
+  });
+
+  test.each([
+    ["no reset details", { credits: undefined, nextCreditId: undefined }],
+    ["an empty list", { credits: [], nextCreditId: undefined }],
+  ])("sends the count alone, as before, with %s", async (_case, fields) => {
+    const { resets } = await setup("19.8.9", fields);
+    expect(resets).toStrictEqual({
+      available: 2,
+      usableNow: true,
+      blockedReason: null,
+      soonestExpiry: null,
+    });
+  });
+
+  test("lists nothing under a login with no banked reset", async () => {
+    const { resets } = await setup("19.8.10", { availableCount: 0, redeemableCount: 0 });
+    expect(resets).toBeNull();
+  });
+
+  test("lists at most 20 resets and never drops the offered one", async () => {
+    const many = Array.from({ length: 30 }, (_, index) => ({ ...fable, id: `g${index}` }));
+    const { resets } = await setup("19.8.10", { credits: [...many, full] });
+    expect(resets?.banked).toHaveLength(20);
+    expect(resets?.banked?.[0]).toMatchObject({ title: "Full limit reset", next: true });
+  });
+
   test("bounds the credit text sent to the client and drops malformed fields", async () => {
     const long = "y".repeat(500);
     const { resets } = await setup("19.8.10", {
@@ -1245,6 +1313,8 @@ describe.skipIf(ON_WINDOWS)("banked reset kinds", () => {
     expect(resets?.offered?.clears).toHaveLength(8);
     expect(resets?.offered?.clears[0]).toHaveLength(100);
     expect(resets?.offered?.expiresAt).toBeNull();
+    const { title, clears, expiresAt } = resets?.offered ?? {};
+    expect(resets?.banked).toStrictEqual([{ title, clears, expiresAt, next: true }]);
   });
 });
 
