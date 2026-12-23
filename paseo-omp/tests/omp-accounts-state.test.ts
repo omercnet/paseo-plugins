@@ -4,6 +4,7 @@ import {
   accountsPollInterval,
   balanceLine,
   loginIdToCancelOnClose,
+  resetConfirmBody,
   signInProviders,
   usageValueLabel,
   usedPercent,
@@ -134,6 +135,33 @@ describe("closing the sign-in modal", () => {
 
   test("cancels nothing before a login has started", () => {
     expect(loginIdToCancelOnClose(undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe("use reset confirmation", () => {
+  const resets = { available: 2, usableNow: true, blockedReason: null, soonestExpiry: null };
+  const confirm = (offered?: NonNullable<OmpAccount["resets"]>["offered"]) =>
+    resetConfirmBody({ ...account("anthropic", 3), label: "me", resets: { ...resets, offered } });
+
+  test("names the offered reset, what it clears and when it expires", () => {
+    const body = confirm({
+      id: "g1",
+      title: "Fable limit reset",
+      clears: ["anthropic:7d:fable", "anthropic:reset:new"],
+      expiresAt: "2099-01-02T03:00:00Z",
+    });
+    expect(body).toBe(
+      `Spends the reset "Fable limit reset" on me now. It clears: Claude Fable weekly, anthropic:reset:new. It expires 2099-01-02. A reset can't be undone.`,
+    );
+  });
+
+  test("falls back to the id, and to the unnamed wording when OMP offers no detail", () => {
+    expect(confirm({ id: "g1", title: null, clears: [], expiresAt: null })).toBe(
+      `Spends the reset "g1" on me now. A reset can't be undone.`,
+    );
+    expect(confirm()).toBe(
+      "Spends one banked reset on me to refill its limits now. A reset can't be undone.",
+    );
   });
 });
 

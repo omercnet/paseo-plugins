@@ -32,6 +32,8 @@ interface Scenario {
   brokenListing?: boolean;
   /** `usage reset <provider>/<id>` exits 0 for these refs and 1 otherwise. */
   redeemable: string[];
+  /** What `--version` prints after `omp/`. */
+  version?: string;
   /** Where the fake writes its pid when it starts a sign-in. */
   pidFile: string;
   /** The `auth.accountPolicies` the fake starts with; `config set` rewrites this file. */
@@ -60,7 +62,7 @@ const fail = (message) => { process.stderr.write(message + "\\n"); process.exit(
 // An Auth Broker token omp echoes back, so tests can check Accounts hides it.
 const via = process.env.OMP_AUTH_BROKER_TOKEN ? " via " + process.env.OMP_AUTH_BROKER_TOKEN : "";
 if (S.delayMs && args[0] === "usage" && args[1] === "--json") { const fs = require("node:fs"); const n = fs.existsSync(S.delayFile) ? Number(fs.readFileSync(S.delayFile, "utf8")) : 0; fs.writeFileSync(S.delayFile, String(n + 1)); const wait = n === 1 ? S.delayMs : n === 2 ? S.delayMs * 2 : 0; if (wait) { const until = Date.now() + wait; while (Date.now() < until) {} } }
-if (args[0] === "--version") { console.log("omp/fake"); process.exit(0); }
+if (args[0] === "--version") { console.log("omp/" + (S.version ?? "fake")); process.exit(0); }
 if (args.includes("--mode")) {
   let loginId = null;
   createInterface({ input: process.stdin }).on("line", (line) => {
@@ -1101,6 +1103,148 @@ describe.skipIf(ON_WINDOWS)("remove and reset", () => {
       ok: false,
       message: "OMP could not use the reset",
     });
+  });
+});
+
+describe.skipIf(ON_WINDOWS)("banked reset kinds", () => {
+  const full = {
+    id: "full",
+    title: "Full limit reset",
+    clears: ["anthropic:5h", "anthropic:7d"],
+    status: "available",
+    remainingCount: 1,
+    expiresAt: "2099-01-01T00:00:00Z",
+  };
+  const fable = { id: "fable", clears: ["anthropic:7d:fable"], status: "available" };
+  const listing = (fields: Record<string, unknown>) => ({
+    accounts: [
+      {
+        provider: "anthropic",
+        credentialId: 3,
+        accountId: "acc-a",
+        availableCount: 2,
+        redeemableCount: 1,
+        nextCreditId: "full",
+        credits: [full, fable],
+        ...fields,
+      },
+    ],
+  });
+
+  async function setup(version: string, fields: Record<string, unknown> = {}) {
+    const overrides = { version, redeemable: ["anthropic/3", "anthropic/3:full"] };
+    const accounts = await install({ ...overrides, resets: listing(fields) });
+    const view = await accounts.list(undefined, false);
+    return {
+      accounts,
+      resets: view.accounts.find((account) => account.credentialId === 3)?.resets,
+      /** The targets of every reset command run. */
+      spent: async () =>
+        (await readFile(logFile, "utf8"))
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as string[])
+          .filter((argv) => argv[0] === "usage" && argv[1] === "reset" && argv[2] !== "--json")
+          .map((argv) => argv[2]),
+      /** OMP lists this from now on; `install` rewrites the same fake executable. */
+      relist: (next: Record<string, unknown>) => install({ ...overrides, resets: listing(next) }),
+    };
+  }
+
+  test("names the offered reset when the kinds differ on 19.8.10", async () => {
+    const { accounts, resets, spent } = await setup("19.8.10");
+    expect((await accounts.redeem(undefined, "anthropic", 3, "full")).ok).toBe(true);
+    expect(await spent()).toEqual(["anthropic/3:full"]);
+    expect(resets?.offered).toEqual({
+      id: "full",
+      title: "Full limit reset",
+      clears: ["anthropic:5h", "anthropic:7d"],
+      expiresAt: "2099-01-01T00:00:00Z",
+    });
+  });
+
+  test.each([
+    ["the kinds differ on 19.8.9", "19.8.9", {}],
+    ["the version is unreadable", "fake", {}],
+    ["every reset is one kind", "19.8.10", { credits: [full, { ...full, id: "full-2" }] }],
+    [
+      "the other kind is spent or expired",
+      "19.8.10",
+      {
+        credits: [
+          full,
+          { ...fable, status: "redeemed" },
+          { ...fable, status: "expired" },
+          { ...fable, remainingCount: 0 },
+          { ...fable, expiresAt: "2000-01-01T00:00:00Z" },
+        ],
+      },
+    ],
+  ])("keeps the bare target when %s", async (_case, version, fields) => {
+    const { accounts, spent } = await setup(version, fields);
+    expect((await accounts.redeem(undefined, "anthropic", 3, "full")).ok).toBe(true);
+    expect(await spent()).toEqual(["anthropic/3"]);
+  });
+
+  test("spends nothing once OMP offers another reset than the confirmed one", async () => {
+    const { accounts, spent, relist } = await setup("19.8.10");
+    await relist({ nextCreditId: "fable" });
+    const result = await accounts.redeem(undefined, "anthropic", 3, "full");
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("changed, so nothing was spent");
+    expect(await spent()).toEqual([]);
+    const view = await accounts.list(undefined, false);
+    expect(view.accounts.find((a) => a.credentialId === 3)?.resets?.offered?.id).toBe("fable");
+  });
+
+  test("never passes a reset id OMP does not offer to omp", async () => {
+    const { accounts, spent } = await setup("19.8.10");
+    expect((await accounts.redeem(undefined, "anthropic", 3, "fable")).ok).toBe(false);
+    expect(await spent()).toEqual([]);
+  });
+
+  test("spends nothing when the offer cannot be read again", async () => {
+    const { accounts, spent, relist } = await setup("19.8.10");
+    await relist({ credentialId: "gone" });
+    const result = await accounts.redeem(undefined, "anthropic", 3, "full");
+    expect(result.message).toContain("could not confirm");
+    expect(await spent()).toEqual([]);
+  });
+
+  test("asks a client that names no reset to refresh only when the kinds differ", async () => {
+    const { accounts, spent, relist } = await setup("19.8.10");
+    const refused = await accounts.redeem(undefined, "anthropic", 3);
+    expect(refused.ok).toBe(false);
+    expect(refused.message).toContain("Refresh");
+    expect(await spent()).toEqual([]);
+
+    await relist({ credits: [full] });
+    expect((await accounts.redeem(undefined, "anthropic", 3)).ok).toBe(true);
+    expect(await spent()).toEqual(["anthropic/3"]);
+  });
+
+  test.each([
+    ["credits that are not a list", { credits: "none" }],
+    ["no credit fields", { credits: undefined, nextCreditId: undefined }],
+    ["malformed credits", { credits: [null, { id: 7 }, { id: "x".repeat(201) }] }],
+    ["a malformed offered id", { nextCreditId: 12 }],
+  ])("still lists the login with %s", async (_case, fields) => {
+    const { accounts, resets, spent } = await setup("19.8.10", fields);
+    expect(resets).toMatchObject({ available: 2, usableNow: true });
+    expect(resets?.offered).toBeUndefined();
+    expect((await accounts.redeem(undefined, "anthropic", 3)).ok).toBe(true);
+    expect(await spent()).toEqual(["anthropic/3"]);
+  });
+
+  test("bounds the credit text sent to the client and drops malformed fields", async () => {
+    const long = "y".repeat(500);
+    const { resets } = await setup("19.8.10", {
+      credits: [{ id: "full", title: long, clears: Array(20).fill(long), expiresAt: 5 }],
+    });
+    expect(resets?.offered?.title).toHaveLength(100);
+    expect(resets?.offered?.clears).toHaveLength(8);
+    expect(resets?.offered?.clears[0]).toHaveLength(100);
+    expect(resets?.offered?.expiresAt).toBeNull();
   });
 });
 

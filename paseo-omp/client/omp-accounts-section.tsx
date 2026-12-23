@@ -35,6 +35,7 @@ import {
   accountsPollInterval,
   balanceLine,
   loginIdToCancelOnClose,
+  resetConfirmBody,
   resetsLabel,
   signInProviders,
   usageValueLabel,
@@ -815,7 +816,12 @@ export function OmpAccountsSection({
   const redeemReset = useMutation({
     mutationKey: [...ACCOUNTS_KEY, "redeem"],
     mutationFn: (account: OmpAccount) =>
-      redeem({ store, provider: account.provider, credentialId: account.credentialId }),
+      redeem({
+        store,
+        provider: account.provider,
+        credentialId: account.credentialId,
+        creditId: account.resets?.offered?.id,
+      }),
     onSuccess: async (result) => {
       if (result.ok) toast.show(result.message, { variant: "success" });
       else toast.error(result.message);
@@ -943,7 +949,7 @@ export function OmpAccountsSection({
           styles={styles}
           theme={theme}
           title="Use a banked reset?"
-          body={`Spends one banked reset on ${pending.account.label} to refill its limits now. A reset can't be undone.`}
+          body={resetConfirmBody(pending.account)}
           confirmLabel="Use reset"
           tone="primary"
           busy={busy}

@@ -21,12 +21,18 @@ import {
   type OmpLoginStep,
 } from "../shared/omp-accounts";
 import type { OmpStore } from "../shared/omp-store";
+import { ompAtLeast } from "../shared/provider-diagnostics";
 import { usageAmount, usageNotes } from "../shared/usage-details";
 import { SerialMutationQueue } from "./mutation-queue";
 import { buildOmpEnvironment } from "./omp-environment";
 import { resolveOmpExecutable } from "./omp-settings";
 import { currentOmpEnvironment, ompAgentDir } from "./paths";
-import { buildStatefulCommandEnv, defaultSpawn, runBounded } from "./provider-diagnostics";
+import {
+  buildStatefulCommandEnv,
+  defaultSpawn,
+  parseCanonicalVersionLine,
+  runBounded,
+} from "./provider-diagnostics";
 import { credentialValues, OmpPublicError } from "./security";
 
 /** Polls read OMP again at most this often; an explicit refresh reads it now. */
@@ -176,6 +182,16 @@ const UsageReportSchema = z.object({
 type UsageReport = z.infer<typeof UsageReportSchema>;
 const UsageSchema = z.object({ reports: entries(UsageReportSchema).nullish() });
 
+/** One banked reset, as `usage reset --json` lists it. */
+const ResetCreditSchema = z.object({
+  id: z.string().min(1).max(200),
+  title: OptionalText,
+  clears: z.array(z.string()).optional().catch(undefined),
+  status: OptionalText,
+  remainingCount: z.number().optional().catch(undefined),
+  expiresAt: OptionalText,
+});
+
 const ResetAccountSchema = z.object({
   provider: z.string(),
   credentialId: z.number().int(),
@@ -187,6 +203,9 @@ const ResetAccountSchema = z.object({
   unavailableReason: z.string().nullish(),
   /** OMP could not read this login's resets at all. */
   error: z.string().nullish(),
+  /** The reset OMP spends next. */
+  nextCreditId: OptionalText,
+  credits: entries(ResetCreditSchema).optional().catch(undefined),
 });
 type ResetAccount = z.infer<typeof ResetAccountSchema>;
 const ResetsSchema = z.object({ accounts: entries(ResetAccountSchema).nullish() });
@@ -609,6 +628,7 @@ function toResets(reset: ResetAccount | undefined): OmpAccount["resets"] {
   }
   if (reset.availableCount <= 0) return null;
   const usableNow = reset.redeemableCount > 0;
+  const offered = reset.credits?.find((credit) => credit.id === reset.nextCreditId);
   return {
     available: reset.availableCount,
     usableNow,
@@ -616,7 +636,37 @@ function toResets(reset: ResetAccount | undefined): OmpAccount["resets"] {
       ? null
       : `OMP can't use a reset on this login right now (${reset.unavailableReason ?? "not redeemable"})`,
     soonestExpiry: reset.soonestExpiry ?? null,
+    ...(offered
+      ? {
+          offered: {
+            // Sent back to be matched, so it is bounded by the schema, never cut.
+            id: offered.id,
+            title: offered.title?.slice(0, 100) || null,
+            clears: (offered.clears ?? []).slice(0, 8).map((limit) => limit.slice(0, 100)),
+            expiresAt: offered.expiresAt?.slice(0, 40) || null,
+          },
+        }
+      : {}),
   };
+}
+
+/**
+ * Whether the unspent, unexpired resets clear different limits (OMP's
+ * `groupResetCreditsByClears`). From 19.8.10 OMP then refuses a target that names no reset.
+ */
+function holdsDifferentKinds(reset: ResetAccount): boolean {
+  const kinds = new Set(
+    (reset.credits ?? [])
+      .filter(
+        (credit) =>
+          credit.status !== "expired" &&
+          credit.status !== "redeemed" &&
+          credit.remainingCount !== 0 &&
+          !(Date.parse(credit.expiresAt ?? "") <= Date.now()),
+      )
+      .map((credit) => [...new Set(credit.clears)].sort().join(",")),
+  );
+  return kinds.size > 1;
 }
 
 /** The ids OMP's account policies select this login by; only known for logins with a reset listing. */
@@ -961,6 +1011,12 @@ export function storeKey(store: OmpStore | undefined): string {
   return JSON.stringify(store ?? {});
 }
 
+/** OMP 19.8.10 added `<id>:<creditId>` reset targets (upstream #19894). */
+async function namesResets(command: OmpCommand): Promise<boolean> {
+  const run = await runOmp(command, ["--version"]);
+  return ompAtLeast(parseCanonicalVersionLine(run.stdout), 19, 8, 10);
+}
+
 function lastLine(text: string): string | undefined {
   return text
     .split("\n")
@@ -1083,6 +1139,7 @@ export class OmpAccounts {
     store: OmpStore | undefined,
     provider: string,
     credentialId: number,
+    creditId?: string,
   ): Promise<{ ok: boolean; message: string }> {
     const command = await this.accountsCommand();
     const account = this.snapshots
@@ -1093,11 +1150,37 @@ export class OmpAccounts {
     if (account?.resets && !account.resets.usableNow) {
       return { ok: false, message: account.resets.blockedReason ?? "OMP can't use a reset now" };
     }
-    const run = await runOmp(
-      command,
-      ["usage", "reset", `${provider}/${credentialId}`],
-      REDEEM_TIMEOUT_MS,
+    // A spent reset is gone, so read what OMP offers now instead of trusting the snapshot.
+    const listed = await runJson(command, ["usage", "reset", "--json"], ResetsSchema).catch(
+      () => null,
     );
+    const reset = listed?.accounts?.find(
+      (entry) => entry.provider === provider && entry.credentialId === credentialId,
+    );
+    const offered = reset?.credits?.find((credit) => credit.id === reset.nextCreditId);
+    if (creditId !== undefined && creditId !== offered?.id) {
+      await this.refreshAfterChange(store);
+      return {
+        ok: false,
+        message: reset
+          ? "The reset on offer changed, so nothing was spent. Check the new one and try again"
+          : "OMP could not confirm which reset is on offer, so nothing was spent. Try again",
+      };
+    }
+    let target = `${provider}/${credentialId}`;
+    // Older OMP reads `<id>:<creditId>` as an unknown account.
+    if (reset && offered && holdsDifferentKinds(reset) && (await namesResets(command))) {
+      if (creditId === undefined) {
+        await this.refreshAfterChange(store);
+        return {
+          ok: false,
+          message:
+            "This login holds different kinds of reset, so nothing was spent. Refresh Paseo to see which one you would spend, then try again",
+        };
+      }
+      target += `:${offered.id}`;
+    }
+    const run = await runOmp(command, ["usage", "reset", target], REDEEM_TIMEOUT_MS);
     const used = run.outcome === "exited" && run.exitCode === 0;
     await this.refreshAfterChange(store);
     if (run.outcome === "timeout") {
