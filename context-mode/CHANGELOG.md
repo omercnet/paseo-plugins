@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.2.2](https://github.com/omercnet/paseo-plugins/compare/paseo-context-mode-v5.2.1...paseo-context-mode-v5.2.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **context-mode:** support analytics schema version 12 ([#873](https://github.com/omercnet/paseo-plugins/issues/873)) ([f6bef07](https://github.com/omercnet/paseo-plugins/commit/f6bef078a9baf42dc390e209fef0da61e8bb37f2))
+* **deps:** update dependency context-mode to v2.2.23 ([#871](https://github.com/omercnet/paseo-plugins/issues/871)) ([9f61e15](https://github.com/omercnet/paseo-plugins/commit/9f61e157a0d6cc7e15fff9f56427857a1587a798))
+
 ## [5.2.1](https://github.com/omercnet/paseo-plugins/compare/paseo-context-mode-v5.2.0...paseo-context-mode-v5.2.1) (2026-12-21)
 
 
