@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.5.1](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.5.0...paseo-omp-v6.5.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **paseo-omp:** keep user-only OMP settings out of workspace settings ([#869](https://github.com/omercnet/paseo-plugins/issues/869)) ([3a4a837](https://github.com/omercnet/paseo-plugins/commit/3a4a837072dc3a3a91a93119e541bedfe9540104))
+
 ## [6.5.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.4.0...paseo-omp-v6.5.0) (2026-12-23)
 
 
