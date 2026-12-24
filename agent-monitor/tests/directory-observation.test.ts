@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import { describe, expect, test, vi } from "vitest";
 import {
   createDebouncedInvalidator,
@@ -86,10 +88,12 @@ describe("directory invalidation observations", () => {
     expect(harness.paseo.agents.list).toHaveBeenCalledWith({
       subscribe: {},
       includeBackground: true,
+      signal: expect.any(AbortSignal),
     });
     expect(harness.paseo.workspaces.list).toHaveBeenCalledWith({
       subscribe: {},
       includeBackground: true,
+      signal: expect.any(AbortSignal),
     });
     expect(invalidate).toHaveBeenCalledTimes(2);
 
@@ -231,5 +235,69 @@ describe("shared retention", () => {
     retainShared({}, "host-a", start);
     retainShared(connection, "host-b", start);
     expect(start).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("subscriptions cancelled before their first snapshot", () => {
+  type Connection = {
+    observe(
+      request: (accept: (value: unknown) => void) => Promise<void>,
+      signal?: AbortSignal,
+    ): { ready: Promise<unknown>; release(): Promise<void> };
+    restore(): void;
+    disconnected(): void;
+  };
+
+  async function connectClient() {
+    const clientPath = createRequire(import.meta.url).resolve("@getpaseo/client");
+    const ownedUrl = new URL("connection/owned.js", pathToFileURL(clientPath));
+    const { OwnedSubscriptions } = (await import(ownedUrl.href)) as {
+      OwnedSubscriptions: new (host: {
+        release(id: string): Promise<void>;
+        failed(error: unknown): void;
+      }) => Connection;
+    };
+    const connection = new OwnedSubscriptions({ release: async () => {}, failed: () => {} });
+    let inFlight: Array<(error: Error) => void> = [];
+    const list = async ({ signal }: { signal?: AbortSignal }) => {
+      const subscription = connection.observe(
+        () => new Promise<void>((_accept, reject) => inFlight.push(reject)),
+        signal,
+      );
+      await subscription.ready;
+      return { subscription };
+    };
+    return {
+      paseo: {
+        agents: { list },
+        workspaces: { list },
+        projects: { subscribe: () => () => {} },
+      } as unknown as PaseoApi,
+      connect() {
+        connection.restore();
+        return inFlight.length;
+      },
+      async drop() {
+        connection.disconnected();
+        const lost = inFlight;
+        inFlight = [];
+        for (const reject of lost) reject(new Error("Host transport failed"));
+        await settleObservations();
+      },
+    };
+  }
+
+  test("are not replayed on later reconnects", async () => {
+    const client = await connectClient();
+    const requestsPerConnect: number[] = [];
+    for (let round = 0; round < 5; round += 1) {
+      const stop = observeDirectoryInvalidation(client.paseo, vi.fn());
+      requestsPerConnect.push(client.connect());
+      await client.drop();
+      stop();
+      await settleObservations();
+    }
+
+    expect(requestsPerConnect).toEqual([2, 2, 2, 2, 2]);
   });
 });

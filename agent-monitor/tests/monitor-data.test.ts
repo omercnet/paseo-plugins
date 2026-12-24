@@ -204,10 +204,15 @@ describe("useAllHostsMonitor", () => {
     const cleanups = hooks.effects.map((effect) => effect()).filter(Boolean);
     await new Promise<void>((resolve) => setImmediate(resolve));
     for (const client of [hostA, hostB]) {
-      expect(client.agents.list).toHaveBeenCalledWith({ subscribe: {}, includeBackground: true });
+      expect(client.agents.list).toHaveBeenCalledWith({
+        subscribe: {},
+        includeBackground: true,
+        signal: expect.any(AbortSignal),
+      });
       expect(client.workspaces.list).toHaveBeenCalledWith({
         subscribe: {},
         includeBackground: true,
+        signal: expect.any(AbortSignal),
       });
     }
     for (const cleanup of cleanups) if (typeof cleanup === "function") cleanup();
