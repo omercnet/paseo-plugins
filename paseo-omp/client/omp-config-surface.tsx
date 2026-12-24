@@ -9,7 +9,7 @@ import { copyText, ExternalLink, Icon, TextInput } from "@getpaseo/plugin/client
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
-import { Pressable, ScrollView, Switch, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { listOmpAgents } from "../shared/omp-agents";
 import { listOmpConfig, type OmpConfig } from "../shared/omp-config";
 import { listOmpModels } from "../shared/omp-models";
@@ -65,6 +65,7 @@ import {
 import { OmpRulesSection } from "./omp-rules-section";
 import { OmpSecuritySection } from "./omp-security-section";
 import { SECURITY_QUERY_KEY } from "./omp-security-state";
+import { EditableScalarValue, type SettingDraft, UserOnlyNotice } from "./omp-setting-value";
 import { OmpSkillsSection } from "./omp-skills-section";
 import { OmpStorePicker } from "./omp-store-picker";
 import { ompStoreKey, useOmpProviders } from "./omp-store-state";
@@ -899,59 +900,6 @@ function StructuredSettingValue({
   );
 }
 
-type SettingDraft = { operation: "set"; value: unknown } | { operation: "reset" };
-
-function EditableScalarValue({
-  setting,
-  draft,
-  disabled,
-  resetLabel,
-  showReset,
-  styles,
-  onSet,
-  onReset,
-}: {
-  setting: OmpSetting;
-  draft: SettingDraft | undefined;
-  disabled: boolean;
-  resetLabel: string;
-  showReset: boolean;
-  styles: OmpConfigStyles;
-  onSet(value: string | boolean): void;
-  onReset(): void;
-}) {
-  const value = draft?.operation === "set" ? draft.value : setting.value;
-  return (
-    <View style={styles.recordList}>
-      {draft?.operation === "reset" ? (
-        <Text style={styles.muted}>{resetLabel} when changes are applied</Text>
-      ) : setting.type === "boolean" ? (
-        <Switch
-          accessibilityLabel={`Toggle ${formatOmpSettingLabel(setting.path)}`}
-          disabled={disabled}
-          value={value === true}
-          onValueChange={onSet}
-        />
-      ) : (
-        <TextInput
-          accessibilityLabel={`Edit ${formatOmpSettingLabel(setting.path)}`}
-          editable={!disabled}
-          keyboardType={setting.type === "number" ? "numeric" : "default"}
-          placeholder="Not set"
-          value={value === undefined || value === null ? "" : String(value)}
-          onChangeText={onSet}
-          style={styles.scalarInput}
-        />
-      )}
-      {showReset ? (
-        <Pressable accessibilityRole="button" disabled={disabled} onPress={onReset}>
-          <Text style={styles.resetAction}>{resetLabel}</Text>
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
 function ConfigurationCategory({
   category,
   styles,
@@ -1087,6 +1035,15 @@ function ConfigurationCategory({
                 />
               ) : complex ? (
                 <StructuredSettingValue setting={setting} styles={styles} />
+              ) : null}
+              {setting.userOnly && !editable ? (
+                <UserOnlyNotice
+                  setting={setting}
+                  draft={draft}
+                  disabled={disabled}
+                  styles={styles}
+                  onReset={() => onDraft(setting.path, { operation: "reset" })}
+                />
               ) : null}
               {setting.description ? (
                 <Text style={styles.settingDescription}>{setting.description}</Text>

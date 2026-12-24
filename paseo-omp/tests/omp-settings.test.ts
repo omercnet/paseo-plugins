@@ -234,12 +234,17 @@ describe("OMP scalar settings updates", () => {
       "tools.approval": { value: {}, type: "record", description: "" },
       "bash.patterns": { value: [], type: "array", description: "" },
       "tools.restrictedFolders": { value: [], type: "array", description: "" },
+      "tools.textToolCalls": { value: false, type: "boolean", description: "" },
+      "tools.textToolCallModels": { value: {}, type: "record", description: "" },
     };
     for (const [path, value] of Object.entries(initial)) values[path].value = value;
     const commands: string[][] = [];
     const dependencies: OmpSettingsDependencies = {
       async resolveExecutable() {
         return "/fake/omp";
+      },
+      async readVersion() {
+        return null;
       },
       async runConfig(_executable, args) {
         commands.push([...args]);
@@ -697,6 +702,141 @@ describe("OMP scalar settings updates", () => {
       path: "temperature",
       message: "OMP rejected this setting change.",
     });
+  });
+
+  /** A project that already holds both user-only settings, on the given OMP release. */
+  async function userOnlyProject(patch: number | null) {
+    const cwd = await mkdtemp(join(tmpdir(), "paseo-omp-settings-"));
+    const file = join(cwd, ".omp", "config.yml");
+    await mkdir(join(cwd, ".omp"), { recursive: true });
+    await writeFile(
+      file,
+      "tools:\n  textToolCalls: true\n  textToolCallModels:\n    local/stub: true\n",
+    );
+    const { dependencies: base } = harness();
+    const dependencies: OmpSettingsDependencies = {
+      ...base,
+      async readVersion() {
+        return patch === null ? null : { major: 19, minor: 8, patch, prerelease: null };
+      },
+      // `config list` run in the project reports the project value as if OMP honored it.
+      async runConfig(executable, args, runCwd) {
+        const result = await base.runConfig(executable, args, runCwd);
+        if (args[0] !== "list" || runCwd !== cwd) return result;
+        const listed = JSON.parse(result.stdout);
+        listed["tools.textToolCalls"].value = true;
+        listed["tools.textToolCallModels"].value = { "local/stub": true };
+        return { ...result, stdout: JSON.stringify(listed) };
+      },
+    };
+    const listed = await listOmpSettingsWithDependencies({ cwd }, dependencies);
+    const update = (
+      change: Parameters<typeof updateOmpSettingsWithDependencies>[0]["changes"][number],
+    ) =>
+      updateOmpSettingsWithDependencies(
+        { cwd, revision: listed.revision ?? "", changes: [change] },
+        dependencies,
+      );
+    const find = (path: string) => listed.settings.find((setting) => setting.path === path);
+    return { cwd, file, dependencies, update, find };
+  }
+
+  test("shows the user's value of a user-only setting and calls the project value ignored", async () => {
+    const project = await userOnlyProject(12);
+    try {
+      expect(project.find("tools.textToolCalls")).toEqual({
+        path: "tools.textToolCalls",
+        type: "boolean",
+        description: "",
+        value: false,
+        userOnly: true,
+        ignoredProjectValue: true,
+      });
+      expect(project.find("tools.textToolCallModels")).toMatchObject({
+        value: {},
+        userOnly: true,
+        ignoredProjectValue: true,
+      });
+      const user = await listOmpSettingsWithDependencies({}, project.dependencies);
+      const userSetting = user.settings.find((setting) => setting.path === "tools.textToolCalls");
+      expect(userSetting?.userOnly).toBeUndefined();
+    } finally {
+      await rm(project.cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses to set a user-only setting for a workspace on OMP 19.8.12", async () => {
+    const project = await userOnlyProject(12);
+    try {
+      const before = await readFile(project.file, "utf8");
+      for (const path of ["tools.textToolCalls", "tools.textToolCallModels"]) {
+        const result = await project.update({ operation: "set", path, value: false });
+        expect(result.appliedPaths).toEqual([]);
+        expect(result.failed).toEqual({
+          path,
+          message: `OMP reads ${path} only from your own settings, so it cannot be set for a workspace.`,
+        });
+      }
+      expect(await readFile(project.file, "utf8")).toBe(before);
+    } finally {
+      await rm(project.cwd, { recursive: true, force: true });
+    }
+  });
+
+  test.each(["tools.textToolCalls", "tools.textToolCallModels"])(
+    "removes an ignored project value of %s on OMP 19.8.12",
+    async (path) => {
+      const project = await userOnlyProject(12);
+      try {
+        const result = await project.update({ operation: "reset", path });
+        expect(result.appliedPaths).toEqual([path]);
+        expect(await readFile(project.file, "utf8")).not.toContain(`${path.split(".")[1]}:`);
+        const after = result.catalog.settings.find((setting) => setting.path === path);
+        expect(after?.ignoredProjectValue).toBe(false);
+      } finally {
+        await rm(project.cwd, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test.each([11, null])("keeps the project override on OMP patch %s", async (patch) => {
+    const project = await userOnlyProject(patch);
+    try {
+      expect(project.find("tools.textToolCalls")).toMatchObject({
+        value: true,
+        workspaceOverride: true,
+      });
+      expect(project.find("tools.textToolCalls")?.userOnly).toBeUndefined();
+      const result = await project.update({
+        operation: "set",
+        path: "tools.textToolCalls",
+        value: false,
+      });
+      expect(result.appliedPaths).toEqual(["tools.textToolCalls"]);
+      expect(await readFile(project.file, "utf8")).toContain("textToolCalls: false");
+    } finally {
+      await rm(project.cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("still sets a user-only setting in the user scope on OMP 19.8.12", async () => {
+    const { commands, dependencies: base } = harness();
+    const dependencies: OmpSettingsDependencies = {
+      ...base,
+      async readVersion() {
+        return { major: 19, minor: 8, patch: 12, prerelease: null };
+      },
+    };
+    const listed = await listOmpSettingsWithDependencies({}, dependencies);
+    const result = await updateOmpSettingsWithDependencies(
+      {
+        revision: listed.revision ?? "",
+        changes: [{ operation: "set", path: "tools.textToolCalls", value: true }],
+      },
+      dependencies,
+    );
+    expect(result.appliedPaths).toEqual(["tools.textToolCalls"]);
+    expect(commands).toContainEqual(["set", "tools.textToolCalls", "--json", "--", "true"]);
   });
 
   test("creates and removes validated workspace overrides without global mutations", async () => {

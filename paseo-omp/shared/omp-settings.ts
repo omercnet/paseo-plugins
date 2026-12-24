@@ -242,6 +242,12 @@ export function structuredSettingType(path: OmpStructuredSettingPath): "array" |
   return ARRAY_STRUCTURED_SETTING_PATHS.includes(path) ? "array" : "record";
 }
 
+/** OMP 19.8.12 and later read these from the user's own settings and ignore a project value. */
+export const OMP_USER_ONLY_SETTING_PATHS: readonly string[] = [
+  "tools.textToolCalls",
+  "tools.textToolCallModels",
+];
+
 export const OmpSettingSchema = z
   .object({
     path: z.string(),
@@ -251,6 +257,10 @@ export const OmpSettingSchema = z
     redacted: z.boolean().optional(),
     configured: z.boolean().optional(),
     workspaceOverride: z.boolean().optional(),
+    /** Workspace scope only: OMP ignores a project value, so `value` is the user's own. */
+    userOnly: z.boolean().optional(),
+    /** A user-only setting the project still holds a value for, which can be removed. */
+    ignoredProjectValue: z.boolean().optional(),
     /** Workspace scope only: the user-level value of a setting whose project value merges with it. */
     userValue: z.unknown().optional(),
   })

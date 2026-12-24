@@ -9,6 +9,7 @@ import {
   type listOmpSettings,
   OMP_SETTING_DESCRIPTIONS,
   OMP_SETTINGS_CATALOG_VERSION,
+  OMP_USER_ONLY_SETTING_PATHS,
   type OmpSetting,
   type OmpSettingType,
   OmpSettingTypeSchema,
@@ -17,6 +18,7 @@ import {
   structuredSettingType,
   type updateOmpSettings,
 } from "../shared/omp-settings";
+import { type OmpVersion, ompAtLeast } from "../shared/provider-diagnostics";
 import { SerialMutationQueue } from "./mutation-queue";
 import { readOmpConfigFrom } from "./omp-config";
 import { currentOmpEnvironment } from "./paths";
@@ -24,6 +26,7 @@ import {
   type BoundedRun,
   buildStatefulCommandEnv,
   defaultSpawn,
+  parseCanonicalVersionLine,
   resolveExecutablePath,
   runBounded,
 } from "./provider-diagnostics";
@@ -62,6 +65,7 @@ export type OmpSettingsUpdateResult = {
 
 export interface OmpSettingsDependencies {
   resolveExecutable(): Promise<string | null>;
+  readVersion(executable: string): Promise<OmpVersion | null>;
   runConfig(executable: string, args: readonly string[], cwd?: string): Promise<BoundedRun>;
   validateProjectConfig(executable: string, path: string): Promise<BoundedRun>;
 }
@@ -235,6 +239,20 @@ async function runOmpConfig(executable: string, args: readonly string[], cwd = p
   );
 }
 
+async function readOmpVersion(executable: string): Promise<OmpVersion | null> {
+  const result = await runBounded(
+    defaultSpawn,
+    executable,
+    ["--version"],
+    buildStatefulCommandEnv(currentOmpEnvironment()),
+    CONFIG_TIMEOUT_MS,
+    KILL_GRACE_MS,
+    MAX_CONFIG_OUTPUT_BYTES,
+    tmpdir(),
+  );
+  return runSucceeded(result) ? parseCanonicalVersionLine(result.stdout) : null;
+}
+
 async function validateOmpProjectConfig(executable: string, path: string): Promise<BoundedRun> {
   return runBounded(
     defaultSpawn,
@@ -250,33 +268,52 @@ async function validateOmpProjectConfig(executable: string, path: string): Promi
 
 export const ompSettingsDependencies: OmpSettingsDependencies = {
   resolveExecutable: resolveOmpExecutable,
+  readVersion: readOmpVersion,
   runConfig: runOmpConfig,
   validateProjectConfig: validateOmpProjectConfig,
 };
 
-/**
- * Project `tools.approval` entries merge with the user's instead of replacing them, so a project
- * editor must know which entries are inherited.
- */
-async function withUserToolPolicies(
+/** The settings without any project layer, or null when OMP cannot list them. */
+async function readUserSettings(
   executable: string,
   dependencies: OmpSettingsDependencies,
-  settings: OmpSetting[],
-): Promise<OmpSetting[]> {
+): Promise<ReadonlyMap<string, OmpSetting> | null> {
   const result = await dependencies.runConfig(executable, ["list", "--json"], tmpdir());
-  if (!runSucceeded(result)) return settings;
+  if (!runSucceeded(result)) return null;
   let listed: unknown;
   try {
     listed = JSON.parse(result.stdout);
   } catch {
-    return settings;
+    return null;
   }
-  const userValue =
-    parseOmpSettingsList(listed).settings.find((setting) => setting.path === "tools.approval")
-      ?.value ?? {};
-  return settings.map((setting) =>
-    setting.path === "tools.approval" ? { ...setting, userValue } : setting,
-  );
+  return new Map(parseOmpSettingsList(listed).settings.map((setting) => [setting.path, setting]));
+}
+
+/**
+ * Adds what a project editor needs from the user's own settings. Project `tools.approval` entries
+ * merge with the user's, so it must know which are inherited. OMP ignores project values of
+ * user-only settings although `config list` reports them, so those show the user's value.
+ */
+async function withUserSettings(
+  executable: string,
+  dependencies: OmpSettingsDependencies,
+  settings: OmpSetting[],
+): Promise<OmpSetting[]> {
+  const user = await readUserSettings(executable, dependencies);
+  const ignoresProject = ompAtLeast(await dependencies.readVersion(executable), 19, 8, 12);
+  return settings.map((setting) => {
+    if (user && setting.path === "tools.approval") {
+      return { ...setting, userValue: user.get(setting.path)?.value ?? {} };
+    }
+    if (!ignoresProject || !OMP_USER_ONLY_SETTING_PATHS.includes(setting.path)) return setting;
+    const { workspaceOverride, value: _projectValue, ...rest } = setting;
+    return {
+      ...rest,
+      value: user?.get(setting.path)?.value,
+      userOnly: true,
+      ignoredProjectValue: workspaceOverride === true,
+    };
+  });
 }
 
 /** Keeps a project `tools.approval` record to what differs from the user's, so inherited rules stay inherited. */
@@ -349,7 +386,7 @@ async function loadCatalog(
       droppedCount: catalog.droppedCount,
       ...(projectPath ? { path: projectPath } : path ? { path } : {}),
       settings: cwd
-        ? await withUserToolPolicies(
+        ? await withUserSettings(
             resolved,
             dependencies,
             await markWorkspaceOverrides(cwd, catalog.settings),
@@ -448,6 +485,19 @@ export async function updateOmpSettingsWithDependencies(
   if (input.cwd) {
     for (const change of input.changes) {
       const setting = byPath.get(change.path);
+      if (setting?.userOnly) {
+        // Removing an ignored project value stays possible, whatever its type.
+        if (change.operation === "reset") continue;
+        return {
+          conflict: false,
+          appliedPaths: [],
+          failed: {
+            path: change.path,
+            message: `OMP reads ${change.path} only from your own settings, so it cannot be set for a workspace.`,
+          },
+          catalog: current,
+        };
+      }
       if (!setting || !isEditableSetting(setting)) {
         return {
           conflict: false,
