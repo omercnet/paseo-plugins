@@ -10,6 +10,13 @@
 
 * **settings:** stop exposing the non-persistent Remember last bucket option
 
+## [5.0.2](https://github.com/omercnet/paseo-plugins/compare/agent-monitor-v5.0.1...agent-monitor-v5.0.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **agent-monitor:** cancel directory lists that never got a snapshot ([#866](https://github.com/omercnet/paseo-plugins/issues/866)) ([@hteo1337](https://github.com/hteo1337)) ([e193bf8](https://github.com/omercnet/paseo-plugins/commit/e193bf868bb762cd1d4e1825fe2dd378324aa4b9))
+
 ## [5.0.1](https://github.com/omercnet/paseo-plugins/compare/agent-monitor-v5.0.0...agent-monitor-v5.0.1) (2026-12-20)
 
 
