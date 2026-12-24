@@ -476,7 +476,7 @@ describe("paseo backend", () => {
 
   test("never deletes an unrelated branch created during a failed launch", async () => {
     const root = makeRoot();
-    const { repoDir, mainSha, prHead } = makeRepo(root);
+    const { repoDir, prHead } = makeRepo(root);
     stubGh(root, "owner/repo", prHead);
     const hookFailure = fakePaseo({
       repoDir,
@@ -498,7 +498,7 @@ describe("paseo backend", () => {
       repoDir: repo2.repoDir,
       worktreeRoot: join(root2, "paseo-wt"),
       prHead: repo2.prHead,
-      checkedOutSha: mainSha,
+      checkedOutSha: repo2.mainSha,
       concurrentBranch: "someone-elses",
     });
     await expect(
