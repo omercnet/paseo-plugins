@@ -15,7 +15,7 @@ import {
 
 const temporaryDirectories: string[] = [];
 
-/** Context Mode 2.2.19 `context.db` layout, with schema 6 through 11 selected by the fixture. */
+/** Context Mode 2.2.19 `context.db` layout, with schema 6 through 12 selected by the fixture. */
 const SCHEMA = `
   CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE events (
@@ -787,6 +787,54 @@ describe("structured Context Mode analytics", () => {
     expect(result.sources).toHaveLength(1);
   });
 
+  test("reads populated schema 12 databases with the source chunk range columns", async () => {
+    const dataDir = await temporaryDataDir();
+    const database = await openDatabase(dataDir, "1111111111111111", {
+      worktree: "/work/current",
+      userVersion: 12,
+      events: [singleCall("mcp:current", "codex", 100, 10)],
+      sources: [
+        {
+          session: "mcp:current",
+          agent: "codex",
+          kind: "path",
+          label: "docs/guide.md",
+          bytes: 2_048,
+          chunks: 4,
+          at: "2026-09-20T10:00:00.000Z",
+        },
+      ],
+    });
+    database.exec(`
+      ALTER TABLE sources ADD COLUMN chunk_lo INTEGER;
+      ALTER TABLE sources ADD COLUMN chunk_hi INTEGER;
+      UPDATE sources SET chunk_lo = 1, chunk_hi = 4;
+    `);
+    database.close();
+
+    const result = await collect(dataDir);
+
+    expect(result.schemaVersion).toBe(2);
+    expect(result.completeness).toBe("complete");
+    expect(result.warnings).toEqual([]);
+    expect(result.totals).toMatchObject({
+      projects: 1,
+      sessions: 1,
+      events: 1,
+      toolCalls: 1,
+      indexedSources: 1,
+      indexedChunks: 4,
+      savingsPercent: 90,
+      byteAccounting: {
+        producedBytes: 100,
+        returnedBytes: 10,
+        savedBytes: 90,
+        indexedBytes: 2_048,
+      },
+    });
+    expect(result.sources).toHaveLength(1);
+  });
+
   test("rejects user_versions older than the oldest known without reading them", async () => {
     const dataDir = await temporaryDataDir();
     for (const [project, userVersion] of [
@@ -809,12 +857,12 @@ describe("structured Context Mode analytics", () => {
       expect.objectContaining({
         code: "unsupported-schema",
         project: "1111111111111111",
-        message: expect.stringContaining("version 5; expected 6 or 7 or 8 or 9 or 10 or 11."),
+        message: expect.stringContaining("version 5; expected 6 or 7 or 8 or 9 or 10 or 11 or 12."),
       }),
       expect.objectContaining({
         code: "unsupported-schema",
         project: "2222222222222222",
-        message: expect.stringContaining("version 0; expected 6 or 7 or 8 or 9 or 10 or 11."),
+        message: expect.stringContaining("version 0; expected 6 or 7 or 8 or 9 or 10 or 11 or 12."),
       }),
     ]);
   });
@@ -822,9 +870,9 @@ describe("structured Context Mode analytics", () => {
   test("reads newer user_versions and warns once about the newest", async () => {
     const dataDir = await temporaryDataDir();
     for (const [project, userVersion] of [
-      ["1111111111111111", 12],
+      ["1111111111111111", 13],
       ["2222222222222222", 14],
-      ["3333333333333333", 11],
+      ["3333333333333333", 12],
     ] as const) {
       const database = await openDatabase(dataDir, project, {
         worktree: `/work/${project}`,
@@ -843,7 +891,7 @@ describe("structured Context Mode analytics", () => {
       {
         code: "unsupported-schema",
         message:
-          "Context Mode database version 14 is newer than this plugin knows (11). Totals may be incomplete. Update the plugin.",
+          "Context Mode database version 14 is newer than this plugin knows (12). Totals may be incomplete. Update the plugin.",
       },
     ]);
   });
@@ -858,7 +906,7 @@ describe("structured Context Mode analytics", () => {
         sandbox_bytes INTEGER, created_at INTEGER);
       CREATE TABLE sources (id INTEGER, worktree TEXT, agent TEXT, kind TEXT, label TEXT,
         bytes_total INTEGER, chunk_count INTEGER, created_ts INTEGER);
-      PRAGMA user_version = 12;
+      PRAGMA user_version = 13;
     `);
     database.close();
 
