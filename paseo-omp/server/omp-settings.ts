@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import type { RpcInput } from "@getpaseo/plugin";
@@ -273,12 +273,21 @@ export const ompSettingsDependencies: OmpSettingsDependencies = {
   validateProjectConfig: validateOmpProjectConfig,
 };
 
-/** The settings without any project layer, or null when OMP cannot list them. */
+/**
+ * The settings without any project layer, or null when OMP cannot list them. OMP reads a project
+ * config from the folder it runs in, so this uses a new empty one instead of the shared temp root.
+ */
 async function readUserSettings(
   executable: string,
   dependencies: OmpSettingsDependencies,
 ): Promise<ReadonlyMap<string, OmpSetting> | null> {
-  const result = await dependencies.runConfig(executable, ["list", "--json"], tmpdir());
+  const scratch = await mkdtemp(join(tmpdir(), "paseo-omp-user-settings-"));
+  let result: BoundedRun;
+  try {
+    result = await dependencies.runConfig(executable, ["list", "--json"], scratch);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
   if (!runSucceeded(result)) return null;
   let listed: unknown;
   try {

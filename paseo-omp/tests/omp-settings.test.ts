@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -629,13 +629,42 @@ describe("OMP scalar settings updates", () => {
     }
   });
 
+  test("reads the user's settings from a new empty folder, not the shared temp root", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "paseo-omp-user-baseline-"));
+    const { dependencies } = harness({ "tools.approval": { bash: "deny" } });
+    const folders: string[] = [];
+    try {
+      const listed = await listOmpSettingsWithDependencies(
+        { cwd },
+        {
+          ...dependencies,
+          async runConfig(executable, args, directory) {
+            if (directory && !directory.includes("paseo-omp-user-baseline-")) {
+              folders.push(directory);
+              expect(directory).not.toBe(tmpdir());
+              expect(await readdir(directory)).toEqual([]);
+            }
+            return dependencies.runConfig(executable, args, directory);
+          },
+        },
+      );
+
+      expect(listed.settings.find((entry) => entry.path === "tools.approval")?.userValue).toEqual({
+        bash: "deny",
+      });
+      expect(folders).toHaveLength(1);
+      await expect(readdir(folders[0] ?? "")).rejects.toThrow();
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
   test("refuses a project tool approval write when the user-level approvals cannot be read", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "paseo-omp-approval-fail-"));
     const { dependencies } = harness({ "tools.approval": { bash: "deny" } });
     const failingLookup: OmpSettingsDependencies = {
       ...dependencies,
       async runConfig(executable, args, directory) {
-        if (directory === tmpdir()) {
+        if (directory?.includes("paseo-omp-user-settings-")) {
           return {
             outcome: "exited",
             stdout: "",
