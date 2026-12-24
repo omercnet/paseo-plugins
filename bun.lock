@@ -10,7 +10,7 @@
     },
     "agent-crew": {
       "name": "@omercnet/paseo-agent-crew",
-      "version": "5.0.1",
+      "version": "5.0.2",
       "devDependencies": {
         "@biomejs/biome": "catalog:",
         "@getpaseo/cli": "catalog:",
@@ -30,7 +30,7 @@
     },
     "agent-monitor": {
       "name": "@omercnet/paseo-agent-monitor",
-      "version": "5.0.1",
+      "version": "5.0.2",
       "devDependencies": {
         "@biomejs/biome": "catalog:",
         "@getpaseo/cli": "catalog:",
@@ -71,7 +71,7 @@
       "name": "@omercnet/paseo-context-mode",
       "version": "5.2.1",
       "dependencies": {
-        "context-mode": "2.2.22",
+        "context-mode": "2.2.23",
       },
       "devDependencies": {
         "@biomejs/biome": "catalog:",
@@ -162,7 +162,7 @@
     },
     "paseo-omp": {
       "name": "@omercnet/paseo-omp",
-      "version": "6.5.0",
+      "version": "6.5.1",
       "dependencies": {
         "yaml": "^2.9.0",
       },
@@ -998,7 +998,7 @@
 
     "content-type": ["content-type@1.0.5", "", {}, "sha512-nTjqfcBFEipKdXCv4YDQWCfmcLZKm81ldF0pAopTvyrFGVbcR6P/VAAd5G7N+0tTr8QqiU0tFadD6FK4NtJwOA=="],
 
-    "context-mode": ["context-mode@2.2.22", "", { "bin": { "context-mode": "cli.mjs" } }, "sha512-XEtnhYmh5AYNgLq6e/T1uuh12XtvF25fp0+M3UUP8ULXYRtrJ7Ec8QdMzGPg5RCvi8+s9qIhR29cJq16/+DUGA=="],
+    "context-mode": ["context-mode@2.2.23", "", { "bin": { "context-mode": "cli.mjs" } }, "sha512-gEYxWwYneMwzwPyooGuDniTEVZIvM8eBlGOtaANLxwUoEze0+CeKFvUruGGhfxTSTcjDSFTagoGx88Tx0tQ5tQ=="],
 
     "conventional-changelog-conventionalcommits": ["conventional-changelog-conventionalcommits@6.1.0", "", { "dependencies": { "compare-func": "^2.0.0" } }, "sha512-3cS3GEtR78zTfMzk0AizXKKIdN4OvSh7ibNz6/DPbhWWQu7LqE/8+/GqSodV+sywUR2gpJAdP/1JFf4XtN7Zpw=="],
 
