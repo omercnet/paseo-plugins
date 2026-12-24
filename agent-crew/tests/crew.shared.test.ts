@@ -313,6 +313,17 @@ function directoryObservation() {
 }
 
 describe("listenToCrewDirectory", () => {
+  test("cancels lists still waiting for their first snapshot", () => {
+    const list = vi.fn((_options: { signal: AbortSignal }) => new Promise<never>(() => {}));
+    const paseo = { agents: { list }, workspaces: { list } } as unknown as Parameters<
+      typeof listenToCrewDirectory
+    >[0];
+
+    listenToCrewDirectory(paseo, vi.fn())();
+
+    expect(list.mock.calls.map(([options]) => options.signal.aborted)).toEqual([true, true]);
+  });
+
   test("requests owned observations and invalidates from snapshots and updates", async () => {
     const agents = directoryObservation();
     const workspaces = directoryObservation();
@@ -331,10 +342,12 @@ describe("listenToCrewDirectory", () => {
     expect(agents.list).toHaveBeenCalledWith({
       filter: { includeBackground: true },
       subscribe: {},
+      signal: expect.any(AbortSignal),
     });
     expect(workspaces.list).toHaveBeenCalledWith({
       filter: { includeBackground: true },
       subscribe: {},
+      signal: expect.any(AbortSignal),
     });
     expect(invalidate).toHaveBeenCalledTimes(2);
 
