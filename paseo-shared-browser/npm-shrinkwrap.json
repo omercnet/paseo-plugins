@@ -8,7 +8,7 @@
       "name": "@omercnet/paseo-shared-browser",
       "version": "5.0.3",
       "dependencies": {
-        "@getpaseo/plugin": "0.22.2",
+        "@getpaseo/plugin": "0.22.3",
         "@modelcontextprotocol/sdk": "1.32.3",
         "agent-browser": "0.45.1",
         "esbuild": "0.28.2",
@@ -545,22 +545,22 @@
       }
     },
     "node_modules/@getpaseo/client": {
-      "version": "0.22.2",
-      "resolved": "https://registry.npmjs.org/@getpaseo/client/-/client-0.22.2.tgz",
-      "integrity": "sha512-op48QaF8NQh0BX0EcEKxVKdZwcfOjc42T0IVhwQuCcs01RrT1bSPlvqnPOr3ub37yJOsxh+xd8pMPXnD5hpWNQ==",
+      "version": "0.22.3",
+      "resolved": "https://registry.npmjs.org/@getpaseo/client/-/client-0.22.3.tgz",
+      "integrity": "sha512-tbSZ1422ZFb2U1rk9lYz9grts92ItDk2gbBmySoxNzBsXbXXUuFUUJUuIWhmoBaNXCAGQAoUg78fQ6dk1s2PqQ==",
       "license": "Apache-2.0",
       "peer": true,
       "dependencies": {
-        "@getpaseo/protocol": "0.22.2",
-        "@getpaseo/relay": "0.22.2",
+        "@getpaseo/protocol": "0.22.3",
+        "@getpaseo/relay": "0.22.3",
         "ws": "8.23.2",
         "zod": "4.6.7"
       }
     },
     "node_modules/@getpaseo/plugin": {
-      "version": "0.22.2",
-      "resolved": "https://registry.npmjs.org/@getpaseo/plugin/-/plugin-0.22.2.tgz",
-      "integrity": "sha512-fGAniH9gyyrJUBoFee41fFSi9WHAUcYRlNwfvPQ82/ePbsTd3ePOa0FrrCKL7ZFPo0c6V9N7kKvanrBDPCdWJg==",
+      "version": "0.22.3",
+      "resolved": "https://registry.npmjs.org/@getpaseo/plugin/-/plugin-0.22.3.tgz",
+      "integrity": "sha512-334pPYcF38eoTGldE1S4O1UARJfJu2QOn2t3wKIoPHa9HP0DAMJxAhAE8QcvhO/s3+KedP8giIaTGSyUhpF14A==",
       "license": "Apache-2.0",
       "dependencies": {
         "@agentclientprotocol/sdk": "1.4.0",
@@ -568,8 +568,8 @@
         "use-sync-external-store": "1.6.0"
       },
       "peerDependencies": {
-        "@getpaseo/client": "0.22.2",
-        "@getpaseo/protocol": "0.22.2",
+        "@getpaseo/client": "0.22.3",
+        "@getpaseo/protocol": "0.22.3",
         "react": ">=19.1.0 <20",
         "react-native": ">=0.81.5",
         "zod": "4.6.7"
@@ -581,9 +581,9 @@
       }
     },
     "node_modules/@getpaseo/protocol": {
-      "version": "0.22.2",
-      "resolved": "https://registry.npmjs.org/@getpaseo/protocol/-/protocol-0.22.2.tgz",
-      "integrity": "sha512-AOvBMAFBecDu9MdKiF3Sozb4JyT5ldSVbh09Pknl2w79yJ4+14nNC2Z6i7RXWB3BGPCWsWheeNealVwlkBYCCA==",
+      "version": "0.22.3",
+      "resolved": "https://registry.npmjs.org/@getpaseo/protocol/-/protocol-0.22.3.tgz",
+      "integrity": "sha512-5GKbeQhvPT68RDT/q/4qUxbiU2yTwkuJqyHpXC3aX7zn83AfcRhC+X1q+haFkwM1zAeCL7gQTJDVhfmS1ULB3Q==",
       "license": "Apache-2.0",
       "peer": true,
       "dependencies": {
@@ -592,9 +592,9 @@
       }
     },
     "node_modules/@getpaseo/relay": {
-      "version": "0.22.2",
-      "resolved": "https://registry.npmjs.org/@getpaseo/relay/-/relay-0.22.2.tgz",
-      "integrity": "sha512-8qaB3YVBCkoVsFw9BaoCZOJXb4ZDTafK0sIfpKEzUV9sO+U5OQbESI3XGMtPB8ASnvFhjf1c5VimEBtBHQhThw==",
+      "version": "0.22.3",
+      "resolved": "https://registry.npmjs.org/@getpaseo/relay/-/relay-0.22.3.tgz",
+      "integrity": "sha512-DFMsyL/kCipXstNWS/d6NljqCDWAgXZ3mbgUArY/PZB44j2DU8YWgwRubV348cerZm2x8SCnwED+3fZdZbKLXg==",
       "license": "Apache-2.0",
       "peer": true,
       "dependencies": {
@@ -607,12 +607,12 @@
       }
     },
     "node_modules/@hono/node-server": {
-      "version": "2.1.13",
-      "resolved": "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.13.tgz",
-      "integrity": "sha512-/GunSCimhJKMmv3jREzs5qk1DlWxjETtyxlqsQBSEsG7LUUeVpD2VEwrDsCqU4jdedRodnhJpOHW/64iugnQiw==",
+      "version": "2.2.0",
+      "resolved": "https://registry.npmjs.org/@hono/node-server/-/node-server-2.2.0.tgz",
+      "integrity": "sha512-eRiJ2DMgLE5RPSUmU/MApJpXf5TqK3RnGdqXldPExzX/90FdXN4o92r4TDSXowMSEJ6HSNJB6XfBiuiGsqdP4g==",
       "license": "MIT",
       "engines": {
-        "node": ">=20"
+        "node": ">=22.12.0"
       },
       "peerDependencies": {
         "hono": "^4 || ^5.0.0-0"
