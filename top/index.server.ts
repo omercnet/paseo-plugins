@@ -7,6 +7,7 @@ import { heavyNotification, heavyTransitions } from "./server/heavy";
 import { createOwnership } from "./server/names";
 import { SCAN_EVERY_MS, sessionRules } from "./server/processes";
 import { startSampler } from "./server/usage";
+import { hostUsageSource } from "./server/usage-source";
 import { type TopSettings, topSettings } from "./shared/settings";
 import { getUsage } from "./shared/usage";
 
@@ -24,6 +25,7 @@ export default function contribute(server: PluginServerContext) {
   const unsubscribe = settings.subscribe(apply);
 
   const sampler = startSampler({ rules: () => sessionRules(config) });
+  server.registerUsageSource(hostUsageSource(sampler.usage));
   const ownSessions = createOwnership();
   // Only handlers receive the daemon API; the heavy-session watcher uses the one they were given.
   let paseo: PluginHandlerContext["paseo"] | null = null;

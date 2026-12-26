@@ -1,5 +1,5 @@
 import type { PaseoApi } from "@getpaseo/client";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginServerContext, UsageSourceRegistration } from "@getpaseo/plugin/server";
 import { describe, expect, it, vi } from "vitest";
 import contribute from "../index.server";
 import { SCAN_EVERY_MS } from "../server/processes";
@@ -38,8 +38,10 @@ function setup(sessions: Session[] | null, notify = true) {
   const handle = vi.fn();
   const send = vi.fn().mockResolvedValue({ status: "sent", notificationId: "n1" });
   const values = { ...topSettings.schema.parse({}), notify };
+  const registerUsageSource = vi.fn();
   const cleanup = contribute({
     handle,
+    registerUsageSource,
     notifications: { send },
     registerSettings: () => ({
       read: async () => ({ status: "ready", revision: "r1", values }),
@@ -64,7 +66,7 @@ function setup(sessions: Session[] | null, notify = true) {
     },
   } as unknown as PaseoApi;
   const handler = handle.mock.calls[0]?.[1] as (input: object, ctx: { paseo: PaseoApi }) => unknown;
-  return { stop, cleanup, call: () => handler({}, { paseo }), list, send };
+  return { stop, cleanup, call: () => handler({}, { paseo }), list, send, registerUsageSource };
 }
 
 describe("server entry", () => {
@@ -95,6 +97,19 @@ describe("server entry", () => {
     const { call, list } = setup(null);
     expect(await call()).toMatchObject({ sessions: null });
     expect(list).not.toHaveBeenCalled();
+  });
+
+  it("adds the host to Paseo's Usage page, reading the same sampler", async () => {
+    const source = setup(null).registerUsageSource.mock.calls[0]?.[0] as UsageSourceRegistration;
+    const [account] = await source.discover({ kind: "global" });
+    expect(await source.fetch(account?.input)).toMatchObject({
+      status: "available",
+      windows: [
+        { id: "cpu", usedPct: 1 },
+        { id: "memory", usedPct: 2 },
+        { id: "disk", usedPct: 3 },
+      ],
+    });
   });
 
   it("stops the sampler when the plugin is torn down", () => {

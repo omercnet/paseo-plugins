@@ -27,6 +27,7 @@ Verify against an isolated daemon, never the default one:
 - `shared/settings.ts`: the host settings document (heavy rule, notifications, list length).
 - `shared/format.ts`: number and name formatting used by both runtimes.
 - `server/usage.ts`: CPU, memory, disk and I/O readers, and the sampler with its history ring.
+- `server/usage-source.ts`: the host as an entry of Paseo's Usage page.
 - `server/processes.ts`: `/proc` scan, attribution of processes to agent sessions, the session tracker, and the heavy rule.
 - `server/platform.ts`: the macOS (`ps`) and Windows (PowerShell, PEB environment read) process listers.
 - `server/names.ts`: joins agent, workspace and provider names onto sessions, and caps the list.
