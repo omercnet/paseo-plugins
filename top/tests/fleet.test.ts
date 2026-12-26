@@ -2,7 +2,7 @@ import { useHosts } from "@getpaseo/plugin/client";
 import { useQueries } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { joinFleet, useFleet } from "../client/fleet";
+import { ANSWER_MS, joinFleet, useFleet } from "../client/fleet";
 import { type HostStatus, highest, hostReadings, type Reading } from "../shared/fleet";
 import type { Usage } from "../shared/usage";
 
@@ -28,7 +28,7 @@ const host = (serverId: string, online = true): HostStatus => ({
 });
 const read = (data?: Usage, rest: Partial<Reading> = {}): Reading => ({
   data,
-  isPending: false,
+  isFetched: true,
   isError: false,
   ...rest,
 });
@@ -58,8 +58,9 @@ describe("hostReadings", () => {
   });
 
   it("calls a host silent only once nothing is still loading", () => {
-    expect(states([host("a")], [read(undefined, { isPending: true })])).toEqual(["a:loading"]);
+    expect(states([host("a")], [read(undefined, { isFetched: false })])).toEqual(["a:loading"]);
     expect(states([host("a")], [read(usage(undefined))])).toEqual(["a:silent"]);
+    expect(states([host("a")], [read(undefined, { isError: true })])).toEqual(["a:silent"]);
   });
 });
 
@@ -104,6 +105,37 @@ describe("joinFleet", () => {
     useFleet();
     expect(polled()).toHaveLength(1);
     leave[1]?.();
+  });
+
+  it("fails the read of a host that hangs, so its last numbers do not stay live", async () => {
+    vi.useFakeTimers();
+    const leave = joinFleet(() => new Promise(() => undefined));
+    try {
+      useFleet();
+      const settled = vi.fn();
+      const reading = polled()[0]?.queryFn().catch(settled);
+      await vi.advanceTimersByTimeAsync(ANSWER_MS - 1);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await reading;
+      expect(settled).toHaveBeenCalledOnce();
+    } finally {
+      leave();
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves no timer behind once the host answers", async () => {
+    vi.useFakeTimers();
+    const leave = joinFleet(async () => usage("a"));
+    try {
+      useFleet();
+      await polled()[0]?.queryFn();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      leave();
+      vi.useRealTimers();
+    }
   });
 
   it("tells an open screen when a host joins or leaves", () => {

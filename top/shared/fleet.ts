@@ -10,7 +10,8 @@ export interface HostStatus {
 /** What one plugin instance last read from its own host. */
 export interface Reading {
   data?: Usage;
-  isPending: boolean;
+  /** Whether it has answered or failed at least once. */
+  isFetched: boolean;
   isError: boolean;
 }
 
@@ -35,7 +36,7 @@ export function hostReadings(
       data?.hostId ? [[data.hostId, isError ? null : data] as const] : [],
     ),
   );
-  const pending = readings.some((reading) => reading.isPending);
+  const pending = readings.some((reading) => !reading.isFetched);
   const entries = hosts.map((host): HostReading => {
     if (!host.online) return { ...host, state: "offline", usage: null };
     const usage = byHost.get(host.serverId) ?? null;

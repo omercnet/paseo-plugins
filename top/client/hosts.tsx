@@ -1,5 +1,9 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import type { PluginScreenProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import {
+  type PluginScreenProps,
+  type PluginSidebarItemProps,
+  useHosts,
+} from "@getpaseo/plugin/client";
 import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { type HostReading, type HostState, highest } from "../shared/fleet";
@@ -21,7 +25,9 @@ const STATE: Record<Exclude<HostState, "live">, string> = {
   offline: "Not connected",
 };
 
+/** Only with two hosts or more: for a single one the Top screen already shows everything. */
 export function HostsSidebarItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
+  if (useHosts().length < 2) return null;
   return (
     <SidebarRow
       icon="Server"

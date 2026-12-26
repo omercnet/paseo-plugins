@@ -1,7 +1,8 @@
-import type {
-  PluginChatFooterItemProps,
-  PluginScreenProps,
-  PluginSidebarItemProps,
+import {
+  type PluginChatFooterItemProps,
+  type PluginScreenProps,
+  type PluginSidebarItemProps,
+  useHosts,
 } from "@getpaseo/plugin/client";
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +10,7 @@ import { AgentLoad } from "../client/chat-footer";
 import { useFleet } from "../client/fleet";
 import { TopFooter } from "../client/footer";
 import { Dial, Sparkline } from "../client/gauge";
-import { HostsScreen } from "../client/hosts";
+import { HostsScreen, HostsSidebarItem } from "../client/hosts";
 import { TopPopover } from "../client/popover";
 import { TopScreen, TopView, type TopViewProps, UsageView } from "../client/screen";
 import { Sessions } from "../client/sessions";
@@ -29,6 +30,7 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   ScrollView: "ScrollView",
   SidebarRow: "SidebarRow",
 }));
+vi.mock("@getpaseo/plugin/client", () => ({ useHosts: vi.fn() }));
 vi.mock("../client/gauge", () => ({ Dial: () => null, Sparkline: () => null }));
 vi.mock("../client/fleet", () => ({ useFleet: vi.fn() }));
 vi.mock("../client/usage", () => ({ SCREEN_ID: "usage", useUsage: vi.fn() }));
@@ -478,6 +480,33 @@ describe("sessions list", () => {
       elements(sessions([session({ provider })])).filter((el) => el.type === "ProviderIcon");
     expect(icons("claude").map((el) => el.props.provider)).toEqual(["claude"]);
     expect(icons(null)).toEqual([]);
+  });
+});
+
+describe("All hosts sidebar item", () => {
+  const item = (count: number) => {
+    vi.mocked(useHosts).mockReturnValue(
+      Array.from({ length: count }, (_, n) => ({
+        serverId: `h${n}`,
+        label: `Host ${n}`,
+        status: "online" as const,
+      })),
+    );
+    const openScreen = vi.fn();
+    const props = { currentScreen: null, openScreen } as unknown as PluginSidebarItemProps;
+    return { row: HostsSidebarItem(props) as El | null, openScreen };
+  };
+
+  it("stays out of the sidebar with a single host", () => {
+    expect(item(0).row).toBeNull();
+    expect(item(1).row).toBeNull();
+  });
+
+  it("opens the screen from two hosts on", () => {
+    const { row, openScreen } = item(2);
+    const press = row?.props.onPress as (() => void) | undefined;
+    press?.();
+    expect(openScreen).toHaveBeenCalledWith({ screenId: "hosts" });
   });
 });
 
