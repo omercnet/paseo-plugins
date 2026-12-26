@@ -8,7 +8,7 @@
       "name": "@omercnet/paseo-shared-browser",
       "version": "5.0.3",
       "dependencies": {
-        "@getpaseo/plugin": "0.22.3",
+        "@getpaseo/plugin": "0.22.4",
         "@modelcontextprotocol/sdk": "1.32.3",
         "agent-browser": "0.45.1",
         "esbuild": "0.28.2",
@@ -545,22 +545,22 @@
       }
     },
     "node_modules/@getpaseo/client": {
-      "version": "0.22.3",
-      "resolved": "https://registry.npmjs.org/@getpaseo/client/-/client-0.22.3.tgz",
-      "integrity": "sha512-tbSZ1422ZFb2U1rk9lYz9grts92ItDk2gbBmySoxNzBsXbXXUuFUUJUuIWhmoBaNXCAGQAoUg78fQ6dk1s2PqQ==",
+      "version": "0.22.4",
+      "resolved": "https://registry.npmjs.org/@getpaseo/client/-/client-0.22.4.tgz",
+      "integrity": "sha512-C/+t2hpz3SI0+ASEIHw/nn5PpVWPrWTJMAwkh9zyRw76A4wMn03OKB86qOA+YAOcfGADnoWR7q5ggkiQmkzOTg==",
       "license": "Apache-2.0",
       "peer": true,
       "dependencies": {
-        "@getpaseo/protocol": "0.22.3",
-        "@getpaseo/relay": "0.22.3",
+        "@getpaseo/protocol": "0.22.4",
+        "@getpaseo/relay": "0.22.4",
         "ws": "8.23.2",
         "zod": "4.6.7"
       }
     },
     "node_modules/@getpaseo/plugin": {
-      "version": "0.22.3",
-      "resolved": "https://registry.npmjs.org/@getpaseo/plugin/-/plugin-0.22.3.tgz",
-      "integrity": "sha512-334pPYcF38eoTGldE1S4O1UARJfJu2QOn2t3wKIoPHa9HP0DAMJxAhAE8QcvhO/s3+KedP8giIaTGSyUhpF14A==",
+      "version": "0.22.4",
+      "resolved": "https://registry.npmjs.org/@getpaseo/plugin/-/plugin-0.22.4.tgz",
+      "integrity": "sha512-tMboCCmWhtKOWM0Q++d91FmeiRW88BdXII/kvUFkUBCW5qGwzJx8KhrIoSwgVpw9Oz+gBO/Nu5mPGtHL5u1xgA==",
       "license": "Apache-2.0",
       "dependencies": {
         "@agentclientprotocol/sdk": "1.4.0",
@@ -568,8 +568,8 @@
         "use-sync-external-store": "1.6.0"
       },
       "peerDependencies": {
-        "@getpaseo/client": "0.22.3",
-        "@getpaseo/protocol": "0.22.3",
+        "@getpaseo/client": "0.22.4",
+        "@getpaseo/protocol": "0.22.4",
         "react": ">=19.1.0 <20",
         "react-native": ">=0.81.5",
         "zod": "4.6.7"
@@ -581,9 +581,9 @@
       }
     },
     "node_modules/@getpaseo/protocol": {
-      "version": "0.22.3",
-      "resolved": "https://registry.npmjs.org/@getpaseo/protocol/-/protocol-0.22.3.tgz",
-      "integrity": "sha512-5GKbeQhvPT68RDT/q/4qUxbiU2yTwkuJqyHpXC3aX7zn83AfcRhC+X1q+haFkwM1zAeCL7gQTJDVhfmS1ULB3Q==",
+      "version": "0.22.4",
+      "resolved": "https://registry.npmjs.org/@getpaseo/protocol/-/protocol-0.22.4.tgz",
+      "integrity": "sha512-3anZ2aJHrOfuh7DZXPXF9wUgngKOz2Cjx5ZRKbTavZrfLiDoIDSg2dm62G1tKZxkJlttQC/Ryw70y27iD7w0NA==",
       "license": "Apache-2.0",
       "peer": true,
       "dependencies": {
@@ -592,9 +592,9 @@
       }
     },
     "node_modules/@getpaseo/relay": {
-      "version": "0.22.3",
-      "resolved": "https://registry.npmjs.org/@getpaseo/relay/-/relay-0.22.3.tgz",
-      "integrity": "sha512-DFMsyL/kCipXstNWS/d6NljqCDWAgXZ3mbgUArY/PZB44j2DU8YWgwRubV348cerZm2x8SCnwED+3fZdZbKLXg==",
+      "version": "0.22.4",
+      "resolved": "https://registry.npmjs.org/@getpaseo/relay/-/relay-0.22.4.tgz",
+      "integrity": "sha512-4b4+RLlEolulQrsxqMRS+MaecAjZNbB09Ip1B8OeNYBv3PTLUF5rSjgICmFEIRASr2J7mWXwr2hoHdKNSqxCFw==",
       "license": "Apache-2.0",
       "peer": true,
       "dependencies": {
@@ -1177,9 +1177,9 @@
       }
     },
     "node_modules/fast-deep-equal": {
-      "version": "3.1.3",
-      "resolved": "https://registry.npmjs.org/fast-deep-equal/-/fast-deep-equal-3.1.3.tgz",
-      "integrity": "sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==",
+      "version": "3.1.5",
+      "resolved": "https://registry.npmjs.org/fast-deep-equal/-/fast-deep-equal-3.1.5.tgz",
+      "integrity": "sha512-FtbypQDYF6ec2oKHa0VSv9i/6OLyorn5YhL0q72e4VVu8Inec6UaCbRBhvEVluXXr6JO3Y/612ajh9VnS1N2wQ==",
       "license": "MIT"
     },
     "node_modules/fast-uri": {
