@@ -4,6 +4,7 @@ import type {
   PluginSettingsState,
 } from "@getpaseo/plugin/server";
 import { heavyNotification, heavyTransitions } from "./server/heavy";
+import { readHostId } from "./server/host-id";
 import { createOwnership } from "./server/names";
 import { SCAN_EVERY_MS, sessionRules } from "./server/processes";
 import { startSampler } from "./server/usage";
@@ -25,14 +26,15 @@ export default function contribute(server: PluginServerContext) {
 
   const sampler = startSampler({ rules: () => sessionRules(config) });
   const ownSessions = createOwnership();
+  const hostId = readHostId(server);
   // Only handlers receive the daemon API; the heavy-session watcher uses the one they were given.
   let paseo: PluginHandlerContext["paseo"] | null = null;
   server.handle(getUsage, async (_input, context) => {
     paseo = context.paseo;
     const usage = sampler.usage();
-    if (!usage.sessions) return usage;
+    if (!usage.sessions) return { ...usage, hostId: await hostId };
     const own = await ownSessions(context.paseo, usage.sessions, usage.other, config?.sessions);
-    return { ...usage, ...own };
+    return { ...usage, ...own, hostId: await hostId };
   });
 
   const turnedHeavy = heavyTransitions();

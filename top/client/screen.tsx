@@ -7,9 +7,9 @@ import type {
 } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { formatPercent, formatRate } from "../shared/format";
-import { HISTORY_EVERY_MS, HISTORY_LENGTH, type Sample } from "../shared/usage";
+import { HISTORY_EVERY_MS, HISTORY_LENGTH, type Sample, type Usage } from "../shared/usage";
 import { zoneColor } from "./format";
 import { Dial, Sparkline } from "./gauge";
 import { type SessionSort, Sessions, toSessionSort } from "./sessions";
@@ -79,15 +79,46 @@ export function TopPanel({ theme, host, layout, navigation, tab }: PluginWorkspa
   );
 }
 
-/** Dials, their history and the session list of one host, for both the screen and the panel. */
-export function TopView({ theme, layout, host, navigation, sort, onSort }: TopViewProps) {
+/** The host the screen or panel belongs to. */
+export function TopView({ host, navigation, ...props }: TopViewProps) {
   const usage = useUsage(host.id);
-  const history = usage.data?.history ?? [];
+  return (
+    <UsageView
+      {...props}
+      label={host.label}
+      usage={usage.data ?? null}
+      failed={usage.isError}
+      onOpenAgent={navigation ? (agentId) => navigation.openAgent({ agentId }) : undefined}
+    />
+  );
+}
+
+interface UsageViewProps extends Pick<TopViewProps, "theme" | "layout" | "sort" | "onSort"> {
+  label: string;
+  usage: Usage | null;
+  failed: boolean;
+  onBack?: () => void;
+  onOpenAgent?: (agentId: string) => void;
+}
+
+/** Dials, their history and the session list of one host. */
+export function UsageView({
+  theme,
+  layout,
+  label: hostLabel,
+  usage,
+  failed,
+  onBack,
+  onOpenAgent,
+  sort,
+  onSort,
+}: UsageViewProps) {
+  const history = usage?.history ?? [];
   const dial = layout.compact ? 156 : 200;
   const inner = dial;
   const io = history.map((sample) => sample.io);
   // The live reading is fresher than the newest history point, so it counts toward the peak too.
-  const peak = [...io, usage.data?.io ?? null].reduce<number | null>(
+  const peak = [...io, usage?.io ?? null].reduce<number | null>(
     (max, value) => (value === null ? max : Math.max(max ?? 0, value)),
     null,
   );
@@ -100,24 +131,28 @@ export function TopView({ theme, layout, host, navigation, sort, onSort }: TopVi
       contentContainerStyle={{ padding: layout.compact ? 16 : 24, gap: 20 }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-        <Icon name="Activity" size={22} color={theme.colors.foreground} />
+        {onBack ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="All hosts" onPress={onBack}>
+            <Icon name="ArrowLeft" size={22} color={theme.colors.foreground} />
+          </Pressable>
+        ) : (
+          <Icon name="Activity" size={22} color={theme.colors.foreground} />
+        )}
         <Text style={{ color: theme.colors.foreground, fontSize: layout.compact ? 20 : 26 }}>
-          {host.label}
+          {hostLabel}
         </Text>
         <View
           accessible
-          accessibilityLabel={
-            usage.isError ? "Usage unavailable" : usage.data ? "Usage live" : "Usage loading"
-          }
+          accessibilityLabel={failed ? "Usage unavailable" : usage ? "Usage live" : "Usage loading"}
           style={{
             width: 8,
             height: 8,
             borderRadius: 4,
-            backgroundColor: usage.isError ? theme.colors.statusDanger : theme.colors.statusSuccess,
+            backgroundColor: failed ? theme.colors.statusDanger : theme.colors.statusSuccess,
           }}
         />
       </View>
-      {usage.isError && (
+      {failed && (
         <Text style={{ color: theme.colors.statusDanger }}>
           Usage is unavailable. Check that the top plugin is running on this host.
         </Text>
@@ -131,7 +166,7 @@ export function TopView({ theme, layout, host, navigation, sort, onSort }: TopVi
         }}
       >
         {DIALS.map(({ label, icon, pick }) => {
-          const value = usage.data ? pick(usage.data) : null;
+          const value = usage ? pick(usage) : null;
           return (
             <Card key={label} theme={theme} width={dial + 32}>
               <Dial
@@ -173,7 +208,7 @@ export function TopView({ theme, layout, host, navigation, sort, onSort }: TopVi
                 fontVariant: ["tabular-nums"],
               }}
             >
-              {formatRate(usage.data?.io ?? null)}
+              {formatRate(usage?.io ?? null)}
             </Text>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
               {`peak ${formatRate(peak)}`}
@@ -189,12 +224,12 @@ export function TopView({ theme, layout, host, navigation, sort, onSort }: TopVi
           />
         </Card>
       </View>
-      {usage.data && (
+      {usage && (
         <Sessions
           theme={theme}
-          sessions={usage.data.sessions}
-          other={usage.data.other}
-          onOpenAgent={navigation ? (agentId) => navigation.openAgent({ agentId }) : undefined}
+          sessions={usage.sessions}
+          other={usage.other}
+          onOpenAgent={onOpenAgent}
           sort={sort}
           onSort={onSort}
         />

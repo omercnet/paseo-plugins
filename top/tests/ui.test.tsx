@@ -6,12 +6,15 @@ import type {
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentLoad } from "../client/chat-footer";
+import { useFleet } from "../client/fleet";
 import { TopFooter } from "../client/footer";
 import { Dial, Sparkline } from "../client/gauge";
+import { HostsScreen } from "../client/hosts";
 import { TopPopover } from "../client/popover";
-import { TopScreen, TopView, type TopViewProps } from "../client/screen";
+import { TopScreen, TopView, type TopViewProps, UsageView } from "../client/screen";
 import { Sessions } from "../client/sessions";
 import { useUsage } from "../client/usage";
+import type { HostReading } from "../shared/fleet";
 import type { Session } from "../shared/usage";
 
 vi.mock("react-native", () => ({
@@ -27,6 +30,7 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   SidebarRow: "SidebarRow",
 }));
 vi.mock("../client/gauge", () => ({ Dial: () => null, Sparkline: () => null }));
+vi.mock("../client/fleet", () => ({ useFleet: vi.fn() }));
 vi.mock("../client/usage", () => ({ SCREEN_ID: "usage", useUsage: vi.fn() }));
 
 const theme = {
@@ -107,8 +111,8 @@ const footer = (over: Partial<PluginSidebarItemProps> = {}) =>
     ...over,
   } as unknown as PluginSidebarItemProps);
 
-const screen = (over: object = {}) =>
-  TopView({
+const screen = (over: object = {}) => {
+  const view = TopView({
     theme,
     layout: { compact: false, platform: "web" },
     host: { id: "a", label: "Box A" },
@@ -116,6 +120,8 @@ const screen = (over: object = {}) =>
     onSort: vi.fn(),
     ...over,
   } as unknown as TopViewProps);
+  return UsageView(view.props);
+};
 
 beforeEach(() => vi.mocked(useUsage).mockReset());
 
@@ -472,5 +478,64 @@ describe("sessions list", () => {
       elements(sessions([session({ provider })])).filter((el) => el.type === "ProviderIcon");
     expect(icons("claude").map((el) => el.props.provider)).toEqual(["claude"]);
     expect(icons(null)).toEqual([]);
+  });
+});
+
+describe("All hosts screen", () => {
+  const entry = (serverId: string, over: Partial<HostReading> = {}): HostReading => ({
+    serverId,
+    label: `Box ${serverId}`,
+    online: true,
+    state: "live",
+    usage: usage({ sessions: [session({ agentId: `agent-${serverId}`, heavy: true })] }) as never,
+    ...over,
+  });
+  const hosts = (entries: HostReading[], over: object = {}) => {
+    vi.mocked(useFleet).mockReturnValue(entries);
+    return HostsScreen({
+      theme,
+      layout: { compact: false, platform: "web" },
+      params: {},
+      openScreen: vi.fn(),
+      ...over,
+    } as unknown as PluginScreenProps);
+  };
+  const cards = (tree: ReactNode) =>
+    elements(tree)
+      .filter((el) => typeof el.type === "function" && "entry" in el.props)
+      .map((el) => (el.type as (props: unknown) => El)(el.props));
+
+  it("has one card per host, says how many report, and which host is highest", () => {
+    const tree = hosts([
+      entry("a"),
+      entry("b", { usage: usage({ cpu: 97 }) as never }),
+      entry("c", { state: "offline", online: false, usage: null }),
+    ]);
+    expect(leafText(tree)).toContain("2 of 3 reporting");
+    expect(leafText(tree)).toContain("Box b 97%");
+    const [a, , c] = cards(tree);
+    expect(elements(a).filter((el) => el.type === Dial)).toHaveLength(3);
+    expect(leafText(c)).toContain("Not connected");
+    expect(c?.props.disabled).toBe(true);
+  });
+
+  it("opens a host's own numbers, and its agents on that host", () => {
+    const openScreen = vi.fn();
+    const [card] = cards(hosts([entry("b")], { openScreen }));
+    ((card as El).props.onPress as () => void)();
+    expect(openScreen).toHaveBeenCalledWith({ screenId: "hosts", params: { host: "b" } });
+
+    const openAgent = vi.fn();
+    const detail = hosts([entry("a"), entry("b")], {
+      params: { host: "b" },
+      navigation: { openAgent },
+    }) as El;
+    expect(detail.props.label).toBe("Box b");
+    (detail.props.onOpenAgent as (id: string) => void)("x");
+    expect(openAgent).toHaveBeenCalledWith({ agentId: "x", serverId: "b" });
+  });
+
+  it("goes back to every host when the chosen one is no longer known", () => {
+    expect(leafText(hosts([entry("a")], { params: { host: "gone" } }))).toContain("1 of 1");
   });
 });

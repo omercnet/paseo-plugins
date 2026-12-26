@@ -45,6 +45,8 @@ export const getUsage = defineRpc({
   name: "top.usage",
   input: z.object({}),
   output: sample.extend({
+    /** The daemon's server id, so readings of several hosts can be told apart. Older versions omit it. */
+    hostId: z.string().optional(),
     /** Earlier samples, oldest first, `HISTORY_EVERY_MS` apart, so a fresh client has a timeline. */
     history: z.array(sample).max(HISTORY_LENGTH),
     totalMemory: z.number().positive(),
@@ -58,3 +60,5 @@ export const getUsage = defineRpc({
     other: load,
   }),
 });
+
+export type Usage = z.infer<typeof getUsage.output>;
