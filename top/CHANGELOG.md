@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.1.0](https://github.com/omercnet/paseo-plugins/compare/top-v3.0.1...top-v3.1.0) (2026-12-26)
+
+
+### Features
+
+* **top:** show every connected host side by side ([#882](https://github.com/omercnet/paseo-plugins/issues/882)) ([@stevenvo780](https://github.com/stevenvo780)) ([7685452](https://github.com/omercnet/paseo-plugins/commit/7685452e5b849fc0c9d93905d8ed89a8fedbd156))
+
 ## [3.0.1](https://github.com/omercnet/paseo-plugins/compare/top-v3.0.0...top-v3.0.1) (2026-12-22)
 
 
