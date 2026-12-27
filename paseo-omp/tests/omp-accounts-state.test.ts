@@ -103,6 +103,18 @@ describe("sign-in provider picker", () => {
     ]);
   });
 
+  test("lists providers on mobile, where Hermes has no Array.prototype.toSorted", () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, "toSorted");
+    Reflect.deleteProperty(Array.prototype, "toSorted");
+    let ids: string[];
+    try {
+      ids = signInProviders(providers, "").map((p) => p.id);
+    } finally {
+      if (descriptor) Object.defineProperty(Array.prototype, "toSorted", descriptor);
+    }
+    expect(ids).toEqual(["anthropic", "openai-codex", "xai", "zai"]);
+  });
+
   test("filters by name or id, ignoring case and surrounding space", () => {
     expect(signInProviders(providers, "  CHAT ").map((p) => p.id)).toEqual(["openai-codex"]);
     expect(signInProviders(providers, "zai").map((p) => p.id)).toEqual(["zai"]);
