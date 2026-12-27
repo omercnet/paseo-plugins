@@ -78,7 +78,8 @@ export function signInProviders(
       provider.name.toLocaleLowerCase().includes(needle) ||
       provider.id.includes(needle),
   );
-  return matching.toSorted(
+  // Hermes, the mobile app's engine, has no Array.prototype.toSorted; `matching` is already a copy.
+  return matching.sort(
     (a, b) => Number(b.authenticated) - Number(a.authenticated) || a.name.localeCompare(b.name),
   );
 }
