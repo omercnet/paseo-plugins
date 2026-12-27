@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.5.2](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.5.1...paseo-omp-v6.5.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **paseo-omp:** stop Add login crashing the mobile app ([#884](https://github.com/omercnet/paseo-plugins/issues/884)) ([fad3c37](https://github.com/omercnet/paseo-plugins/commit/fad3c378806d888c0010cf5cdefbe16434e9309b))
+
 ## [6.5.1](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.5.0...paseo-omp-v6.5.1) (2026-12-24)
 
 
