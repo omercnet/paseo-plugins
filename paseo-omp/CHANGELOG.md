@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.5.3](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.5.2...paseo-omp-v6.5.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* **paseo-omp:** say to send /reload after toggling extensions on omp 19.8.15 ([#886](https://github.com/omercnet/paseo-plugins/issues/886)) ([fae2a49](https://github.com/omercnet/paseo-plugins/commit/fae2a4962687ff41fb824dfe5677e1dbecd3cfe7))
+
 ## [6.5.2](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.5.1...paseo-omp-v6.5.2) (2026-12-27)
 
 
