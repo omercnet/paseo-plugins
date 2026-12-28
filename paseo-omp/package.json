@@ -1,6 +1,6 @@
 {
   "name": "@omercnet/paseo-omp",
-  "version": "6.5.2",
+  "version": "6.5.3",
   "type": "module",
   "description": "Paseo integration for OMP agents and workspace tooling.",
   "license": "MIT",
