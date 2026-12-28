@@ -105,6 +105,11 @@ export function ompSupportsReloadModes(version: OmpVersion | null | undefined): 
   return ompAtLeast(version, 19, 7, 1);
 }
 
+/** OMP 19.8.15 made `/reload` load and unload extensions in a running agent (upstream #15774). */
+export function ompSupportsExtensionReload(version: OmpVersion | null | undefined): boolean {
+  return ompAtLeast(version, 19, 8, 15);
+}
+
 /** OMP 19.8.9 added Neuralwatt energy, balances and meter/history notes (upstream 21af7a4888ae). */
 export function ompSupportsUsageDetails(version: OmpVersion | null | undefined): boolean {
   return ompAtLeast(version, 19, 8, 9);

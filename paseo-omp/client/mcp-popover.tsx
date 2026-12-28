@@ -5,7 +5,11 @@ import { Pressable, Text, View } from "react-native";
 import { buildOmpMcpServerCommand, type OmpMcpServerAction } from "../shared/mcp";
 import { useOmpBinaryVersion, useOmpProvider } from "./omp-store-state";
 import { PopoverFrame } from "./popover-frame";
-import { ompSupportsRefresh, ompSupportsReloadModes } from "./provider-diagnostics-state";
+import {
+  ompSupportsExtensionReload,
+  ompSupportsRefresh,
+  ompSupportsReloadModes,
+} from "./provider-diagnostics-state";
 
 const REFRESH_COMMAND = "/refresh";
 
@@ -202,9 +206,12 @@ function McpBody({ theme, layout, close, agentId }: PluginComposerPillPopoverPro
             </Pressable>
           ))}
           <Text style={styles.muted}>
-            Keep cache sends /reload keep: reloads without breaking the prompt cache, and changes
-            apply at the next refresh. With subagents sends /reload tree: also reloads live
-            subagents, which breaks the cache once.
+            Keep cache sends /reload keep: reloads without breaking the prompt cache,{" "}
+            {ompSupportsExtensionReload(ompVersion)
+              ? "and tool changes apply now where possible, the rest"
+              : "and changes apply"}{" "}
+            at the next refresh. With subagents sends /reload tree: also reloads live subagents,
+            which breaks the cache once.
           </Text>
         </View>
       ) : null}

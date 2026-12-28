@@ -70,7 +70,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function show(v: TestVersion) {
+async function show(v: TestVersion | undefined) {
   state.version = v;
   await act(async () => root.render(<McpPopover {...props} />));
 }
@@ -100,5 +100,27 @@ describe("MCP popover reload actions", () => {
     await show(version(19, 8, 3));
     await act(async () => (button(label) as HTMLButtonElement).click());
     expect(state.send).toHaveBeenCalledExactlyOnceWith(command);
+  });
+});
+
+describe("MCP popover reload keep text", () => {
+  test("at 19.8.15 says tool changes apply now where possible", async () => {
+    await show(version(19, 8, 15));
+    expect(container.textContent).toContain(
+      "without breaking the prompt cache, and tool changes apply now where possible, the rest at the next refresh.",
+    );
+  });
+
+  test.each([
+    ["19.8.14", version(19, 8, 14)],
+    ["an unknown version", undefined],
+  ])("%s keeps the old text", async (_name, v) => {
+    await show(v);
+    expect(container.textContent).not.toContain("where possible");
+    if (v) {
+      expect(container.textContent).toContain(
+        "without breaking the prompt cache, and changes apply at the next refresh.",
+      );
+    }
   });
 });
