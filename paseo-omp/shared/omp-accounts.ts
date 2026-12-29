@@ -62,6 +62,19 @@ export const OmpAccountSteeringSchema = z.object({
 });
 export type OmpAccountSteering = z.infer<typeof OmpAccountSteeringSchema>;
 
+/** Purchased Codex credits, only when there is something to say about them. */
+export const OmpAccountCreditsSchema = z.object({
+  /** Null when the provider sent no readable balance (unknown, not zero). */
+  balance: z.number().nullable(),
+  unlimited: z.boolean(),
+  hasCredits: z.boolean().nullable(),
+  /** `paying`: the plan allowance is spent and credits pay. A cap: credits cannot pay. */
+  state: z.enum(["paying", "overage cap reached", "spend cap reached"]).nullable(),
+  /** The next request is refused. */
+  blocked: z.boolean(),
+});
+export type OmpAccountCredits = z.infer<typeof OmpAccountCreditsSchema>;
+
 /** One login in OMP's own credential store. OMP picks between them itself. */
 export const OmpAccountSchema = z.object({
   provider: OmpAccountProviderIdSchema,
@@ -78,6 +91,7 @@ export const OmpAccountSchema = z.object({
   /** The reading is OMP's last recorded one, not live: the provider gave none in the latest fetch. */
   usageIsRecorded: z.boolean(),
   resets: OmpAccountResetsSchema.nullable(),
+  credits: OmpAccountCreditsSchema.optional(),
   /** Null when OMP gives no account id for this login, so its policies cannot select it. */
   steering: OmpAccountSteeringSchema.nullable(),
 });

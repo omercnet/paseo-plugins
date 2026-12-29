@@ -4,6 +4,7 @@ import {
   accountsPollInterval,
   balanceLine,
   bankedResetDetail,
+  creditsLabel,
   loginIdToCancelOnClose,
   resetConfirmBody,
   signInProviders,
@@ -214,5 +215,23 @@ describe("labels", () => {
     expect(balanceLine({ provider: "anthropic", model: "anthropic/m", shares: [] })).toBe(
       "New agents on anthropic/m go to no login",
     );
+  });
+});
+
+describe("purchased credits line", () => {
+  const base = { balance: 1234.5, unlimited: false, hasCredits: true, state: null, blocked: false };
+  test.each([
+    [{}, "1,234.5 credits"],
+    [{ state: "paying" as const }, "1,234.5 credits, paying for requests"],
+    [{ state: "spend cap reached" as const }, "1,234.5 credits, spend cap reached"],
+    [{ state: "overage cap reached" as const }, "1,234.5 credits, overage cap reached"],
+    [{ unlimited: true, balance: null }, "unlimited credits"],
+    [{ balance: 0.001 }, "<0.01 credits"],
+    [{ balance: -0.001 }, ">-0.01 credits"],
+    [{ balance: null }, "credits available"],
+    [{ balance: null, hasCredits: false }, "no credits"],
+    [{ balance: null, hasCredits: null }, "credit balance unknown"],
+  ])("%o reads %s", (change, text) => {
+    expect(creditsLabel({ ...base, ...change })).toBe(text);
   });
 });

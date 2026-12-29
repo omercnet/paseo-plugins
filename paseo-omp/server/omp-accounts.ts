@@ -10,6 +10,7 @@ import { accountTags } from "../shared/account-tags";
 import {
   OMP_ACCOUNTS_SETTING_PATHS,
   type OmpAccount,
+  type OmpAccountCredits,
   type OmpAccountLimit,
   type OmpAccountProvider,
   type OmpAccountSteering,
@@ -168,6 +169,19 @@ const UsageReportSchema = z.object({
     }),
   ).nullish(),
   notes: z.unknown().optional(),
+  /** Purchased credits (OMP 19.8.16+). A malformed value drops only this field. */
+  credits: z
+    .object({
+      balance: z.string().nullable(),
+      unit: z.literal("credits"),
+      hasCredits: z.boolean().optional(),
+      unlimited: z.boolean().optional(),
+      overageLimitReached: z.boolean().optional(),
+      spendCapReached: z.boolean().optional(),
+      funding: z.enum(["included", "credits", "blocked", "unknown"]),
+    })
+    .optional()
+    .catch(undefined),
   metadata: z
     .object({
       credentialId: z.number().int().nonnegative().optional().catch(undefined),
@@ -800,6 +814,24 @@ function readSettings(config: Config): OmpAccountsSettings {
   return settings;
 }
 
+/** OMP's `summarizeUsageCredits` rules: credits the login holds, or why none can pay. */
+function toCredits(report: UsageReport | undefined): OmpAccountCredits | undefined {
+  const credits = report?.credits;
+  if (!credits) return undefined;
+  const parsed = credits.balance?.trim() ? Number(credits.balance) : Number.NaN;
+  const balance = Number.isFinite(parsed) ? parsed : null;
+  const unlimited = credits.unlimited === true;
+  const holds = unlimited || credits.hasCredits === true || (balance !== null && balance > 0);
+  const paying = credits.funding === "credits";
+  const blocked = credits.funding === "blocked";
+  if (!holds && !paying && !blocked) return undefined;
+  let state: OmpAccountCredits["state"] = null;
+  if (paying) state = "paying";
+  else if (holds && credits.overageLimitReached) state = "overage cap reached";
+  else if (holds && credits.spendCapReached) state = "spend cap reached";
+  return { balance, unlimited, hasCredits: credits.hasCredits ?? null, state, blocked };
+}
+
 /**
  * Pairs each OAuth login with its usage report. Reports carry no credential id, so the match goes
  * through the account id OMP's reset listing gives per credential; a provider with one login and
@@ -851,6 +883,7 @@ export function joinAccounts(
       siblings.length === 1 && candidates.length === 1 ? candidates[0] : undefined;
     const report = reset?.accountId ? candidates.find(sameIdentity) : onlyCandidate;
     const key = accountKey(reset);
+    const credits = toCredits(report);
     const live = toLimits(report);
     const recorded =
       live.length === 0 && reset?.accountId
@@ -865,6 +898,7 @@ export function joinAccounts(
       usageAt: recorded?.at ?? report?.fetchedAt ?? null,
       usageIsRecorded: recorded !== null,
       resets: toResets(reset),
+      ...(credits ? { credits } : {}),
       steering: key ? steeringOf(policies, key) : null,
     };
   });

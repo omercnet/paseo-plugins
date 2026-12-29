@@ -34,6 +34,7 @@ import {
   accountGroups,
   accountsPollInterval,
   balanceLine,
+  creditsLabel,
   loginIdToCancelOnClose,
   resetConfirmBody,
   resetsLabel,
@@ -114,6 +115,12 @@ function severityColor(theme: Theme, usedFraction: number | null): string {
   if (severity === "warning") return theme.colors.statusWarning;
   if (severity === "unknown") return theme.colors.foregroundMuted;
   return theme.colors.statusSuccess;
+}
+
+/** Warning while credits pay, danger when a cap stops requests, as in OMP. */
+function creditsColor(theme: Theme, { state, blocked }: NonNullable<OmpAccount["credits"]>) {
+  if (state === "paying") return { color: theme.colors.statusWarning };
+  return state && blocked ? { color: theme.colors.statusDanger } : null;
 }
 
 function UsageBar({
@@ -258,6 +265,11 @@ function AccountCard({
           showDetails={showDetails}
         />
       ))}
+      {account.credits ? (
+        <Text style={[styles.collectionSummary, creditsColor(theme, account.credits)]}>
+          {creditsLabel(account.credits)}
+        </Text>
+      ) : null}
       {account.oauth && account.limits.length === 0 ? (
         <Text style={styles.muted}>OMP has no usage reading for this login yet</Text>
       ) : null}
