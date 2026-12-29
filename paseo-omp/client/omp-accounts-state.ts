@@ -119,6 +119,23 @@ export function balanceLine(preview: OmpBalancePreview): string {
   return `New agents on ${preview.model} go to ${shares.length > 0 ? shares.join(", ") : "no login"}`;
 }
 
+const CREDIT_FORMAT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+
+/** Worded as OMP words purchased credits. They are provider units, not dollars. */
+export function creditsLabel(credits: NonNullable<OmpAccount["credits"]>): string {
+  const { balance, state } = credits;
+  let amount = "credit balance unknown";
+  if (credits.unlimited) amount = "unlimited credits";
+  else if (balance !== null && balance > 0 && balance < 0.01) amount = "<0.01 credits";
+  else if (balance !== null && balance < 0 && balance > -0.01) amount = ">-0.01 credits";
+  else if (balance !== null) amount = `${CREDIT_FORMAT.format(balance || 0)} credits`;
+  else if (credits.hasCredits !== null) {
+    amount = credits.hasCredits ? "credits available" : "no credits";
+  }
+  if (state === null) return amount;
+  return `${amount}, ${state === "paying" ? "paying for requests" : state}`;
+}
+
 export function resetsLabel(resets: NonNullable<OmpAccount["resets"]>): string {
   const noun = resets.available === 1 ? "reset" : "resets";
   return `${resets.available} banked ${noun}`;

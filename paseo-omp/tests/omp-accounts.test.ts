@@ -357,6 +357,112 @@ describe.skipIf(ON_WINDOWS)("listing", () => {
     expect(usedBy(4)).toBe(0.9);
   });
 
+  const funded = {
+    balance: "1234.5",
+    unit: "credits",
+    hasCredits: true,
+    funding: "credits",
+  };
+  const creditsOf = async (credits: unknown) => {
+    const view = await (
+      await install({
+        usage: {
+          reports: [
+            {
+              provider: "openai-codex",
+              fetchedAt: NOW,
+              limits: [limit("openai-codex:5h", 1)],
+              metadata: { accountId: "acc-c" },
+              ...(credits === undefined ? {} : { credits }),
+            },
+          ],
+        },
+      })
+    ).list(undefined, false);
+    expect(view.error).toBeNull();
+    const account = view.accounts.find((a) => a.provider === "openai-codex");
+    expect(account?.limits[0]?.usedFraction).toBe(1);
+    return account?.credits;
+  };
+  const shown = {
+    balance: 1234.5,
+    unlimited: false,
+    hasCredits: true,
+    state: "paying",
+    blocked: false,
+  };
+
+  test.each([
+    ["credits paying", funded, shown],
+    ["plan paying", { ...funded, funding: "included" }, { ...shown, state: null }],
+    [
+      "spend cap",
+      { ...funded, funding: "blocked", spendCapReached: true },
+      { ...shown, state: "spend cap reached", blocked: true },
+    ],
+    [
+      "overage cap with plan left",
+      { ...funded, funding: "included", overageLimitReached: true },
+      { ...shown, state: "overage cap reached" },
+    ],
+    [
+      "unlimited",
+      { balance: null, unit: "credits", unlimited: true, funding: "included" },
+      { ...shown, balance: null, unlimited: true, hasCredits: null, state: null },
+    ],
+    [
+      "none left to pay",
+      { balance: "0", unit: "credits", hasCredits: false, funding: "blocked" },
+      { balance: 0, unlimited: false, hasCredits: false, state: null, blocked: true },
+    ],
+  ])("reports purchased credits: %s", async (_name, credits, expected) => {
+    expect(await creditsOf(credits)).toEqual(expected);
+  });
+
+  test.each([
+    ["no field", undefined],
+    ["none held and plan left", { balance: "0", unit: "credits", funding: "included" }],
+    ["a number balance", { ...funded, balance: 12 }],
+    ["another unit", { ...funded, unit: "usd" }],
+    ["not an object", "lots"],
+  ])("keeps the login and shows no credits for %s", async (_name, credits) => {
+    expect(await creditsOf(credits)).toBeUndefined();
+  });
+
+  test("keeps credits apart for two workspaces that share an email", async () => {
+    const report = (accountId: string, balance: string) => ({
+      provider: "openai-codex",
+      fetchedAt: NOW,
+      limits: [limit("openai-codex:5h", 0.1)],
+      metadata: { accountId, email: "c@example.test" },
+      credits: { ...funded, balance },
+    });
+    const stored = (credentialId: number) => ({
+      credentialId,
+      provider: "openai-codex",
+      label: "c@example.test",
+      type: "oauth",
+    });
+    const reset = (credentialId: number, accountId: string) => ({
+      provider: "openai-codex",
+      credentialId,
+      accountId,
+      availableCount: 0,
+      redeemableCount: 0,
+    });
+    const view = await (
+      await install({
+        accounts: { "openai-codex": [stored(2), stored(5)] },
+        usage: { reports: [report("acc-second", "7"), report("acc-first", "3")] },
+        resets: { accounts: [reset(2, "acc-first"), reset(5, "acc-second")] },
+      })
+    ).list(undefined, false);
+    expect(view.accounts.map((a) => [a.credentialId, a.credits?.balance])).toEqual([
+      [2, 3],
+      [5, 7],
+    ]);
+  });
+
   test("tags each login with its plan and organization instead of repeating it in the label", async () => {
     const view = await (
       await install({
