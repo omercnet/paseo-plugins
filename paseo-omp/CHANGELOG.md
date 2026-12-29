@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.6.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.5.3...paseo-omp-v6.6.0) (2026-12-29)
+
+
+### Features
+
+* **paseo-omp:** show purchased Codex credits in Accounts ([#890](https://github.com/omercnet/paseo-plugins/issues/890)) ([bec9758](https://github.com/omercnet/paseo-plugins/commit/bec97586042139f6906b56b74ecab1870f70ef28))
+
 ## [6.5.3](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.5.2...paseo-omp-v6.5.3) (2026-12-28)
 
 
