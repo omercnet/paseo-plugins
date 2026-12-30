@@ -1,5 +1,17 @@
 # Changelog
 
+## [6.7.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.6.0...paseo-omp-v6.7.0) (2026-12-30)
+
+
+### Features
+
+* **paseo-omp:** surface the OMP 19.9 media switch and warn about old tool rules ([#892](https://github.com/omercnet/paseo-plugins/issues/892)) ([19b5e95](https://github.com/omercnet/paseo-plugins/commit/19b5e9528c9ed126dde0ca8af4312cdb790266eb))
+
+
+### Bug Fixes
+
+* **paseo-omp:** keep the media budget out of the chat quota summary ([#893](https://github.com/omercnet/paseo-plugins/issues/893)) ([5f1736e](https://github.com/omercnet/paseo-plugins/commit/5f1736e16a6973c62da2c17f60bd36e919d9d453))
+
 ## [6.6.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.5.3...paseo-omp-v6.6.0) (2026-12-29)
 
 
