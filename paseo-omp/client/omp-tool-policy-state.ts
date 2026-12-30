@@ -1,4 +1,5 @@
 import {
+  isOmpToolPolicyPath,
   type OmpBashRule,
   OmpBashRuleSchema,
   OmpBashRulesSchema,
@@ -67,9 +68,28 @@ export function moveRule<T>(rules: readonly T[], index: number, offset: -1 | 1):
   return next;
 }
 
+/** The tool names OMP 19.9 folded into "media". OMP matches rule names exactly. */
+const REPLACED_MEDIA_TOOLS = ["generate_image", "tts"];
+
+/** The settings the Tool policy card reads: the stored policy, plus what its warnings check. */
+export function isToolPolicyInput(path: string): boolean {
+  return isOmpToolPolicyPath(path) || path === "media.enabled" || path === "generate_image.enabled";
+}
+
 /** Effects of the saved policy that a user would not guess from the approval mode picker. */
-export function policyWarnings({ policies, rules }: ToolPolicyState): string[] {
+export function policyWarnings(
+  { policies, rules }: ToolPolicyState,
+  catalog?: { has(path: string): boolean },
+): string[] {
   const warnings: string[] = [];
+  if (catalog?.has("media.enabled") && !catalog.has("generate_image.enabled")) {
+    const stale = REPLACED_MEDIA_TOOLS.filter((tool) => Object.hasOwn(policies, tool));
+    if (stale.length > 0) {
+      warnings.push(
+        `OMP no longer applies your tool rules for ${stale.join(" and ")}. Image and speech generation now run from eval under the name "media", so add a rule for "media" instead.`,
+      );
+    }
+  }
   if (policies.bash === "allow") {
     warnings.push(
       "Bash is set to Allow, so it runs without asking in every mode, including Always Ask.",

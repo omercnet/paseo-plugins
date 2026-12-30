@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   canAddBashRule,
   canAddToolRule,
+  isToolPolicyInput,
   moveRule,
   policyWarnings,
   readBashRuleDraft,
@@ -11,6 +12,39 @@ import {
 } from "../client/omp-tool-policy-state";
 
 describe("tool policy state", () => {
+  test("warns about rules for the tools OMP's media capability replaced", () => {
+    const next = new Set(["media.enabled", "tools.approval"]);
+    const older = new Set(["generate_image.enabled", "speechgen.enabled", "tools.approval"]);
+    const warn = (tools: string[], catalog?: Set<string>) =>
+      policyWarnings(
+        { policies: Object.fromEntries(tools.map((tool) => [tool, "deny"])), rules: [] },
+        catalog,
+      );
+
+    expect(warn(["generate_image"], next)).toEqual([
+      expect.stringContaining("rules for generate_image."),
+    ]);
+    expect(warn(["tts"], next)).toEqual([expect.stringContaining("rules for tts.")]);
+    expect(warn(["tts", "generate_image"], next)).toEqual([
+      expect.stringContaining("rules for generate_image and tts."),
+    ]);
+    expect(warn(["media"], next)).toEqual([]);
+    expect(warn(["mcp__voice_tts", "TTS"], next)).toEqual([]);
+    expect(warn([], next)).toEqual([]);
+    expect(warn(["tts"], older)).toEqual([]);
+    expect(warn(["tts"], new Set([...older, "media.enabled"]))).toEqual([]);
+    expect(warn(["tts"], new Set())).toEqual([]);
+    expect(warn(["tts"])).toEqual([]);
+  });
+
+  test("gives the card the catalog entries its warnings check", () => {
+    expect(
+      ["tools.approval", "media.enabled", "generate_image.enabled", "lsp.enabled"].filter(
+        isToolPolicyInput,
+      ),
+    ).toEqual(["tools.approval", "media.enabled", "generate_image.enabled"]);
+  });
+
   test("keeps only the stored entries OMP can honor", () => {
     expect(readToolPolicies({ bash: "allow", eval: "maybe", lsp: 3 })).toEqual({ bash: "allow" });
     expect(readToolPolicies(["bash"])).toEqual({});

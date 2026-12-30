@@ -71,6 +71,7 @@ import { OmpStorePicker } from "./omp-store-picker";
 import { ompStoreKey, useOmpProviders } from "./omp-store-state";
 import { OmpToolConfigSection } from "./omp-tool-config-section";
 import { ToolPolicyCard } from "./omp-tool-policy";
+import { isToolPolicyInput } from "./omp-tool-policy-state";
 import { OmpUpdateRow, UPDATE_QUERY_KEY } from "./omp-update-row";
 import {
   type BinaryHealthSummary,
@@ -924,7 +925,7 @@ function ConfigurationCategory({
   modelPreset: OmpModelPresetView | undefined;
   agentCatalog: OmpAgentCatalogState;
   settings: readonly OmpSetting[];
-  /** Every stored tool policy setting, so warnings do not depend on the search text. */
+  /** Every setting the Tool policy card reads, so warnings do not depend on the search text. */
   policySettings: readonly OmpSetting[];
   drafts: Readonly<Record<string, SettingDraft>>;
   disabled: boolean;
@@ -1577,7 +1578,7 @@ function OmpConfigContent({
                     styles={styles}
                     settings={catalog.byCategory.get(selectedCategory.id) ?? []}
                     policySettings={catalog.sourceSettings.filter((setting) =>
-                      isOmpToolPolicyPath(setting.path),
+                      isToolPolicyInput(setting.path),
                     )}
                     drafts={drafts}
                     disabled={!settingsQuery.data?.revision || save.isPending}
