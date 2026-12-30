@@ -404,6 +404,12 @@ const OMP_TOOL_SWITCHES: readonly { path: string; label: string; description: st
     description: "Security scan planning and execution, plus the read-only security:// resources.",
   },
   {
+    path: "media.enabled",
+    label: "Media generation",
+    description:
+      "Image and speech generation from eval. On by default. Hosted generation can be billed.",
+  },
+  {
     path: "generate_image.enabled",
     label: "Image generation",
     description: "Text-to-image generation and editing.",

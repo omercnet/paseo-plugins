@@ -230,7 +230,7 @@ export function ToolPolicyCard({
       : readBashRules(byPath.get("bash.patterns")?.value);
   const folders = readFolders(current("tools.restrictedFolders"));
   const ruleIds = useRuleIds(rules.length);
-  const warnings = policyWarnings({ policies, rules });
+  const warnings = policyWarnings({ policies, rules }, byPath);
   const setRule = (index: number, rule: OmpBashRule) =>
     onSet(
       "bash.patterns",

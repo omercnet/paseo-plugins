@@ -156,6 +156,7 @@ describe("OMP settings inventory", () => {
     for (const path of [
       "github.enabled",
       "security.enabled",
+      "media.enabled",
       "generate_image.enabled",
       "speechgen.enabled",
       "computer.enabled",
@@ -173,6 +174,20 @@ describe("OMP settings inventory", () => {
     expect(categorizeOmpSetting("bash.maxTimeout")).not.toBe("tools");
     expect(categorizeOmpSetting("lsp.requestTimeout")).toBe("files");
     expect(categorizeOmpSetting("task.maxConcurrency")).toBe("tasks");
+  });
+
+  test("lists media.enabled as a tool switch, and legacy switches only when OMP has them", () => {
+    const order = (...paths: string[]) =>
+      orderOmpToolSettings(
+        paths.map((path) => ({ path, type: "boolean" as const, description: "", value: true })),
+      ).map((setting) => setting.path);
+
+    expect(order("tools.other", "media.enabled")).toEqual(["media.enabled", "tools.other"]);
+    expect(order("speechgen.enabled", "generate_image.enabled")).toEqual([
+      "generate_image.enabled",
+      "speechgen.enabled",
+    ]);
+    expect(formatOmpSettingLabel("media.enabled")).toBe("Media generation");
   });
 
   test("lists enabled tool switches first, then disabled ones, then the other tool settings", () => {
