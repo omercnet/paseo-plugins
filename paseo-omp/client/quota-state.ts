@@ -56,6 +56,16 @@ export function quotasForProvider(
       : [];
 }
 
+/** Fractions that summarize a provider or account. OMP's media budget never limits chat, so its
+ * row is listed but not counted. usage_history records no scope tier, only OMP's limit id. */
+function chatUsedFractions(quotas: readonly OmpQuota[]): number[] {
+  return quotas.flatMap((quota) =>
+    quota.usedFraction === null || (quota.provider === "stencil" && quota.limitId === "stencil:30d")
+      ? []
+      : [quota.usedFraction],
+  );
+}
+
 export function quotaSummaryForProvider(
   quotas: readonly OmpQuota[],
   provider: string | null,
@@ -63,9 +73,7 @@ export function quotaSummaryForProvider(
 ): { visible: boolean; label: string } {
   const matching = quotasForProvider(quotas, provider, includeAll);
   const label = provider ? quotaProviderLabel(provider) : "Quotas";
-  const used = matching.flatMap((quota) =>
-    quota.usedFraction === null ? [] : [quota.usedFraction],
-  );
+  const used = chatUsedFractions(matching);
   if (used.length === 0) {
     return provider
       ? { visible: true, label: `${quotaProviderLabel(provider)} · —` }
@@ -80,9 +88,7 @@ export function quotaSeverityForProvider(
   provider: string | null,
   includeAll = false,
 ): QuotaSeverity {
-  const used = quotasForProvider(quotas, provider, includeAll).flatMap((quota) =>
-    quota.usedFraction === null ? [] : [quota.usedFraction],
-  );
+  const used = chatUsedFractions(quotasForProvider(quotas, provider, includeAll));
   return used.length === 0 ? "unknown" : quotaSeverityFromFraction(Math.max(...used));
 }
 
@@ -121,9 +127,7 @@ export function quotaProviderGroups(
     else byProvider.set(quota.provider, [quota]);
   }
   const groups = [...byProvider.entries()].map(([provider, providerQuotas]) => {
-    const used = providerQuotas.flatMap((quota) =>
-      quota.usedFraction === null ? [] : [quota.usedFraction],
-    );
+    const used = chatUsedFractions(providerQuotas);
     const peakFraction = used.length === 0 ? null : Math.max(...used);
     return {
       provider,
@@ -157,9 +161,7 @@ function quotaAccountGroups(quotas: readonly OmpQuota[]): QuotaAccountGroup[] {
   }
   const accounts: QuotaAccountGroup[] = [...byAccount.entries()].map(
     ([accountKey, accountQuotas]) => {
-      const used = accountQuotas.flatMap((quota) =>
-        quota.usedFraction === null ? [] : [quota.usedFraction],
-      );
+      const used = chatUsedFractions(accountQuotas);
       const peakFraction = used.length === 0 ? null : Math.max(...used);
       const email = accountQuotas.find((quota) => quota.email?.trim())?.email?.trim() ?? null;
       const accountId =
