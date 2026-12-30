@@ -796,3 +796,46 @@ describe("profile alias and opaque-model quotas", () => {
     expect(quotaSummaryForProvider(quotas, null).visible).toBe(false);
   });
 });
+
+describe("media budget", () => {
+  const limit = (provider: string, limitId: string, usedFraction: number): OmpQuota => ({
+    ...quotas[0],
+    provider,
+    accountKey: `${provider}-account`,
+    limitId,
+    usedFraction,
+  });
+  const media = limit("stencil", "stencil:30d", 1);
+  const chat = limit("stencil", "stencil:5h", 0.2);
+
+  test("stays out of the headline and color but keeps its row", () => {
+    const rows = [media, chat];
+    expect(quotaSummaryForProvider(rows, "stencil").label).toBe("Stencil · 20%");
+    expect(quotaSeverityForProvider(rows, "stencil")).toBe("ok");
+    const [group] = quotaProviderGroups(rows, "stencil");
+    expect(group).toMatchObject({ peakFraction: 0.2, severity: "ok" });
+    expect(group.accounts[0]).toMatchObject({ peakFraction: 0.2, severity: "ok" });
+    expect(group.accounts[0].quotas).toEqual([media, chat]);
+  });
+
+  test("leaves a full chat limit dominant", () => {
+    const rows = [limit("stencil", "stencil:30d", 0.1), limit("stencil", "stencil:7d", 1)];
+    expect(quotaSummaryForProvider(rows, "stencil").label).toBe("Stencil · 100%");
+    expect(quotaSeverityForProvider(rows, "stencil")).toBe("danger");
+  });
+
+  test("shows unknown chat usage for a provider with only a media limit", () => {
+    expect(quotaSummaryForProvider([media], "stencil").label).toBe("Stencil · —");
+    expect(quotaSeverityForProvider([media], "stencil")).toBe("unknown");
+    expect(quotaProviderGroups([media], null)[0]).toMatchObject({
+      peakFraction: null,
+      severity: "unknown",
+    });
+  });
+
+  test("still counts every limit of another provider", () => {
+    const rows = [limit("anthropic", "stencil:30d", 1), media];
+    expect(quotaSummaryForProvider(rows, "anthropic").label).toBe("Anthropic · 100%");
+    expect(quotaSummaryForProvider(rows, null, true).label).toBe("Quotas · 100%");
+  });
+});
