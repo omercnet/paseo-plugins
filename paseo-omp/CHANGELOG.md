@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.7.1](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.7.0...paseo-omp-v6.7.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **paseo-omp:** accept the ultrafast subagent tier and note Fast mode cost ([#895](https://github.com/omercnet/paseo-plugins/issues/895)) ([cc85fe4](https://github.com/omercnet/paseo-plugins/commit/cc85fe42228d1be84877b2d8912b2baf63d0052f))
+
 ## [6.7.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.6.0...paseo-omp-v6.7.0) (2026-12-30)
 
 
