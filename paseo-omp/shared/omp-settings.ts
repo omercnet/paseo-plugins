@@ -116,7 +116,7 @@ export const OmpAgentModelOverridesSchema = z
 export const OmpAgentServiceTierOverridesSchema = z
   .record(
     OmpAgentNameSchema,
-    z.enum(["inherit", "none", "auto", "default", "flex", "scale", "priority"]),
+    z.enum(["inherit", "none", "auto", "default", "flex", "scale", "priority", "ultrafast"]),
   )
   .refine(
     (value) => Object.keys(value).length <= MAX_ROUTING_ENTRIES,
@@ -543,9 +543,9 @@ export const OMP_SETTING_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "tools.approvalMode":
     "Has no effect on Paseo agents: Paseo launches OMP with its own approval mode (Full Access, Write Approval or Always Ask), and that flag overrides this setting. It only applies to OMP run outside Paseo.",
   "session.warnCost":
-    "Warn once when a session's spend reaches this many US dollars. Leave unset for no warning. Applies to every session, including subagents, and takes effect on the next request.",
+    "Warn once when a session's spend reaches this many US dollars. Leave unset for no warning. Applies to every session, including subagents, and takes effect on the next request. From OMP 19.9.1, turns served in Fast mode on a direct Anthropic login (Claude Opus 5, 5.5, 5.6, Fable 5.2 and Mythos 5.2) count at twice the normal price.",
   "session.maxCost":
-    "Stop a session from sending new model requests once its spend reaches this many US dollars. Leave unset for no limit. Requests already in flight can finish past the limit; raise or reset the value to continue.",
+    "Stop a session from sending new model requests once its spend reaches this many US dollars. Leave unset for no limit. Requests already in flight can finish past the limit; raise or reset the value to continue. From OMP 19.9.1, turns served in Fast mode on a direct Anthropic login (Claude Opus 5, 5.5, 5.6, Fable 5.2 and Mythos 5.2) count at twice the normal price.",
   "secrets.enabled":
     "Hides keys, tokens and passwords from the model provider. Values are swapped for placeholders before text is sent and restored when the model uses them in a tool call. OMP detects environment variables named like KEY, TOKEN, SECRET or PASSWORD, passwords of 8 or more characters in connection URLs held in environment variables, and common token formats. Custom rules live in secrets.yml in the OMP agent folder or a project's .omp folder; edit that file by hand, Paseo never shows it. Best effort, not a guarantee: system prompts, static tool definitions and images are not covered. Applies to new sessions.",
 };

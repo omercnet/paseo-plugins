@@ -16,6 +16,7 @@ import {
   type OmpBashRule,
   OmpModelSelectorSchema,
   orderOmpToolSettings,
+  parseOmpStructuredSettingValue,
   updateOmpSettings,
 } from "../shared/omp-settings";
 
@@ -331,6 +332,20 @@ describe("OMP scalar settings updates", () => {
     expect(result.appliedPaths).toEqual(["personality", "retry.enabled"]);
     expect(commands).toContainEqual(["set", "personality", "--json", "--", "concise"]);
     expect(commands).toContainEqual(["reset", "retry.enabled"]);
+  });
+
+  test("saves an ultrafast subagent tier and refuses an unknown one", async () => {
+    const { commands, dependencies } = harness();
+    const listed = await listOmpSettingsWithDependencies({}, dependencies);
+    const value = { reviewer: "ultrafast", scout: "flex" } as const;
+    const change = { operation: "set", path: "task.agentServiceTierOverrides", value } as const;
+    await updateOmpSettingsWithDependencies(
+      { revision: listed.revision ?? "", changes: [change] },
+      dependencies,
+    );
+
+    expect(commands).toContainEqual(["set", change.path, "--json", "--", JSON.stringify(value)]);
+    expect(parseOmpStructuredSettingValue(change.path, { reviewer: "turbo" })).toBeUndefined();
   });
 
   test("serializes each typed routing setting through native config set and reset", async () => {
