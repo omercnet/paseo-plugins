@@ -1,5 +1,13 @@
 # Changelog
 
+## [6.8.0](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.7.1...paseo-omp-v6.8.0) (2027-01-02)
+
+
+### Features
+
+* **paseo-omp:** add steer and stop for /tan background agents ([#902](https://github.com/omercnet/paseo-plugins/issues/902)) ([9d88abe](https://github.com/omercnet/paseo-plugins/commit/9d88abe8fb4c3899a2f3e3908c5196cd0e7babd3))
+* **paseo-omp:** show when an advisor is reviewing ([#900](https://github.com/omercnet/paseo-plugins/issues/900)) ([6c2993d](https://github.com/omercnet/paseo-plugins/commit/6c2993d00c92f9618d57f35b9a7646c48507ce29))
+
 ## [6.7.1](https://github.com/omercnet/paseo-plugins/compare/paseo-omp-v6.7.0...paseo-omp-v6.7.1) (2026-12-31)
 
 
