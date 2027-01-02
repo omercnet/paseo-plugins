@@ -56,6 +56,8 @@ export const getOmpSessionCapabilities = defineRpc({
     advisorsEnabled: z.boolean(),
     /** Advisors with a live model; an enabled setting alone does not review anything. */
     advisors: z.number().int().min(0),
+    /** Set while one of those advisors is reviewing; OMP before 19.9.2 does not say. */
+    advisorReviewing: z.boolean().optional(),
     /** Absent on older OMP; null when loop mode is off. */
     loop: OmpLoopStateSchema.nullable().optional(),
     /** Absent on older OMP; null when the session has no goal. */
