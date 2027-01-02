@@ -20,7 +20,7 @@ import {
   configScreenTitle,
   configStoreFromParams,
 } from "./client/sidebar-compat";
-import { OmpSubagentStrip } from "./client/subagents-strip";
+import { OmpBackgroundSubagent, OmpSubagentStrip } from "./client/subagents-strip";
 import { OmpUpdateFooter } from "./client/update-footer";
 import { OMP_AST_EDIT_KIND, ompAstEditSchema, transformOmpAstEditItem } from "./shared/ast-edit";
 import {
@@ -44,7 +44,11 @@ import {
   transformOmpMcpAuthorizationMessage,
 } from "./shared/mcp";
 import { OMP_RULE_NOTICE_KIND, ompRuleNoticeSchema } from "./shared/rule-notices";
-import { OMP_SUBAGENT_STRIP_KIND, ompSubagentStripSchema } from "./shared/subagents";
+import {
+  OMP_BACKGROUND_SUBAGENT_KIND,
+  OMP_SUBAGENT_STRIP_KIND,
+  ompSubagentStripSchema,
+} from "./shared/subagents";
 
 /** A param-addressable `config` screen (same id as the old sidebar item, so saved links resolve to it) and a header row that opens it. */
 export function registerConfig(
@@ -167,6 +171,12 @@ export default function contribute(client: PluginClientContext) {
       version: 1,
       schema: ompSubagentStripSchema,
       Component: OmpSubagentStrip,
+    }),
+    client.addTimelineRenderer({
+      kind: OMP_BACKGROUND_SUBAGENT_KIND,
+      version: 1,
+      schema: ompSubagentStripSchema,
+      Component: OmpBackgroundSubagent,
     }),
     client.addTimelineRenderer({
       kind: OMP_RULE_NOTICE_KIND,

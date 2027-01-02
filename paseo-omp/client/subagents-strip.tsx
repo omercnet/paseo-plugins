@@ -1,6 +1,7 @@
 import {
   type PluginHostProps,
   type PluginTimelineItemProps,
+  useAgent,
   useRpc,
   useSettings,
 } from "@getpaseo/plugin/client";
@@ -14,6 +15,8 @@ import {
   steerOmpSubagent,
   subagentControlSettings,
 } from "../shared/subagents";
+import { useOmpBinaryVersion, useOmpProvider } from "./omp-store-state";
+import { ompSupportsTan } from "./provider-diagnostics-state";
 import {
   activeSubagent,
   formatElapsed,
@@ -212,6 +215,14 @@ export function OmpSubagentStrip({
       ) : null}
     </View>
   );
+}
+
+/** A live subagent without a parent call; older OMP never reports a `/tan` agent, so it shows none. */
+export function OmpBackgroundSubagent(props: PluginTimelineItemProps<OmpSubagentStripData>) {
+  const agent = useAgent(props.agentId, ({ provider, cwd }) => ({ provider, cwd }));
+  const version = useOmpBinaryVersion(useOmpProvider(agent?.provider), agent?.cwd);
+  if (props.item.data.controls !== "attached" || !ompSupportsTan(version)) return null;
+  return <OmpSubagentStrip {...props} />;
 }
 
 interface RowProps {

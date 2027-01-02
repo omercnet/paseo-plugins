@@ -118,6 +118,7 @@ export class OmpRpcControlServer {
     private readonly events: {
       attached(agentId: string): void;
       changed(agentId: string): void;
+      detached(agentId: string): void;
     },
   ) {}
 
@@ -179,6 +180,7 @@ export class OmpRpcControlServer {
       connection?.close();
       if (agentId !== undefined && this.agents.get(agentId) === connection) {
         this.agents.delete(agentId);
+        this.events.detached(agentId);
       }
     });
     socket.on("data", (text: string) => {
