@@ -162,7 +162,7 @@
     },
     "paseo-omp": {
       "name": "@omercnet/paseo-omp",
-      "version": "6.7.1",
+      "version": "6.8.0",
       "dependencies": {
         "yaml": "^2.9.0",
       },
@@ -304,11 +304,11 @@
   },
   "catalog": {
     "@biomejs/biome": "^2.5.10",
-    "@getpaseo/cli": "0.23.1",
-    "@getpaseo/client": "0.23.1",
-    "@getpaseo/plugin": "0.23.1",
-    "@getpaseo/protocol": "0.23.1",
-    "@getpaseo/server": "0.23.1",
+    "@getpaseo/cli": "0.23.2",
+    "@getpaseo/client": "0.23.2",
+    "@getpaseo/plugin": "0.23.2",
+    "@getpaseo/protocol": "0.23.2",
+    "@getpaseo/server": "0.23.2",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@tanstack/react-query": "^5.102.3",
     "@types/node": "^24.10.1",
@@ -510,19 +510,19 @@
 
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.28.2", "", { "os": "win32", "cpu": "x64" }, "sha512-5ebpxr3nWMzrL/rnUI755Jkuee0bHL/Gq0WTF9lvcpv73wAp5eu8MfBUgWK9bhWvZjj7yX8etf/8tI8Ney695g=="],
 
-    "@getpaseo/cli": ["@getpaseo/cli@0.23.1", "", { "dependencies": { "@clack/prompts": "1.1.0", "@getpaseo/client": "0.23.1", "@getpaseo/protocol": "0.23.1", "@getpaseo/server": "0.23.1", "chalk": "5.6.2", "commander": "12.1.0", "mime-types": "2.1.35", "tree-kill": "1.2.2", "ws": "8.23.2", "yaml": "2.9.1", "zod": "4.6.7" }, "bin": { "paseo": "bin/paseo" } }, "sha512-siM4gpfyoOhuUA6zxFZwJKr/STyGmZIKrSWbiaK3BIgp7rW7PcvpZ4RiLAuYfpT2itPl7rOr4cOUXEPqYLFyWA=="],
+    "@getpaseo/cli": ["@getpaseo/cli@0.23.2", "", { "dependencies": { "@clack/prompts": "1.1.0", "@getpaseo/client": "0.23.2", "@getpaseo/protocol": "0.23.2", "@getpaseo/server": "0.23.2", "chalk": "5.6.2", "commander": "12.1.0", "mime-types": "2.1.35", "tree-kill": "1.2.2", "ws": "8.23.2", "yaml": "2.9.1", "zod": "4.6.7" }, "bin": { "paseo": "bin/paseo" } }, "sha512-CTB2cOUPubxiDemR3bYeeLXVLNu/9BE32IDd4Rs/NJOajztH/VeOfrJdO4RnkZMCaaWs3O9Rh+ohcjod4ZuYIg=="],
 
-    "@getpaseo/client": ["@getpaseo/client@0.23.1", "", { "dependencies": { "@getpaseo/protocol": "0.23.1", "@getpaseo/relay": "0.23.1", "@noble/curves": "2.4.0", "ws": "8.23.2", "zod": "4.6.7" } }, "sha512-RGX23Tf2ly8X6NMZXNRvqWOBJHoka2OCQx2h0T01tCaUEuBT/IXGIqUgcf40m6Q2Dh1VzEbRQbjTZ4ecoJffSg=="],
+    "@getpaseo/client": ["@getpaseo/client@0.23.2", "", { "dependencies": { "@getpaseo/protocol": "0.23.2", "@getpaseo/relay": "0.23.2", "@noble/curves": "2.4.0", "ws": "8.23.2", "zod": "4.6.7" } }, "sha512-nZyvYqohJUySbu0Of/Q0a2tjXSDKvP/tXTzFSyGHgOdGL6Mky//5lxZLyKagZM//l3en2UtMSbmqVMvRUBfmqA=="],
 
-    "@getpaseo/highlight": ["@getpaseo/highlight@0.23.1", "", { "dependencies": { "@pierre/highlights": "0.7.0" } }, "sha512-cLvc9FZNmGW8kodpT5q1FHChFambvxgH9hCWPHHJTAufAiK5Xe3R6iHEPv5uPDsNnkrlcFIzznyp1qY57OMZSw=="],
+    "@getpaseo/highlight": ["@getpaseo/highlight@0.23.2", "", { "dependencies": { "@pierre/highlights": "0.7.0" } }, "sha512-D7zQYt3aHZQqAq65d8B1daiI6ACpL6ZWAagimLkMr4LGkAkhPvbeBNBd5FGzgpE/TWwhyiKZAFgIS6Kbh2fUbw=="],
 
-    "@getpaseo/plugin": ["@getpaseo/plugin@0.23.1", "", { "dependencies": { "@agentclientprotocol/sdk": "1.4.0", "i18next": "26.3.0", "use-sync-external-store": "1.6.0" }, "peerDependencies": { "@getpaseo/client": "0.23.1", "@getpaseo/protocol": "0.23.1", "react": ">=19.1.0 <20", "react-native": ">=0.81.5", "zod": "4.6.7" }, "optionalPeers": ["react-native"] }, "sha512-G+a1JKQDXP0K1a4VoCZ0kNUhfnZM6KS0tkxH2X3iEyklUnHTgEP1kLWz61FDeswJOcUVReZZlOHcDqivmWj47g=="],
+    "@getpaseo/plugin": ["@getpaseo/plugin@0.23.2", "", { "dependencies": { "@agentclientprotocol/sdk": "1.4.0", "i18next": "26.3.0", "use-sync-external-store": "1.6.0" }, "peerDependencies": { "@getpaseo/client": "0.23.2", "@getpaseo/protocol": "0.23.2", "react": ">=19.1.0 <20", "react-native": ">=0.81.5", "zod": "4.6.7" }, "optionalPeers": ["react-native"] }, "sha512-CGO5//nBKZ8re75DErRC+vyEWf1oukU52N9iPNHRjl7NnReB86v6dt0mvxoH9dVMmC8CIE0Ns0Qb3dZW3iQ6cg=="],
 
-    "@getpaseo/protocol": ["@getpaseo/protocol@0.23.1", "", { "dependencies": { "semver": "7.8.5", "zod": "4.6.7" } }, "sha512-JOkRaPm9ey989+CMQSCxM/sielDRS0GfT2vFTkK7Ypez0uzwwQskBNga0Rqdn5P6rShdmaONjHcoN6zbYSZCtw=="],
+    "@getpaseo/protocol": ["@getpaseo/protocol@0.23.2", "", { "dependencies": { "semver": "7.8.5", "zod": "4.6.7" } }, "sha512-MP+zVAusojlgtlw8h1yiS7sgfgy7eruwsliRzoWs6yW3kdgvVEbTu7dLZuV3AnwCj0SDhmxqEZXjYFZYpInxPg=="],
 
-    "@getpaseo/relay": ["@getpaseo/relay@0.23.1", "", { "dependencies": { "@noble/ciphers": "2.4.0", "@noble/curves": "2.4.0", "@noble/hashes": "2.4.0", "base64-js": "1.5.1", "tweetnacl": "1.0.3", "ws": "8.23.2" } }, "sha512-8bA+khm7TqoEg3w0LSPyF71lAFGfrCWCT2iyNn0xNE13GTHUq2XDDeRMvTjpfL75fXur2STywsR90IdlBmTIIA=="],
+    "@getpaseo/relay": ["@getpaseo/relay@0.23.2", "", { "dependencies": { "@noble/ciphers": "2.4.0", "@noble/curves": "2.4.0", "@noble/hashes": "2.4.0", "base64-js": "1.5.1", "tweetnacl": "1.0.3", "ws": "8.23.2" } }, "sha512-WMeZdTOEehiOINx4nhy2srm5BVcAJIBj5MKzshlTtamxrt4nn1PZhez2Jv9dZpBACKMd9ePwijAZbpLHTAvlXA=="],
 
-    "@getpaseo/server": ["@getpaseo/server@0.23.1", "", { "dependencies": { "@agentclientprotocol/sdk": "0.17.1", "@anthropic-ai/claude-agent-sdk": "0.3.354", "@anthropic-ai/sdk": "0.104.2", "@getpaseo/client": "0.23.1", "@getpaseo/highlight": "0.23.1", "@getpaseo/plugin": "0.23.1", "@getpaseo/protocol": "0.23.1", "@getpaseo/relay": "0.23.1", "@isaacs/ttlcache": "2.1.4", "@modelcontextprotocol/node": "2.1.2", "@modelcontextprotocol/sdk": "1.32.2", "@modelcontextprotocol/server": "2.4.0", "@opencode-ai/sdk": "1.14.46", "@opencode/client": "2.0.10", "@silvia-odwyer/photon-node": "0.3.4", "ai": "5.0.78", "ajv": "8.20.0", "bcryptjs": "3.0.3", "dotenv": "17.3.1", "esbuild": "0.25.12", "express": "4.22.1", "fast-deep-equal": "3.1.3", "https-proxy-agent": "7.0.6", "lru-cache": "11.5.1", "markdown-it": "10.0.0", "mnemonic-id": "3.2.7", "node-pty": "1.2.0-beta.15", "openai": "6.44.0", "p-limit": "7.3.0", "p-memoize": "8.0.0", "p-throttle": "8.1.0", "parse5": "7.3.0", "pino": "10.3.1", "pino-pretty": "13.1.3", "qrcode": "1.5.4", "rotating-file-stream": "3.2.9", "semver": "7.8.5", "sherpa-onnx-node": "1.12.28", "strip-ansi": "7.1.2", "tree-kill": "1.2.2", "typescript": "5.9.3", "undici": "7.30.5", "uuid": "9.0.1", "which": "5.0.0", "ws": "8.23.2", "yaml": "2.9.1", "zod": "4.6.7" } }, "sha512-ur6cmnR+i9MdkKQxExSpJHr42BRpfW5HfrGlbQ11e+L/2maxD0Pl/zn4ksYcQinAAxRn+/Sh/SfiRaXpYvITCg=="],
+    "@getpaseo/server": ["@getpaseo/server@0.23.2", "", { "dependencies": { "@agentclientprotocol/sdk": "0.17.1", "@anthropic-ai/claude-agent-sdk": "0.3.354", "@anthropic-ai/sdk": "0.104.2", "@getpaseo/client": "0.23.2", "@getpaseo/highlight": "0.23.2", "@getpaseo/plugin": "0.23.2", "@getpaseo/protocol": "0.23.2", "@getpaseo/relay": "0.23.2", "@isaacs/ttlcache": "2.1.4", "@modelcontextprotocol/node": "2.1.2", "@modelcontextprotocol/sdk": "1.32.2", "@modelcontextprotocol/server": "2.4.0", "@noble/curves": "2.4.0", "@opencode-ai/sdk": "1.14.46", "@opencode/client": "2.0.10", "@silvia-odwyer/photon-node": "0.3.4", "ai": "5.0.78", "ajv": "8.20.0", "bcryptjs": "3.0.3", "dotenv": "17.3.1", "esbuild": "0.25.12", "express": "4.22.1", "fast-deep-equal": "3.1.3", "https-proxy-agent": "7.0.6", "lru-cache": "11.5.1", "markdown-it": "10.0.0", "mnemonic-id": "3.2.7", "node-pty": "1.2.0-beta.15", "openai": "6.44.0", "p-limit": "7.3.0", "p-memoize": "8.0.0", "p-throttle": "8.1.0", "parse5": "7.3.0", "pino": "10.3.1", "pino-pretty": "13.1.3", "qrcode": "1.5.4", "rotating-file-stream": "3.2.9", "semver": "7.8.5", "sherpa-onnx-node": "1.12.28", "strip-ansi": "7.1.2", "tree-kill": "1.2.2", "typescript": "5.9.3", "undici": "7.30.5", "uuid": "9.0.1", "which": "5.0.0", "ws": "8.23.2", "yaml": "2.9.1", "zod": "4.6.7" } }, "sha512-wS8XQU/4H+cUZP3ObA0ovUxfPXrEtiUP6KhfGHdvT3LLBr+Ou03QxEuSkPnyuxXJ+125QbQl5Xl/nlDbalYnmg=="],
 
     "@google-automations/git-file-utils": ["@google-automations/git-file-utils@3.2.1", "", { "dependencies": { "@octokit/rest": "^20.1.1", "minimatch": "^10.2.4" } }, "sha512-LYOjAnGu/xtEkYYh6W3/1RmeK9HB/fV+xMe7nHc+WiDYrnxAJWBfcyUucoJtYS8XAhVUzNWrQvYDPRbxe67DNQ=="],
 
