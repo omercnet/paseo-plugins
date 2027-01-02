@@ -14,6 +14,7 @@ import {
   getOmpSessionCapabilities,
   getOmpSubagentControls,
   MAX_OMP_SUBAGENT_STRIP_ENTRIES,
+  OMP_BACKGROUND_SUBAGENT_KIND,
   OMP_BRIEF_PATH_MAX_LENGTH,
   OMP_SUBAGENT_DESCRIPTION_MAX_LENGTH,
   OMP_SUBAGENT_STRIP_KIND,
@@ -68,6 +69,7 @@ const RosterSchema = z.object({
         id: z.string().min(1).max(256),
         agent: z.string().min(1),
         description: z.string().optional(),
+        assignment: z.string().optional(),
         status: z.string(),
         parentToolCallId: z.string().optional(),
       }),
@@ -75,6 +77,9 @@ const RosterSchema = z.object({
     .max(1_024),
 });
 type RosterEntry = z.infer<typeof RosterSchema>["subagents"][number];
+
+/** A subagent no tool call started, such as OMP's `/tan` agent. It can outlive the turn. */
+const isBackground = (entry: RosterEntry) => entry.parentToolCallId === undefined;
 
 interface Anchor {
   agent: string;
@@ -87,10 +92,15 @@ interface AgentStrips {
   anchors: Map<string, Anchor>;
   live: RosterEntry[];
   firstSeen: Map<string, number>;
+  /** Background subagents whose row is showing. */
+  background: Set<string>;
   published: Map<string, string>;
   /** Counts roster requests, so only the latest one's answer lands. */
   rosterRequests: number;
+  /** A roster refresh is due or unanswered. */
+  checking: boolean;
   append: Promise<void>;
+  /** Set while a turn runs. */
   unsubscribe?: () => void;
   refresh?: ReturnType<typeof setTimeout>;
 }
@@ -108,7 +118,8 @@ const text = (value: string | undefined, limit: number) => {
 /**
  * Publishes one plugin row per `task` call of an OMP agent's turn, listing its running subagents.
  * The calls come from Paseo's own timeline; when the plugin's proxy runs the agent's OMP process,
- * OMP's roster adds every subagent of the call with the handle that steers or stops it.
+ * OMP's roster adds every subagent of the call with the handle that steers or stops it. A live
+ * subagent without a parent call gets its own row, and is watched until it finishes.
  */
 export class OmpSubagentStrips {
   private readonly agents = new Map<string, AgentStrips>();
@@ -121,40 +132,51 @@ export class OmpSubagentStrips {
 
   async observe(agentId: string): Promise<void> {
     const paseo = this.paseo();
-    if (!paseo || this.agents.has(agentId)) return;
-    const state: AgentStrips = {
-      anchors: new Map(),
-      live: [],
-      firstSeen: new Map(),
-      published: new Map(),
-      rosterRequests: 0,
-      append: Promise.resolve(),
-    };
-    this.agents.set(agentId, state);
+    if (!paseo) return;
+    const state = this.agents.get(agentId) ?? this.watch(agentId);
+    if (state.unsubscribe) return;
     const subscription = paseo.agents
       .ref(agentId)
       .timeline.subscribe((event) => this.timelineEvent(agentId, event));
     state.unsubscribe = subscription;
     // A rejection that lands after the turn ended must leave a newer turn's watch alone.
     await subscription.ready.catch(() => {
-      if (this.agents.get(agentId) === state) this.forget(agentId);
+      if (this.agents.get(agentId) === state && state.unsubscribe === subscription)
+        this.endTurn(agentId, state);
     });
   }
 
-  /** The turn ended: rows empty out and the agent is no longer watched. */
+  /** The turn ended: task rows empty out, and only live background subagents stay watched. */
   finish(agentId: string): void {
     const state = this.agents.get(agentId);
     if (!state) return;
     for (const anchor of state.anchors.values()) anchor.running = false;
-    state.live = [];
+    state.live = state.live.filter(isBackground);
     this.publish(agentId, state);
-    this.forget(agentId);
+    this.endTurn(agentId, state);
+  }
+
+  /** The agent's proxy is gone, so its background subagents can no longer be reached. */
+  detached(agentId: string): void {
+    const state = this.agents.get(agentId);
+    if (!state) return;
+    this.dropBackground(agentId, state);
+    if (!state.unsubscribe) this.forget(agentId);
+  }
+
+  close(agentId: string): void {
+    this.detached(agentId);
+    this.finish(agentId);
   }
 
   /** OMP reported subagent activity, or the agent's proxy connected. */
   rosterChanged(agentId: string): void {
-    const state = this.agents.get(agentId);
+    // A `/tan` agent can start after the turn that asked for it ended.
+    const state =
+      this.agents.get(agentId) ??
+      (this.channel.controls(agentId) === "attached" ? this.watch(agentId) : undefined);
     if (!state || state.refresh) return;
+    state.checking = true;
     state.refresh = setTimeout(() => {
       state.refresh = undefined;
       void this.refreshRoster(agentId, state);
@@ -163,6 +185,34 @@ export class OmpSubagentStrips {
 
   clear(): void {
     for (const agentId of [...this.agents.keys()]) this.forget(agentId);
+  }
+
+  private watch(agentId: string): AgentStrips {
+    const state: AgentStrips = {
+      anchors: new Map(),
+      live: [],
+      firstSeen: new Map(),
+      background: new Set(),
+      published: new Map(),
+      rosterRequests: 0,
+      checking: false,
+      append: Promise.resolve(),
+    };
+    this.agents.set(agentId, state);
+    return state;
+  }
+
+  private endTurn(agentId: string, state: AgentStrips): void {
+    state.unsubscribe?.();
+    state.unsubscribe = undefined;
+    state.anchors.clear();
+    this.forgetIfIdle(agentId, state);
+  }
+
+  private forgetIfIdle(agentId: string, state: AgentStrips): void {
+    if (state.unsubscribe) return;
+    const attached = this.channel.controls(agentId) === "attached";
+    if (!attached || !(state.checking || state.live.some(isBackground))) this.forget(agentId);
   }
 
   private forget(agentId: string): void {
@@ -197,9 +247,15 @@ export class OmpSubagentStrips {
     const reply = await this.channel
       .request(agentId, { type: "get_subagents" })
       ?.catch(() => undefined);
+    if (this.agents.get(agentId) !== state || request !== state.rosterRequests) return;
+    state.checking = state.refresh !== undefined;
     const roster = RosterSchema.safeParse(reply);
-    if (this.agents.get(agentId) !== state || request !== state.rosterRequests || !roster.success)
+    if (!roster.success) {
+      // Without an answer nothing says when a background subagent ends; OMP's next event restores it.
+      this.dropBackground(agentId, state);
+      this.forgetIfIdle(agentId, state);
       return;
+    }
     state.live = roster.data.subagents.filter(
       (entry) => entry.status === "running" || entry.status === "pending",
     );
@@ -207,18 +263,30 @@ export class OmpSubagentStrips {
       if (!state.firstSeen.has(entry.id)) state.firstSeen.set(entry.id, this.now());
     }
     this.publish(agentId, state);
+    this.forgetIfIdle(agentId, state);
+  }
+
+  private dropBackground(agentId: string, state: AgentStrips): void {
+    state.live = state.live.filter((entry) => !isBackground(entry));
+    this.publishBackground(agentId, state);
+  }
+
+  private row(state: AgentStrips, entry: RosterEntry, since: number): Strip[number] {
+    return {
+      id: entry.id,
+      handle: entry.id,
+      agent: text(entry.agent, 256) ?? "subagent",
+      description: text(entry.description, OMP_SUBAGENT_DESCRIPTION_MAX_LENGTH),
+      runningSince: state.firstSeen.get(entry.id) ?? since,
+    };
   }
 
   private rows(state: AgentStrips, callId: string, anchor: Anchor): Strip {
     const children = state.live.filter((entry) => entry.parentToolCallId === callId);
     if (children.length > 0) {
-      return children.slice(0, MAX_OMP_SUBAGENT_STRIP_ENTRIES).map((entry) => ({
-        id: entry.id,
-        handle: entry.id,
-        agent: text(entry.agent, 256) ?? "subagent",
-        description: text(entry.description, OMP_SUBAGENT_DESCRIPTION_MAX_LENGTH),
-        runningSince: state.firstSeen.get(entry.id) ?? anchor.since,
-      }));
+      return children
+        .slice(0, MAX_OMP_SUBAGENT_STRIP_ENTRIES)
+        .map((entry) => this.row(state, entry, anchor.since));
     }
     if (!anchor.running) return [];
     return [
@@ -233,33 +301,61 @@ export class OmpSubagentStrips {
   }
 
   private publish(agentId: string, state: AgentStrips): void {
+    for (const [callId, anchor] of state.anchors) {
+      this.publishStrip(
+        agentId,
+        state,
+        OMP_SUBAGENT_STRIP_KIND,
+        `omp:subagents:${callId}`,
+        this.rows(state, callId, anchor),
+      );
+    }
+    this.publishBackground(agentId, state);
+  }
+
+  private publishBackground(agentId: string, state: AgentStrips): void {
+    const live = state.live.filter(isBackground).slice(0, MAX_OMP_SUBAGENT_STRIP_ENTRIES);
+    const rows = new Map<string, Strip>([...state.background].map((id) => [id, []]));
+    for (const entry of live) {
+      const description = entry.description ?? entry.assignment;
+      rows.set(entry.id, [this.row(state, { ...entry, description }, this.now())]);
+    }
+    state.background = new Set(live.map((entry) => entry.id));
+    for (const [id, subagents] of rows) {
+      this.publishStrip(
+        agentId,
+        state,
+        OMP_BACKGROUND_SUBAGENT_KIND,
+        `omp:background-subagent:${id}`,
+        subagents,
+      );
+    }
+  }
+
+  private publishStrip(
+    agentId: string,
+    state: AgentStrips,
+    kind: string,
+    id: string,
+    subagents: Strip,
+  ): void {
     const paseo = this.paseo();
     if (!paseo) return;
-    const controls = this.channel.controls(agentId);
-    for (const [callId, anchor] of state.anchors) {
-      const id = `omp:subagents:${callId}`;
-      const data: OmpSubagentStrip = { controls, subagents: this.rows(state, callId, anchor) };
-      const payload = JSON.stringify(data);
-      const previous = state.published.get(id);
-      if (previous === payload || (previous === undefined && data.subagents.length === 0)) continue;
-      state.published.set(id, payload);
-      state.append = state.append
-        .then(() =>
-          paseo.agents
-            .ref(agentId)
-            .timeline.append({
-              type: "plugin",
-              id,
-              kind: OMP_SUBAGENT_STRIP_KIND,
-              version: 1,
-              data,
-            })
-            .then(() => undefined),
-        )
-        .catch((error: unknown) => {
-          console.error("paseo-omp: could not update a subagent strip", error);
-        });
-    }
+    const data: OmpSubagentStrip = { controls: this.channel.controls(agentId), subagents };
+    const payload = JSON.stringify(data);
+    const previous = state.published.get(id);
+    if (previous === payload || (previous === undefined && subagents.length === 0)) return;
+    state.published.set(id, payload);
+    state.append = state.append
+      .then(() =>
+        paseo.agents
+          .ref(agentId)
+          .timeline.append({ type: "plugin", id, kind, version: 1, data })
+          .then(() => undefined),
+      )
+      .catch((error: unknown) => {
+        console.error("paseo-omp: could not update a subagent strip", error);
+      });
   }
 }
 
@@ -488,6 +584,7 @@ export function registerOmpSubagents(
   const control = new OmpRpcControlServer(files.endpoint, {
     attached: (agentId) => strips.rosterChanged(agentId),
     changed: (agentId) => strips.rosterChanged(agentId),
+    detached: (agentId) => strips.detached(agentId),
   });
   const channel: OmpSubagentChannel = {
     controls: (agentId) =>
@@ -544,7 +641,7 @@ export function registerOmpSubagents(
     }),
     server.addHook("agent.turn.after", async ({ agent }) => strips.finish(agent.id)),
     server.addHook("agent.close.after", async ({ agent }) => {
-      strips.finish(agent.id);
+      strips.close(agent.id);
       skipped.delete(agent.id);
     }),
   ];

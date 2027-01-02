@@ -135,6 +135,11 @@ export function ompSupportsGoal(version: OmpVersion | null | undefined): boolean
   return ompAtLeast(version, 19, 8, 7);
 }
 
+/** OMP 19.9.2 is the first release that runs `/tan` over RPC, as a subagent without a parent call (upstream #25247). */
+export function ompSupportsTan(version: OmpVersion | null | undefined): boolean {
+  return ompAtLeast(version, 19, 9, 2);
+}
+
 /** OMP 19.8.7 added model-instructions/*.md discovery (upstream #23546). */
 export function ompSupportsModelInstructions(version: OmpVersion | null | undefined): boolean {
   return ompAtLeast(version, 19, 8, 7);

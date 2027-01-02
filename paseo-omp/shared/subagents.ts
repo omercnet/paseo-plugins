@@ -74,6 +74,8 @@ export const setOmpPlanMode = defineRpc({
 });
 
 export const OMP_SUBAGENT_STRIP_KIND = "omp-subagents";
+/** One live subagent that no `task` call started, such as OMP's `/tan` agent. Same data as a strip. */
+export const OMP_BACKGROUND_SUBAGENT_KIND = "omp-background-subagent";
 export const MAX_OMP_SUBAGENT_STRIP_ENTRIES = 64;
 
 /**

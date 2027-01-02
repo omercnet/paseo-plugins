@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   OMP_GET_STATE,
   OMP_LOCAL_HANDOFF,
@@ -134,12 +134,14 @@ async function proxyFixture() {
   await writeFile(fakeOmp, FAKE_OMP);
   const attached: string[] = [];
   const changed: string[] = [];
+  const detached: string[] = [];
   const control = new OmpRpcControlServer(files.endpoint, {
     attached: (agentId) => attached.push(agentId),
     changed: (agentId) => changed.push(agentId),
+    detached: (agentId) => detached.push(agentId),
   });
   await control.start();
-  return { files, fakeOmp, control, attached, changed };
+  return { files, fakeOmp, control, attached, changed, detached };
 }
 
 describe("OMP RPC proxy", () => {
@@ -155,7 +157,7 @@ describe("OMP RPC proxy", () => {
   });
 
   posix("injects plugin commands between Paseo's lines and keeps their answers", async () => {
-    const { files, fakeOmp, control, attached, changed } = await proxyFixture();
+    const { files, fakeOmp, control, attached, changed, detached } = await proxyFixture();
     try {
       const omp = launch(
         ["/bin/sh", files.launcher],
@@ -202,6 +204,7 @@ describe("OMP RPC proxy", () => {
       omp.child.stdin.write('{"type":"exit"}\n');
       await expect(omp.exited).resolves.toBe(3);
       await until(() => (control.isAttached("agent-1") ? undefined : true));
+      expect(detached).toEqual(["agent-1"]);
     } finally {
       await control.stop();
     }
@@ -636,6 +639,158 @@ describe("OMP subagent strips", () => {
     expect(unsubscribed).toEqual(["agent-1"]);
     taskCall("agent-1", "call-1", "running");
     await vi.waitFor(() => expect(appended).toHaveLength(1));
+  });
+});
+
+describe("background subagents", () => {
+  const TAN = { id: "Tan", agent: "tan", status: "running", assignment: "fix the flaky test" };
+  const CHILD = { id: "A", agent: "explore", status: "running", parentToolCallId: "call-1" };
+  const NESTED = { id: "N", agent: "nested", status: "running", parentToolCallId: "tan-call" };
+  const ROW = {
+    id: "Tan",
+    handle: "Tan",
+    agent: "tan",
+    description: "fix the flaky test",
+    runningSince: 5_000,
+  };
+  const TAN_ROW = "omp:background-subagent:Tan";
+
+  function fixture() {
+    const fake = fakePaseo();
+    const omp = {
+      controls: "attached" as OmpSubagentStrip["controls"],
+      roster: [] as object[],
+    };
+    const request = vi.fn(async (): Promise<unknown> => ({ subagents: omp.roster }));
+    const strips = new OmpSubagentStrips(
+      () => fake.paseo,
+      { controls: () => omp.controls, request },
+      () => 5_000,
+    );
+    /** OMP reports subagent activity; resolves once the strips read the roster. */
+    const change = async (roster: object[]) => {
+      omp.roster = roster;
+      strips.rosterChanged("agent-1");
+      await vi.advanceTimersByTimeAsync(300);
+    };
+    /** What each timeline row shows now. */
+    const rows = () =>
+      Object.fromEntries(
+        fake.appended.map(({ id, data }) => [id, data.subagents.map((entry) => entry.id)]),
+      );
+    return { ...fake, omp, request, strips, change, rows };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("lists a /tan agent once, beside an unchanged task strip", async () => {
+    const { strips, change, rows, appended, taskCall } = fixture();
+    await strips.observe("agent-1");
+    taskCall("agent-1", "call-1", "running");
+    await change([CHILD, TAN, NESTED]);
+    expect(rows()).toEqual({ "omp:subagents:call-1": ["A"], [TAN_ROW]: ["Tan"] });
+    expect(appended.find(({ id }) => id === TAN_ROW)?.data).toEqual({
+      controls: "attached",
+      subagents: [ROW],
+    });
+
+    // The turn ends: its strip empties and the /tan row stays as it is.
+    strips.finish("agent-1");
+    await change([TAN, NESTED]);
+    expect(rows()).toEqual({ "omp:subagents:call-1": [], [TAN_ROW]: ["Tan"] });
+    expect(appended.filter(({ id }) => id === TAN_ROW)).toHaveLength(1);
+
+    // The next turn keeps watching it, and a second turn end does not drop it.
+    await strips.observe("agent-1");
+    taskCall("agent-1", "call-2", "running");
+    await change([{ ...CHILD, parentToolCallId: "call-2" }, TAN]);
+    strips.finish("agent-1");
+    expect(rows()[TAN_ROW]).toEqual(["Tan"]);
+
+    await change([]);
+    expect(rows()[TAN_ROW]).toEqual([]);
+  });
+
+  test("finds a /tan agent that starts after the turn ended and stops when it finishes", async () => {
+    const { strips, change, rows, request, unsubscribed } = fixture();
+    await strips.observe("agent-1");
+    strips.finish("agent-1");
+    expect(unsubscribed).toEqual(["agent-1"]);
+    await change([TAN]);
+    expect(rows()).toEqual({ [TAN_ROW]: ["Tan"] });
+
+    await change([{ ...TAN, status: "completed" }]);
+    expect(rows()).toEqual({ [TAN_ROW]: [] });
+    const asked = request.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(request).toHaveBeenCalledTimes(asked);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("keeps a refresh that was due when the turn ended", async () => {
+    const { strips, rows, omp } = fixture();
+    await strips.observe("agent-1");
+    omp.roster = [TAN];
+    strips.rosterChanged("agent-1");
+    strips.finish("agent-1");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(rows()).toEqual({ [TAN_ROW]: ["Tan"] });
+  });
+
+  test("ends the watch when the proxy detaches, the agent closes, or OMP stops answering", async () => {
+    for (const end of ["detach", "close", "silence"] as const) {
+      const { strips, change, rows, request, omp } = fixture();
+      await change([TAN]);
+      if (end === "silence") {
+        request.mockRejectedValueOnce(new Error("timed out"));
+        await change([TAN]);
+      } else {
+        omp.controls = "reload";
+        if (end === "detach") strips.detached("agent-1");
+        else strips.close("agent-1");
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rows()).toEqual({ [TAN_ROW]: [] });
+      expect(vi.getTimerCount()).toBe(0);
+      if (end === "silence") continue;
+      const asked = request.mock.calls.length;
+      await change([TAN]);
+      expect(request).toHaveBeenCalledTimes(asked);
+    }
+  });
+
+  test("a detach mid-turn leaves the task strip and its watch alone", async () => {
+    const { strips, change, rows, omp, taskCall, unsubscribed } = fixture();
+    await strips.observe("agent-1");
+    taskCall("agent-1", "call-1", "running");
+    await change([CHILD, TAN]);
+    omp.controls = "reload";
+    strips.detached("agent-1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rows()).toEqual({ "omp:subagents:call-1": ["A"], [TAN_ROW]: [] });
+    expect(unsubscribed).toEqual([]);
+  });
+
+  test("lists at most 64 background subagents", async () => {
+    const { change, rows } = fixture();
+    await change(Array.from({ length: 70 }, (_, index) => ({ ...TAN, id: `Tan${index}` })));
+    expect(Object.keys(rows())).toHaveLength(64);
+  });
+
+  test("stopping one sends only its cancel_subagent", async () => {
+    const request = vi.fn(() => Promise.resolve({ cancelled: true }));
+    await resolveCancelOmpSubagent(
+      { agentId: "agent-1", subagentId: "Tan" },
+      { controls: () => "attached", request },
+    );
+    expect(request.mock.calls).toEqual([
+      ["agent-1", { type: "cancel_subagent", subagentId: "Tan" }],
+    ]);
   });
 });
 
