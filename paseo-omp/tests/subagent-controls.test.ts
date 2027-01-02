@@ -722,6 +722,33 @@ describe("OMP subagent commands", () => {
     ).rejects.toThrow("OMP did not report the session state in time");
   });
 
+  test("says an advisor is reviewing only for a counted advisor that reports true", async () => {
+    const read = (...advisors: Record<string, unknown>[]) =>
+      resolveGetOmpSessionCapabilities(
+        { agentId: "a" },
+        channel(Promise.resolve(state({ advisors }))),
+      );
+    const counted = { planMode: false, extendedContext: true, advisorsEnabled: true, advisors: 2 };
+
+    await expect(
+      read({ model: "a", reviewing: false }, { model: "b", reviewing: true }),
+    ).resolves.toEqual({ ...counted, advisorReviewing: true });
+    // Not reviewing, OMP before 19.9.2, a malformed value, and an advisor that is not counted.
+    for (const advisors of [
+      [
+        { model: "a", reviewing: false },
+        { model: "b", reviewing: false },
+      ],
+      [{ model: "a" }, { model: "b" }],
+      [
+        { model: "a", reviewing: "yes" },
+        { model: "b", reviewing: null },
+      ],
+      [{ model: "a" }, { model: "b" }, { reviewing: true }],
+    ])
+      await expect(read(...advisors)).resolves.toStrictEqual(counted);
+  });
+
   test("switches plan mode with the exact command and reports the mode read back", async () => {
     const request = vi
       .fn()

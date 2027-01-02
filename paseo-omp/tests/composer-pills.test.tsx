@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
         extendedContext: boolean;
         advisorsEnabled: boolean;
         advisors: number;
+        advisorReviewing?: boolean;
         loop?: { state: "waiting" | "running" | "paused" } | null;
         goal?: { enabled: boolean; mode: string; goal: Record<string, unknown> } | null;
       }
@@ -226,6 +227,14 @@ describe("session capability pills", () => {
 
   test("the status pill lists only the capabilities that are on", () => {
     expect(props("session")?.label).toBe("Advisors 2, Extended context");
+    state.capabilities = {
+      planMode: false,
+      extendedContext: true,
+      advisorsEnabled: true,
+      advisors: 2,
+      advisorReviewing: true,
+    };
+    expect(props("session")?.label).toBe("Advisors 2, reviewing, Extended context");
     state.capabilities = {
       planMode: true,
       extendedContext: false,

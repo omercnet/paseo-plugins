@@ -136,8 +136,10 @@ function useSessionCapabilities(agentId: string, enabled: boolean) {
 function sessionCapabilityLabels(capabilities: OmpSessionCapabilities): string[] {
   const labels: string[] = [];
   if (capabilities.planMode) labels.push("Plan");
-  if (capabilities.advisorsEnabled)
+  if (capabilities.advisorsEnabled) {
     labels.push(capabilities.advisors > 0 ? `Advisors ${capabilities.advisors}` : "Advisors");
+    if (capabilities.advisorReviewing) labels.push("reviewing");
+  }
   if (capabilities.extendedContext) labels.push("Extended context");
   return labels;
 }

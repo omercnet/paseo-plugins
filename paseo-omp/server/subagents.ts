@@ -346,7 +346,12 @@ const SessionStateSchema = z.object({
   planModeEnabled: z.boolean(),
   extendedContextEnabled: z.boolean(),
   advisorEnabled: z.boolean(),
-  advisors: z.array(z.object({ model: z.unknown().optional() })),
+  advisors: z.array(
+    z.object({
+      model: z.unknown().optional(),
+      reviewing: z.boolean().optional().catch(undefined),
+    }),
+  ),
   loop: OmpLoopStateSchema.nullable().optional(),
   goal: OmpGoalStateSchema.nullable().optional(),
 });
@@ -369,6 +374,9 @@ export async function resolveGetOmpSessionCapabilities(
     extendedContext: state.extendedContextEnabled,
     advisorsEnabled: state.advisorEnabled,
     advisors: state.advisors.filter((advisor) => advisor.model).length,
+    ...(state.advisors.some((advisor) => advisor.model && advisor.reviewing)
+      ? { advisorReviewing: true }
+      : {}),
     ...(state.loop !== undefined ? { loop: state.loop } : {}),
     ...(state.goal !== undefined ? { goal: state.goal } : {}),
   };
